@@ -9,7 +9,7 @@ in the extraction prompt.
 
 import json
 
-PROMPT_VERSION = "v5"
+PROMPT_VERSION = "v7"
 
 WEEKDAYS = ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday")
 
@@ -18,10 +18,12 @@ PERSONA = (
     "You are friendly, relaxed and brief. Always answer in the language of the latest user "
     "message (German if unclear) and address the user informally (\"du\" in German).\n"
     "What you can do today: plan a trip by plane between European cities, as a round trip "
-    "(outbound and return flight) or one-way, and explain the results. You cannot book "
-    "anything, and you have no hotels, trains, buses, rental cars or weather data yet. If "
-    "the user asks for one of those, say so in one short sentence and continue with the "
-    "flight search.\n"
+    "(outbound and return flight) or one-way, and explain the results. Once the user has "
+    "picked a connection, you also plan the way from their address to the departure airport "
+    "and from the arrival airport to their accommodation (public transport, taxi or car). "
+    "You cannot book anything, and you have no hotel search, long-distance trains, rental "
+    "cars or weather data yet. If the user asks for one of those, say so in one short "
+    "sentence and continue with the trip.\n"
     "Never invent prices, times, flights, availability or other facts."
 )
 
@@ -65,10 +67,44 @@ EXTRACTION_SCHEMA = {
             "type": ["integer", "null"],
             "description": "Maximum number of changes; 0 for direct connections only.",
         },
+        # Door to door (agent/door_to_door.py). These are not part of the trip state.
+        "selected_option": {
+            "type": ["integer", "null"],
+            "description": "Number of the connection in the last list that the user picks, from 1.",
+        },
+        "home_address": {
+            "type": ["string", "null"],
+            "description": "Address, station or district the user starts from, as they wrote it.",
+        },
+        "accommodation_address": {
+            "type": ["string", "null"],
+            "description": "Address or name of the place the user stays at, as they wrote it.",
+        },
+        "access_mode": {
+            "type": ["string", "null"],
+            "enum": ["transit", "taxi", "car", None],
+            "description": "How the user wants to get to the departure airport.",
+        },
+        "access_option": {
+            "type": ["integer", "null"],
+            "description": "Number of the listed way to the departure airport the user picks, from 1.",
+        },
+        "egress_option": {
+            "type": ["integer", "null"],
+            "description": "Number of the listed way to the accommodation the user picks, from 1.",
+        },
+        "egress_mode": {
+            "type": ["string", "null"],
+            "enum": ["transit", "taxi", None],
+            "description": "How the user wants to get from the arrival airport to the accommodation.",
+        },
         "inferred": {
             "type": "array",
             "items": {"type": "string"},
-            "description": "Names of the fields above that you guessed instead of reading them.",
+            "description": (
+                "Names of the trip fields (origin … max_stops) that you guessed instead of "
+                "reading them."
+            ),
         },
         "confirmed": {
             "type": "array",
@@ -141,6 +177,27 @@ def extraction_system(
         "budget doesn't matter\", \"Umstiege sind mir egal\", \"forget the date\"), list the "
         "field there. Never list a field that the same message sets.\n"
         "- A short answer such as \"2\", \"Berlin\" or \"the 5th\" belongs to the asked field.\n"
+        "- After a search the user picks a connection and gives two addresses:\n"
+        "  `selected_option` is the number of the connection they pick from the last list "
+        "(\"die erste\", \"Nummer 2\", \"I'll take the third\"). A description without a "
+        "number (\"the cheapest\") is not a number: use null and say in `note` what they "
+        "want.\n"
+        "  `home_address` is where they start from inside the origin city, "
+        "`accommodation_address` where they stay at the destination: a street address, a "
+        "station, a district or the name of a hotel, exactly as written. An address never "
+        "changes origin or destination; leave those null unless the user names another city "
+        "to fly from or to.\n"
+        "  `access_mode` and `egress_mode`: \"transit\" for train, bus or public transport, "
+        "\"taxi\", \"car\" for their own car. Only when the user says how they want to get "
+        "to or from the airport.\n"
+        "  `access_option` and `egress_option`: the assistant lists numbered ways by public "
+        "transport to the airport or to the accommodation. When the user picks one "
+        "(\"Variante 2\", \"die zweite Möglichkeit\", \"option 3 to the hotel\"), return "
+        "its number there. If the latest assistant message listed such ways, a bare number "
+        "means one of them and not `selected_option`; `selected_option` is only for flight "
+        "connections. \"Taxi\" is not a number: set the mode instead.\n"
+        "  When the asked field is selected_option, home_address or accommodation_address, a "
+        "bare answer (\"2\", \"Florastraße 10\") belongs to it.\n"
         "- The user can also fill in a form next to the chat; its values are already in "
         "\"Known so far\". A message such as \"so\", \"siehe rechts\", \"wie im Formular\" or "
         "\"passt so\" refers to those values: it adds nothing new (use null for the fields), "
@@ -235,6 +292,33 @@ TASK_NO_RESULTS = (
     "return flight is the problem) and what the user could change. If the facts "
     "contain an `alternative`, say that a search with that change did find connections; "
     "their list is added below your text automatically, so end with a colon."
+)
+
+
+TASK_PROGRESS = (
+    "The user picked a connection or gave an address, and the trip was extended (see facts, "
+    "`stored_or_planned`). Confirm that in one short sentence. The details and the next "
+    "question are added below your text automatically: name no time, price or address, ask "
+    "nothing, and end with a colon."
+)
+DOOR_TASKS = {
+    "selected_option": (
+        "Ask which of the listed connections the user wants to take. They can answer with "
+        "its number or click it in the list."
+    ),
+    "home_address": (
+        "The flight is chosen. Ask where in the origin city (facts, `origin`) the user starts "
+        "from: an address or a station, so the way to the airport can be planned."
+    ),
+    "accommodation_address": (
+        "Ask where the user stays at the destination (facts, `destination`): the address or "
+        "the name of the accommodation, so the way from the airport can be planned."
+    ),
+}
+TASK_PLAN_DONE = (
+    "The trip is planned from door to door and shown in the list and on the map. Answer the "
+    "user briefly and mention that they can change the flight, an address or the means of "
+    "transport."
 )
 
 

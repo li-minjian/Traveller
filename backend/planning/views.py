@@ -7,12 +7,13 @@ from django.shortcuts import get_object_or_404
 from rest_framework import generics, serializers, status
 from rest_framework.response import Response
 
-from agent import places
+from agent import door_to_door, places
 from agent.main_agent import handle_message
 from agent.planner_client import PlannerClient
 from config.exceptions import ServiceUnavailable
 from llm import LLMError, get_llm_client
 from llm import Message as LLMMessage
+from planning.itinerary import load_itinerary, save_itinerary
 from planning.models import Message, PlanningSession
 from planning.serializers import (
     MessageInputSerializer,
@@ -85,6 +86,29 @@ class TripStateView(generics.GenericAPIView):
         )
 
 
+class ItineraryView(generics.GenericAPIView):
+    """GET /api/v1/planning-sessions/{id}/itinerary/ – the trip from door to door."""
+
+    def get_queryset(self):
+        return browser_sessions(self.request)
+
+    def get(self, request, pk):
+        session = self.get_object()
+        return Response(door_to_door.describe(load_itinerary(session), load_trip_state(session)))
+
+
+def latest_journeys(session) -> list[dict]:
+    """The connections the user can pick from: those of the last search."""
+    message = (
+        session.messages.filter(result__isnull=False).exclude(result__status="error").last()
+    )
+    if message is None:
+        return []
+    if message.result.get("status") == "ok":
+        return message.result.get("journeys") or []
+    return (message.result.get("alternative") or {}).get("journeys") or []
+
+
 class MessageListCreateView(generics.ListAPIView):
     """GET and POST /api/v1/planning-sessions/{id}/messages/ – the chat with the Main-Agent."""
 
@@ -107,6 +131,16 @@ class MessageListCreateView(generics.ListAPIView):
         # Form fields come straight from the user and count as confirmed.
         # Places are matched against the planner's list first.
         fields = dict(fields)
+        # A click on a connection in the list: not a trip-state field.
+        selected = fields.pop("selected_journey", None)
+        journeys = latest_journeys(session)
+        if selected is not None and not any(
+            journey.get("id") == selected for journey in journeys
+        ):
+            raise serializers.ValidationError(
+                {"fields": {"selected_journey": ["This connection is not in the last search result."]}}
+            )
+        itinerary = load_itinerary(session)
         catalog = places.catalog(planner)
         rejected = catalog.check(fields) if catalog else {}
         rejected.update(state.apply(fields))
@@ -129,6 +163,9 @@ class MessageListCreateView(generics.ListAPIView):
                 searched_before=session.messages.filter(result__isnull=False)
                 .exclude(result__status="error")
                 .exists(),
+                itinerary=itinerary,
+                journeys=journeys,
+                selected_journey=selected,
             )
         except LLMError as error:
             # Nothing is saved; the client can send the same message again.
@@ -137,6 +174,7 @@ class MessageListCreateView(generics.ListAPIView):
 
         with transaction.atomic():
             save_trip_state(session, state)
+            save_itinerary(session, itinerary)
             user_message = None
             if text:
                 user_message = Message.objects.create(

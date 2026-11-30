@@ -62,6 +62,67 @@ class PlannerClient:
             for place in places
         ]
 
+    def _post(self, path: str, body: dict) -> dict:
+        request = urllib.request.Request(
+            self._base + path,
+            data=json.dumps(body).encode("utf-8"),
+            headers={"Content-Type": "application/json", "Accept": "application/json"},
+            method="POST",
+        )
+        try:
+            with self._open(request) as response:
+                answer = json.loads(response.read())
+        except urllib.error.HTTPError as error:
+            logger.error("Journey Planner rejected %s with %s", path, error.code)
+            raise PlannerUnavailable(f"Planner answered with {error.code}.") from None
+        except (OSError, ValueError) as error:
+            logger.warning("Journey Planner unreachable (%s): %s", path, type(error).__name__)
+            raise PlannerUnavailable("Planner could not be reached.") from None
+        if not isinstance(answer, dict) or answer.get("status") not in _STATUSES:
+            logger.error("Journey Planner sent an answer outside the contract (%s)", path)
+            raise PlannerUnavailable("Planner answer does not follow the contract.")
+        if answer["status"] == "error":
+            raise PlannerUnavailable("A data source of the planner could not be reached.")
+        return answer
+
+    def geocode(self, query: str, near: str | None = None) -> list[dict]:
+        """POST /geocode: an address as coordinates; an empty list if nothing was found."""
+        results = self._post("/geocode", {"query": query, "near": near}).get("results")
+        if not isinstance(results, list):
+            raise PlannerUnavailable("Planner answer does not follow the contract.")
+        return results
+
+    def local_routes(
+        self,
+        origin: dict,
+        destination: dict,
+        *,
+        arrive_by: str | None = None,
+        depart_after: str | None = None,
+        mode: str = "transit",
+    ) -> tuple[dict, list[dict]]:
+        """POST /local-route: the way between two points, tied to one time.
+
+        Returns the route for `mode` and all ways the traveller can choose
+        from (by public transport, the best first, and a taxi).
+        """
+        body = {
+            "origin": _point(origin),
+            "destination": _point(destination),
+            "arrive_by": arrive_by,
+            "depart_after": depart_after,
+            "mode": mode,
+        }
+        answer = self._post("/local-route", body)
+        route, options = answer.get("route"), answer.get("options")
+        if not isinstance(route, dict) or not route.get("legs"):
+            raise PlannerUnavailable("Planner answer does not follow the contract.")
+        if not isinstance(options, list) or not all(
+            isinstance(option, dict) and option.get("legs") for option in options
+        ):
+            options = [route]
+        return route, options
+
     def plan(self, search_request: dict) -> dict:
         request = urllib.request.Request(
             self._url,
@@ -88,3 +149,13 @@ class PlannerClient:
             logger.error("Journey Planner sent an answer outside the contract")
             raise PlannerUnavailable("Planner answer does not follow the contract.")
         return answer
+
+
+def _point(place: dict) -> dict:
+    return {
+        "latitude": place["latitude"],
+        "longitude": place["longitude"],
+        "label": (place.get("label") or place.get("name") or "")[:200],
+        # An airport: the planner routes to its terminal.
+        "code": place.get("code"),
+    }

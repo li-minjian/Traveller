@@ -12,12 +12,133 @@ class PlanningSession(models.Model):
     created_at = models.DateTimeField(auto_now_add=True)
     # Known trip data with provenance; read and written via planning.trip_state.
     trip_state = models.JSONField(default=dict, blank=True)
+    # How the user gets to the departure airport and on to the accommodation:
+    # "transit", "taxi" or "car". Read and written via planning.itinerary.
+    access_mode = models.CharField(max_length=10, default="transit")
+    egress_mode = models.CharField(max_length=10, default="transit")
+    # The ways the user can choose from for the chosen flight and addresses:
+    # {"access": [route, …], "egress": [route, …]}, routes as in planning.itinerary.
+    way_options = models.JSONField(default=dict, blank=True)
 
     class Meta:
         ordering = ["-created_at"]
 
     def __str__(self) -> str:
         return self.title
+
+
+class Place(models.Model):
+    """An exact place of the trip: where the user starts and where they stay.
+
+    Airports are not stored here; they are the ends of the flight legs.
+    """
+
+    class Role(models.TextChoices):
+        HOME = "home"
+        ACCOMMODATION = "accommodation"
+
+    session = models.ForeignKey(PlanningSession, on_delete=models.CASCADE, related_name="places")
+    role = models.CharField(max_length=20, choices=Role.choices)
+    # What the user wrote, and what the address search made of it.
+    address = models.CharField(max_length=200)
+    label = models.CharField(max_length=300)
+    latitude = models.FloatField()
+    longitude = models.FloatField()
+    data_source = models.CharField(max_length=30, blank=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=["session", "role"], name="one_place_per_role"),
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.role}: {self.label}"
+
+
+class Route(models.Model):
+    """One way of the trip: to the airport, the flight, on to the accommodation.
+
+    A route consists of legs. The ways to and from the airport depend on the
+    flight; when the flight changes they are marked stale and planned again.
+    """
+
+    class Kind(models.TextChoices):
+        ACCESS = "access"  # home -> departure airport
+        MAIN = "main"  # the chosen connection
+        EGRESS = "egress"  # arrival airport -> accommodation
+        RETURN = "return"  # the flight back of a round trip
+
+    class State(models.TextChoices):
+        CHOSEN = "chosen"
+        STALE = "stale"
+
+    session = models.ForeignKey(PlanningSession, on_delete=models.CASCADE, related_name="routes")
+    kind = models.CharField(max_length=10, choices=Kind.choices)
+    state = models.CharField(max_length=10, choices=State.choices, default=State.CHOSEN)
+    depends_on = models.ForeignKey(
+        "self", null=True, blank=True, on_delete=models.CASCADE, related_name="dependents"
+    )
+    # "flight", "transit", "taxi" or "car".
+    mode = models.CharField(max_length=10)
+    # ID of the connection in the search result (flights only).
+    journey_id = models.CharField(max_length=200, blank=True)
+    # True if the times are computed from the distance, not from a timetable.
+    is_estimate = models.BooleanField(default=False)
+    # Who delivered the route: "flight-service", "dummy", "transitous", "estimate" …
+    data_source = models.CharField(max_length=30, blank=True)
+    price_amount = models.DecimalField(max_digits=10, decimal_places=2, null=True, blank=True)
+    price_currency = models.CharField(max_length=3, blank=True)
+    price_basis = models.CharField(max_length=12, blank=True)
+    # "service": a price from the data source; "estimate": cached or computed.
+    price_source = models.CharField(max_length=10, blank=True)
+    booking_url = models.URLField(max_length=1000, blank=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=["session", "kind"], name="one_route_per_kind"),
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.kind} ({self.mode})"
+
+
+class Leg(models.Model):
+    """One section of a route without a change: a flight, a train ride, a walk."""
+
+    route = models.ForeignKey(Route, on_delete=models.CASCADE, related_name="legs")
+    position = models.PositiveSmallIntegerField()
+    # "flight", "walk", "transit", "taxi" or "car".
+    mode = models.CharField(max_length=10)
+    # For public transport: "subway", "bus", "regional_rail" …
+    vehicle = models.CharField(max_length=30, blank=True)
+    origin_name = models.CharField(max_length=300)
+    origin_code = models.CharField(max_length=10, blank=True)
+    origin_latitude = models.FloatField()
+    origin_longitude = models.FloatField()
+    destination_name = models.CharField(max_length=300)
+    destination_code = models.CharField(max_length=10, blank=True)
+    destination_latitude = models.FloatField()
+    destination_longitude = models.FloatField()
+    # Stored in UTC; the offset (minutes) is the local time at that place.
+    departure_at = models.DateTimeField()
+    departure_offset = models.SmallIntegerField(default=0)
+    arrival_at = models.DateTimeField()
+    arrival_offset = models.SmallIntegerField(default=0)
+    operator = models.CharField(max_length=100, blank=True)
+    # Flight number or line.
+    number = models.CharField(max_length=30, blank=True)
+    distance_km = models.FloatField(null=True, blank=True)
+    # Points [[latitude, longitude], …] of the line on the map; empty for flights.
+    geometry = models.JSONField(default=list, blank=True)
+
+    class Meta:
+        ordering = ["position"]
+        constraints = [
+            models.UniqueConstraint(fields=["route", "position"], name="leg_position_once"),
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.mode}: {self.origin_name} -> {self.destination_name}"
 
 
 class Message(models.Model):

@@ -26,6 +26,16 @@ FIELD_LABELS = {
     "max_stops": "Umstiege",
     "trip_type": "Reiseart",
 }
+# Door to door (agent/door_to_door.py); these are not fields of the trip state.
+DOOR_LABELS = {
+    "selected_option": "Auswahl der Verbindung",
+    "home_address": "Startadresse",
+    "accommodation_address": "Adresse der Unterkunft",
+    "access": "Weg zum Flughafen",
+    "egress": "Weg zur Unterkunft",
+    "access_option": "Auswahl des Wegs zum Flughafen",
+    "egress_option": "Auswahl des Wegs zur Unterkunft",
+}
 
 # English names of the fields, for the instructions to the LLM.
 FIELD_LABELS_EN = {
@@ -194,5 +204,173 @@ def no_results(request: dict, details: dict) -> str:
 
 
 def rejected(names: list[str]) -> str:
-    labels = ", ".join(FIELD_LABELS.get(name, name) for name in names)
+    labels = ", ".join(FIELD_LABELS.get(name) or DOOR_LABELS.get(name, name) for name in names)
     return f"Diese Angabe konnte ich nicht übernehmen: {labels}. "
+
+
+# -- door to door ------------------------------------------------------------
+
+DOOR_QUESTIONS = {
+    "selected_option": (
+        "Welche Verbindung möchtest du nehmen? Sag zum Beispiel „die erste“ "
+        "oder klick sie in der Liste an."
+    ),
+    "home_address": (
+        "Von wo startest du in {origin}? Nenn mir deine Adresse oder eine Haltestelle, "
+        "dann plane ich den Weg zum Flughafen."
+    ),
+    "accommodation_address": (
+        "Wo übernachtest du in {destination}? Mit der Adresse plane ich den Weg "
+        "vom Flughafen dorthin."
+    ),
+}
+PROGRESS = "Alles klar, das habe ich eingetragen:"
+PLAN_DONE = (
+    "Damit steht deine Reise von Tür zu Tür. Du siehst sie in der Liste und auf der Karte."
+)
+PLAN_DONE_TALK = (
+    "Deine Reise ist von Tür zu Tür geplant. Du kannst den Flug, eine Adresse oder "
+    "das Verkehrsmittel jederzeit ändern."
+)
+MODE_LABELS = {"transit": "Bahn und Bus", "taxi": "Taxi", "car": "Auto", "flight": "Flug"}
+VEHICLE_LABELS = {
+    "subway": "U-Bahn", "metro": "U-Bahn", "tram": "Tram", "bus": "Bus", "coach": "Fernbus",
+    "suburban": "S-Bahn", "regional_rail": "Regionalzug", "regional_fast_rail": "Regionalzug",
+    "rail": "Zug", "long_distance": "Fernzug", "highspeed_rail": "Fernzug", "ferry": "Fähre",
+}
+
+
+def clock(iso: str) -> str:
+    return iso[11:16]
+
+
+def _airport(stop: dict) -> str:
+    return f"{stop['name']} ({stop['code']})" if stop.get("code") else stop["name"]
+
+
+def _flight(route: dict) -> str:
+    legs = route["legs"]
+    changes = len(legs) - 1
+    via = "direkt" if changes == 0 else (
+        f"{changes} Umstieg" + ("" if changes == 1 else "e")
+        + " (" + ", ".join(leg["destination"]["name"] for leg in legs[:-1]) + ")"
+    )
+    line = (
+        f"{_airport(legs[0]['origin'])} → {_airport(legs[-1]['destination'])} "
+        f"am {date(route['departure'])}, {clock(route['departure'])}–{clock(route['arrival'])} Uhr, {via}"
+    )
+    if route.get("price"):
+        line += f", {money(route['price'])}"
+        if route.get("is_price_estimate"):
+            line += " (Schätzpreis)"
+    return line
+
+
+def chosen_flight(main: dict, back: dict | None, be_there: str) -> str:
+    """The chosen connection, with the time to be at the airport."""
+    text = f"Flug: {_flight(main)}. Sei spätestens um {clock(be_there)} Uhr am Flughafen."
+    if back:
+        text += f"\nRückflug: {_flight(back)}."
+    return text
+
+
+def place_line(role: str, place: dict) -> str:
+    return f"{'Start' if role == 'home' else 'Unterkunft'}: {place['label']}"
+
+
+def _leg_line(leg: dict) -> str:
+    if leg["mode"] == "walk":
+        what = "Fußweg"
+    elif leg["mode"] == "transit":
+        what = leg.get("number") or VEHICLE_LABELS.get(leg.get("vehicle") or "", "Bahn oder Bus")
+    else:
+        what = MODE_LABELS.get(leg["mode"], leg["mode"])
+    return f"   {clock(leg['departure'])} {what} bis {leg['destination']['name']}"
+
+
+def way(kind: str, route: dict) -> str:
+    """The way to the airport or to the accommodation, leg by leg."""
+    title = "Weg zum Flughafen" if kind == "access" else "Weg zur Unterkunft"
+    text = (
+        f"{title} ({MODE_LABELS[route['mode']]}): {clock(route['departure'])}–"
+        f"{clock(route['arrival'])} Uhr, {duration(route['duration_minutes'])}"
+    )
+    if route.get("price"):
+        text += f", etwa {money(route['price'])}"
+    if route["is_estimate"]:
+        text += (
+            " (ohne Fahrplan aus der Entfernung geschätzt)" if route["mode"] == "transit"
+            else " (geschätzt)"
+        )
+    else:
+        text += "\n" + "\n".join(_leg_line(leg) for leg in route["legs"])
+    return text
+
+
+def _lines(route: dict) -> str:
+    """The lines of a way by public transport: "M10, S9"."""
+    names = [
+        leg.get("number") or VEHICLE_LABELS.get(leg.get("vehicle") or "", "Bahn oder Bus")
+        for leg in route["legs"]
+        if leg["mode"] == "transit"
+    ]
+    return ", ".join(names)
+
+
+def _option_line(route: dict) -> str:
+    span = f"{clock(route['departure'])}–{clock(route['arrival'])} Uhr · {duration(route['duration_minutes'])}"
+    if route["mode"] != "transit":
+        text = f"{MODE_LABELS[route['mode']]}: {span}"
+        if route.get("price"):
+            text += f" · etwa {money(route['price'])}"
+        return text + " (geschätzt)"
+    if route["is_estimate"]:
+        return f"etwa {span} · ohne Fahrplan aus der Entfernung geschätzt"
+    changes = route["transfers"]
+    parts = [span, "ohne Umstieg" if changes == 0 else f"{changes} Umstieg" + ("" if changes == 1 else "e")]
+    if route["walk_minutes"]:
+        parts.append(f"{route['walk_minutes']} min zu Fuß")
+    lines = _lines(route)
+    if lines:
+        parts.append(lines)
+    return " · ".join(parts)
+
+
+def taxi_advice(route: dict) -> str | None:
+    """Say honestly when public transport is a bad deal; None if it is fine.
+
+    The reasons come from the timetable data, so the sentence can name them.
+    """
+    if route["mode"] != "transit" or route["is_estimate"]:
+        return None
+    reasons = []
+    if int(route["departure"][11:13]) < 5:
+        reasons.append("die Fahrt liegt mitten in der Nacht")
+    if route["transfers"] >= 3:
+        reasons.append(f"{route['transfers']} Umstiege")
+    if route["walk_minutes"] >= 25:
+        reasons.append(f"{route['walk_minutes']} min Fußweg")
+    if route["duration_minutes"] >= 90:
+        reasons.append(f"{duration(route['duration_minutes'])} unterwegs")
+    if not reasons:
+        return None
+    return "Ehrlich gesagt würde ich hier ein Taxi nehmen: " + ", ".join(reasons) + "."
+
+
+def way_choices(kind: str, options: list[dict], chosen: dict) -> str:
+    """The ways the user can choose from, the planned one named, a taxi always among them."""
+    title = "Zum Flughafen" if kind == "access" else "Zur Unterkunft"
+    transit = [option for option in options if option["mode"] == "transit"]
+    others = [option for option in options if option["mode"] != "transit"]
+    rows = [f"   {number}. {_option_line(option)}" for number, option in enumerate(transit, start=1)]
+    rows += [f"   {_option_line(option)}" for option in others]
+    text = f"{title} gibt es diese Möglichkeiten:\n" + "\n".join(rows)
+    advice = taxi_advice(chosen) if others else None
+    if advice:
+        text += f"\n{advice}"
+    example = " oder zum Beispiel „Variante 2“" if len(transit) > 1 else ""
+    taxi = "„Taxi“" if others else ""
+    planned = "Eingeplant ist Möglichkeit 1." if len(transit) > 1 else "Eingeplant ist die Fahrt mit Bahn und Bus."
+    if taxi or example:
+        planned += f" Sag {taxi}{example}, wenn du es anders möchtest."
+    return f"{text}\n{planned}"

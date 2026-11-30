@@ -6,6 +6,7 @@ when to search). The LLM reads free text and writes the replies.
     read the message  →  ask for the next missing field      (AG05, AG06)
                       →  or have an assumed value confirmed
                       →  or search and explain                (AG07)
+                      →  or go on from door to door          (agent/door_to_door.py)
                       →  or just answer, if nothing changed
 
 Everything the LLM reads from a message ends up in exactly one of three
@@ -19,9 +20,10 @@ from dataclasses import dataclass, field
 
 from django.conf import settings
 
-from agent import optimizer, places, prompts, texts
+from agent import door_to_door, optimizer, places, prompts, texts
 from agent.planner_client import PlannerUnavailable
 from llm import Message
+from planning.itinerary import ACCOMMODATION, HOME, Itinerary
 from planning.trip_state import CONFIRMED, INFERRED, ONE_WAY, REQUIRED_FIELDS, ROUND_TRIP, TripState
 
 # How many earlier messages the LLM sees.
@@ -59,6 +61,9 @@ class Reading:
     #: Fields the LLM returned that are neither in the state nor rejected.
     #: Must always be empty; anything here is a bug in the code, not in the LLM.
     dropped: list[str] = field(default_factory=list)
+    #: Answers about the way from door to door (choice, addresses, means of
+    #: transport). They are not trip-state fields; door_to_door.advance uses them.
+    extras: dict = field(default_factory=dict)
 
 
 def handle_message(
@@ -71,12 +76,20 @@ def handle_message(
     today: datetime.date | None = None,
     previous_state: dict | None = None,
     searched_before: bool = False,
+    itinerary: Itinerary | None = None,
+    journeys: list[dict] | tuple = (),
+    selected_journey: str | None = None,
 ) -> Turn:
     """Process one user message. `state` is changed in place; saving is the caller's job.
 
     `previous_state` is the state before this request (before form fields were
     applied); together with `searched_before` it tells whether a new search
     would show anything new.
+
+    `itinerary` is the trip from door to door (changed in place, saved by the
+    caller), `journeys` the connections of the last search the user can pick
+    from, `selected_journey` the ID of one they clicked. Without an itinerary
+    the agent only searches.
     """
     today = today or datetime.date.today()
     before = previous_state if previous_state is not None else state.to_dict()
@@ -85,13 +98,20 @@ def handle_message(
     # or "passt" is read against them and the next question skips them.
     form = state.to_dict()
     form_changes = [name for name in form if form[name] != before.get(name)]
+    journeys = list(journeys)
     reading = Reading()
     if text:
         reading = read_message(
-            state, text, history=history, llm=llm, today=today, catalog=places.catalog(planner)
+            state, text, history=history, llm=llm, today=today, catalog=places.catalog(planner),
+            pending=door_to_door.pending(itinerary, journeys) if itinerary is not None else None,
         )
     after = state.to_dict()
     changed = after != before
+    if itinerary is not None:
+        # Another city to fly from or to: the address given there no longer fits.
+        for name, role in (("origin", HOME), ("destination", ACCOMMODATION)):
+            if after[name]["value"] != (before.get(name) or {}).get("value"):
+                itinerary.drop_place(role)
     if form_changes:
         # Tell the reply step what the user set in the form, so it confirms it.
         form_note = (
@@ -130,20 +150,39 @@ def handle_message(
 
     search_request = build_search_request(state)
 
-    # 3. Nothing new since the last search and the user is not giving trip
+    # 3. The search is done and unchanged: go on from door to door. The user
+    #    picks a connection, then gives the addresses; the ways are planned
+    #    for the chosen connection only.
+    if itinerary is not None and searched_before and not changed:
+        step = door_to_door.advance(
+            itinerary, reading.extras, journeys=journeys, state=state, planner=planner,
+            selected_id=selected_journey,
+        )
+        if step is not None:
+            reading.rejected.update(step.problems)
+            parts = [reply(step.task, step.facts, step.draft), *step.details]
+            if step.closing:
+                parts.append(step.closing)
+            return Turn("\n".join(parts), None, reading.rejected)
+
+    # 4. Nothing new since the last search and the user is not giving trip
     #    data: answer without searching again.
     if text and searched_before and not changed and reading.intent != "trip_info":
         draft = texts.nothing_changed(search_request)
         facts = {"current_search": search_request}
         return Turn(reply(prompts.TASK_TALK, facts, draft), None, reading.rejected)
 
-    # 4. Search.
+    # 5. Search. The results are new, so an earlier choice no longer applies.
     try:
         answer = planner.plan(search_request)
     except PlannerUnavailable:
         return Turn(texts.PLANNER_UNAVAILABLE, _result("error"), reading.rejected)
     if answer["status"] == "error":
         return Turn(texts.SEARCH_FAILED, _result("error"), reading.rejected)
+    choose = ""
+    if itinerary is not None:
+        itinerary.clear_routes()
+        choose = "\n" + texts.DOOR_QUESTIONS[door_to_door.SELECTED]
 
     use_optimizer = settings.OPTIMIZATION_AGENT_ENABLED
     if answer["status"] == "ok":
@@ -155,7 +194,7 @@ def handle_message(
         # Prices and times in the list never pass through the LLM: the code appends it.
         listing = texts.journey_list(answer["journeys"], review)
         result = _result("ok", journeys=answer["journeys"], review=review)
-        return Turn(f"{intro}\n{listing}", result, reading.rejected)
+        return Turn(f"{intro}\n{listing}{choose}", result, reading.rejected)
 
     details = answer["no_results"]
     draft = texts.no_results(search_request, details)
@@ -184,7 +223,7 @@ def handle_message(
             "max_stops": relaxed["max_stops"],
             "connections_found": len(alternative["journeys"]),
         }
-        listing = "\n" + texts.journey_list(alternative["journeys"], alternative["review"])
+        listing = "\n" + texts.journey_list(alternative["journeys"], alternative["review"]) + choose
     result = _result("no_results", no_results=details, alternative=alternative)
     return Turn(reply(prompts.TASK_NO_RESULTS, facts, draft) + listing, result, reading.rejected)
 
@@ -197,11 +236,13 @@ def read_message(
     llm,
     today: datetime.date,
     catalog: "places.Catalog | None" = None,
+    pending: str | None = None,
 ) -> Reading:
     """AG05: let the LLM read the message, then validate every value in code."""
     missing = state.missing_required_fields()
     assumed_before = [name for name in REQUIRED_FIELDS if state.provenance(name) == INFERRED]
-    asked = missing[0] if missing else ("confirmation" if assumed_before else None)
+    # `pending` is the open door-to-door question, if no trip data is asked for.
+    asked = missing[0] if missing else ("confirmation" if assumed_before else pending)
     data = llm.structured(
         [*history[-HISTORY_LENGTH:], Message("user", text)],
         schema=prompts.EXTRACTION_SCHEMA,
@@ -249,6 +290,7 @@ def read_message(
         intent=intent if intent in ("trip_info", "question", "smalltalk", "other") else "other",
         note=note,
         changes=changes,
+        extras=door_to_door.extras(data),
         dropped=[
             name
             for name, value in changes.items()

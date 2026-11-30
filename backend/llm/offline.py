@@ -38,6 +38,26 @@ _PLACE = r"([A-ZÄÖÜ][\wäöüß.\-]*(?:\s[A-ZÄÖÜ][\wäöüß.\-]*)?)"
 _NUMBER = r"(\d+|" + "|".join(_NUMBER_WORDS) + r")"
 _PEOPLE = r"(?:personen|person|leuten|leute|erwachsenen|erwachsene|reisenden|reisende|people|persons|travell?ers|adults)"
 _STOPS = r"(?:umstiegen|umstiege|umstieg|zwischenstopps|zwischenstopp|stopps|stopp|stops|stop)"
+# Door to door: picking a connection, addresses, means of transport.
+_ORDINALS = {
+    "erste": 1, "ersten": 1, "erster": 1, "first": 1, "zweite": 2, "zweiten": 2, "second": 2,
+    "dritte": 3, "dritten": 3, "third": 3, "vierte": 4, "vierten": 4, "fourth": 4,
+    "fünfte": 5, "fünften": 5, "fifth": 5,
+}
+_ADDRESS_FIELDS = ("home_address", "accommodation_address")
+_LINK = r"(?:in der|in dem|in|im|am|an der|an dem|von der|vom|von|bei|at|on|from)"
+_HOME = re.compile(
+    r"\b(?:ich wohne|wir wohnen|ich starte|wir starten|ich lebe|ich fahre los|i live|i start)\s+"
+    + _LINK + r"\s+(.+)", re.IGNORECASE,
+)
+_STAY = re.compile(
+    r"\b(?:hotel|unterkunft|hostel|airbnb|ferienwohnung|apartment|accommodation)\b"
+    r"(?:\s+(?:ist|liegt|is))?\s*(?::|" + _LINK + r")\s+(.+)", re.IGNORECASE,
+)
+_STREET = re.compile(
+    r"\d|straße|strasse|str\.|weg\b|platz|allee|gasse|ufer|damm|chaussee|bahnhof|hbf|"
+    r"street|road|avenue|station|\brua\b|\bcalle\b|\bvia\b", re.IGNORECASE,
+)
 
 
 class OfflineLLM(LLMClient):
@@ -79,7 +99,9 @@ def extract(text: str, *, today: datetime.date | None = None, asked: str | None 
     result = dict.fromkeys(
         ("origin", "destination", "departure_earliest", "departure_latest",
          "return_earliest", "return_latest", "one_way",
-         "travelers", "budget_amount", "budget_basis", "max_stops")
+         "travelers", "budget_amount", "budget_basis", "max_stops",
+         "selected_option", "home_address", "accommodation_address",
+         "access_mode", "egress_mode", "access_option", "egress_option")
     )
     result["cleared"] = []
     result["inferred"] = []
@@ -96,6 +118,9 @@ def extract(text: str, *, today: datetime.date | None = None, asked: str | None 
 
     origin = re.search(r"\b(?:von|ab|aus|from)\s+" + _PLACE, text)
     destination = re.search(r"\b(?:nach|to)\s+" + _PLACE, text)
+    # An answer to "where do you start?" names an address, not another city.
+    if asked in _ADDRESS_FIELDS:
+        origin = destination = None
     if origin:
         result["origin"] = origin.group(1)
     if destination:
@@ -168,6 +193,7 @@ def extract(text: str, *, today: datetime.date | None = None, asked: str | None 
     elif asked == "travelers" and result["travelers"] is None:
         if bare.lower() in _NUMBER_WORDS or bare.isdigit():
             result["travelers"] = _number(bare.lower())
+    _door_to_door(result, text, lower, bare, asked)
     # A message without any trip data is small talk, not a search request.
     said_something = result["confirmed"] or any(
         result[name] is not None
@@ -177,6 +203,70 @@ def extract(text: str, *, today: datetime.date | None = None, asked: str | None 
     if not said_something:
         result["intent"] = "smalltalk"
     return result
+
+
+def _door_to_door(result: dict, text: str, lower: str, bare: str, asked: str | None) -> None:
+    """Picking a connection, the two addresses and the way to the airport."""
+    chooses = re.search(r"\b(nehme|nimm|nehmen|wähle|buche|take|choose|pick)\b", lower)
+    if asked == "selected_option" or chooses:
+        numbered = re.search(r"\b(?:nummer|nr\.?|option|verbindung|flug|number)\s*(\d+)\b", lower)
+        ordinal = re.search(r"\b(" + "|".join(_ORDINALS) + r")\b", lower)
+        if numbered:
+            result["selected_option"] = int(numbered.group(1))
+        elif ordinal:
+            result["selected_option"] = _ORDINALS[ordinal.group(1)]
+        elif asked == "selected_option" and bare.isdigit():
+            result["selected_option"] = int(bare)
+
+    # "Variante 2": one of the listed ways to the airport or to the accommodation.
+    way = re.search(r"\b(?:variante|möglichkeit|moeglichkeit|weg)\s*(?:nummer\s*|nr\.?\s*)?(\d)\b", lower)
+    if way:
+        to_stay = re.search(r"\b(hotel|unterkunft|accommodation)\b", lower)
+        result["egress_option" if to_stay else "access_option"] = int(way.group(1))
+        result["selected_option"] = None
+
+    # With a lead-in ("ich wohne in der …") an address is taken when it looks
+    # like one or was asked for; a bare answer only when it was asked for and
+    # the message holds no trip data.
+    for name, pattern in (("home_address", _HOME), ("accommodation_address", _STAY)):
+        found = pattern.search(text)
+        if found and (asked == name or _STREET.search(found.group(1))):
+            result[name] = _address(found.group(1))
+    trip_data = any(
+        result[name] is not None
+        for name in ("departure_earliest", "return_earliest", "travelers", "budget_amount",
+                     "max_stops", "one_way", "selected_option", "access_option", "egress_option")
+    )
+    mode = None
+    if re.search(r"\btaxi\b", lower):
+        mode = "taxi"
+    elif re.search(r"\b(mit dem auto|mit auto|eigenes auto|by car)\b", lower):
+        mode = "car"
+    elif re.search(r"\b(bahn|s-bahn|u-bahn|bus|öffis|öpnv|public transport)\b", lower):
+        mode = "transit"
+    # "mit dem Taxi" alone is an answer about the means of transport, not an address.
+    only_mode = mode is not None and not _STREET.search(bare)
+    if asked in _ADDRESS_FIELDS and result[asked] is None and not trip_data and len(bare) > 2:
+        if not result["confirmed"] and not only_mode and bare.lower() not in _NOT_A_PLACE:
+            result[asked] = _address(bare)
+    if mode:
+        # The sentence itself says which way is meant; otherwise the open question does.
+        if re.search(r"\b(zum flughafen|to the airport)\b", lower):
+            to_stay = False
+        elif re.search(r"\b(zum hotel|zur unterkunft|vom flughafen|to the hotel|from the airport)\b", lower):
+            to_stay = True
+        else:
+            to_stay = asked == "accommodation_address" or result["accommodation_address"]
+        if to_stay and mode != "car":
+            result["egress_mode"] = mode
+        elif not to_stay:
+            result["access_mode"] = mode
+
+
+def _address(text: str) -> str:
+    """"Florastraße 10 in Pankow." -> "Florastraße 10, Pankow"."""
+    text = re.split(r"\s+(?:und|and)\s+(?:ich|wir|i|we)\b", text.strip(), maxsplit=1)[0]
+    return re.sub(r"\s+in\s+", ", ", text.strip(" .!"))
 
 
 def _looks_like_a_place(text: str) -> bool:
