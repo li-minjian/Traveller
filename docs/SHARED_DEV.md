@@ -24,10 +24,7 @@ has browser-level ownership and no cross-device account mapping.
 
 The DEV agent uses `LLM_PROVIDER=offline` and the planner uses
 `FLIGHT_PROVIDER=dummy`. The chat and flight cards use hosted API responses
-with simulated flight data. The current deployed baseline displays the dummy
-flight cards without a badge. This PR labels flight offers from the dummy
-provider as **Simulated flight**. Check the label in the protected Preview
-during the release pilot. The itinerary and map still use sample data.
+with simulated flight data. Flight offers from the dummy provider display **Simulated flight**. The live pilot verified five labels and restored the same conversation after reload. The itinerary and map still use sample data.
 The [public demo](https://traveller-vs.vercel.app/) uses MSW. A review preview
 without branch-scoped backend configuration also falls back to MSW.
 
@@ -173,8 +170,7 @@ and restrict the workflow's admitted principals and write access accordingly.
 A test must show that the trusted workflow can deploy, and that other branches,
 forks, and unintended execution accounts are denied. Record an Actions run,
 Cloud Build ID and provenance, migrations, new revisions, a guest smoke test,
-and rollback before retiring the pinned workflow. The provider, submitter, and
-workflow are proposed and have not been provisioned or tested.
+and rollback before retiring the pinned workflow. The one-SHA rollout and rollback were verified as recorded below. The provider and live switch are disabled between approved deployments.
 [Google Cloud federation guide](https://docs.cloud.google.com/iam/docs/workload-identity-federation-with-deployment-pipelines)
 [GitHub Actions OIDC](https://docs.github.com/en/actions/concepts/security/openid-connect)
 [Cloud Build IAM permission caveats](https://docs.cloud.google.com/build/docs/iam-roles-permissions)
@@ -197,6 +193,21 @@ Verified live on 30 November 2026.
 The original 24 November Chrome check additionally verified flight cards and
 reload. The 30 November checks used fresh HTTP clients against the hosted
 preview. They did not restart a service or alter serving traffic.
+
+## Verified GitHub Actions live pilot (30 November 2026)
+
+| Evidence | Verified result |
+| --- | --- |
+| Source and authorization | Protected DEV commit `e10bfdcec913a3ba0894f398f0fa82a2ad0ac38e` passed [push CI](https://github.com/li-minjian/Traveller/actions/runs/46431603119). The [live workflow](https://github.com/li-minjian/Traveller/actions/runs/46436034644) federated keylessly. Effective permissions limited act-as to `traveller-ci`. |
+| Build | Regional Cloud Build `b9e4e996-3d79-4cae-9d79-40656a617db0` succeeded. Its Developer Connect source and `COMMIT_SHA` matched the exact SHA; executor was `traveller-ci`, with no trigger ID. |
+| Migration | `traveller-migrate-zjpjv` completed one successful task before the new revisions were created. The backend migration files matched the prior serving SHA. |
+| Django | `traveller-git-00009-yat`, `sha256:56e29a48d0e2d985b7220f7b1d41ed4495d98f42221ea110f7271886b5abfac7`. The `shared-dev` tag serves this revision. Default traffic remains on `traveller-git-00002-nb7`. |
+| Planner | `traveller-journey-planner-00004-btm`, `sha256:a95f2b21c6ad9c7d1893ae22b34f8eb8cceb06ad4ae4dce6e3f38d2a7f7fdeb6`. The latest revision serves 100%. Both running digests matched Artifact Registry. |
+| Preview and isolation | The protected Preview at the exact SHA displayed five **Simulated flight** labels and restored the chat on reload. Two independent app-owner cookies proved message and Trip State persistence and three cross-owner HTTP 404s. Direct anonymous Cloud Run health returned HTTP 403. |
+| Rollback and restoration | Planner traffic moved to `traveller-journey-planner-00003-hdk` and the Django tag to `traveller-git-00006-nik`. The existing test sessions and smoke checks passed. Traffic was restored to both validated new revisions, the same migration stayed latest, and smoke checks passed again. |
+| Public demo and cleanup | The public alias stayed on `dpl_2KNE2N8XzY5f5QrEEvBJbCTofbcd`; the home page and mock worker returned 200. The legacy trigger remains disabled. The WIF provider and live switch are disabled and both temporary build bindings were removed. The Vercel CLI probe's generated automation bypass was revoked and the project was verified to have zero automation bypasses. |
+
+See the [permanent configuration in the pilot runbook](CD_PILOT.md) for the approval and recovery procedure.
 
 ## Rollback, pause, and cost
 

@@ -68,6 +68,45 @@ Set the environment variables listed in [the engineering guide](ENGINEERING.md).
 - Confirm the migration execution completed successfully before the rollout, both ready revisions use the new build ID and image digests, and default Django traffic still points to the pre-pilot revision. Verify the private Django health and Planner smokes in Actions and use an authenticated teammate session to check the protected Vercel Preview. Confirm public Vercel deployment and legacy trigger state after the pilot. End the authorization window by disabling the provider and setting `DEV_DEPLOY_ENABLED=false`.
 - For the approved rollback rehearsal, restore the previous Planner traffic and the previous Django `shared-dev` tag using the existing rollback commands from #150. Check both traffic assignments and repeat the protected smoke. Record the resulting known-good state. Leave the database schema in place. A migration that is incompatible with the old revisions blocks this rehearsal and requires a separate recovery decision. Keep the verified pinned-build path available.
 
-## Automatic execution assessment
+## Permanent activation candidate
 
-Keep the pilot on manual dispatch. After a successful manual deployment and rollback, the same workflow can be made reusable and called from `Traveller CI` after `Quality Gate` on protected DEV pushes. Gate on the reviewed push event, exact repository/ref, exact current SHA and the successful gate in that same run. The current CI run is still in progress when the downstream job starts, so this change needs its own verifier and tests. The reusable call preserves the DEV ref for environment checks and needs a separately approved OIDC claim policy for the exact caller and reusable workflow. A `workflow_run` listener uses the default branch's ref by default, which conflicts with the current DEV-only environment and provider. Keep the exact environment branch restriction and the same concurrency group. Enable persistent execution after the successful manual pilot and approval of the automation's trust policy. [GitHub workflow events](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#workflow_run)
+The live pilot and rollback succeeded. See [the verified operating record](SHARED_DEV.md#verified-github-actions-live-pilot-30-november-2026). This configuration awaits explicit activation approval. Both enable switches are off or unset and the one-SHA provider is disabled.
+
+### Integration flow
+
+After a successful push to protected `main`, anyone with ordinary repository write access can run `bash ci/prepare-dev-sync.sh` from the canonical clone to open one synchronization PR into the protected DEV branch. `--check` builds nothing and checks the candidate. The script checks main's exact push gate and refuses to overwrite a DEV tree absent from main history. It creates a branch whose sole change is to use the exact approved main tree relative to the current DEV parent. It opens a normal PR. Squash-merge only after the strict PR Quality Gate, just as for other changes. Batch several main merges in one sync. The existing repository policy forbids Actions from opening or approving PRs, so synchronization uses the maintainer's normal GitHub login and keeps the repository setting and branch rules intact.
+
+`Traveller CI` on protected DEV runs the full suite. After its successful **Quality Gate**, it calls the reusable `deploy-shared-dev.yml` at the same SHA. The preflight reads the current Actions attempt and its exact Gate job, then rechecks the DEV tip before submission. Manual dispatch keeps the existing completed-push-CI check. Forks, PRs, tags and other branches never enter the automatic deployment job.
+
+### Approval and exact settings
+
+1. Merge this configuration through protected `main`, then use its synchronization PR into protected DEV. Verify both push CI runs while automation is still disabled. Retain the disabled legacy Cloud Build trigger and public Vercel guard until the public release policy is decided.
+2. Reuse `traveller-github-dev/github`, the two existing keyless service accounts and the `shared-dev` environment. Keep its exact DEV branch restriction and zero required reviewers. Keep the issuer, default audience and mapped subject unchanged. Replace only the provider's one-SHA condition with the CEL below. The branch current commit, caller workflow and reusable workflow must refer to the same source SHA. Keep `roles/iam.workloadIdentityUser` on the submitter and OpenID-token creation on the smoke identity granted to the existing mapped subject. Keep the smoke identity's Invoker on Django only.
+3. On explicit activation approval bind `projects/bpvs-traveler/roles/travellerGithubBuildSubmit` to `traveller-gh-submit` on the project. The role contains only `cloudbuild.builds.create` and `cloudbuild.builds.get`. Bind `roles/iam.serviceAccountUser` for that submitter only on `traveller-ci`. Verify the effective permissions, including denial of act-as on the Compute default and other runtime accounts. Preserve the existing executor bindings. Enable the provider, set environment variable `DEV_DEPLOY_ENABLED=true`, and set repository variable `DEV_AUTO_DEPLOY_ENABLED=true` last. The first automatic release is the next successful push on protected DEV; workflow approval and merge settings stay unchanged.
+
+```text
+assertion.repository_id == '1418649544' &&
+assertion.repository_owner_id == '211904136' &&
+assertion.ref == 'refs/heads/feature/cloud-run-deployment' &&
+assertion.ref_type == 'branch' &&
+(assertion.ref_protected == 'true' || assertion.ref_protected == true) &&
+assertion.environment == 'shared-dev' &&
+assertion.workflow_sha == assertion.sha &&
+(
+  (assertion.event_name == 'push' &&
+   assertion.workflow_ref == 'li-minjian/Traveller/.github/workflows/ci.yml@refs/heads/feature/cloud-run-deployment' &&
+   assertion.job_workflow_ref == 'li-minjian/Traveller/.github/workflows/deploy-shared-dev.yml@refs/heads/feature/cloud-run-deployment' &&
+   assertion.job_workflow_sha == assertion.sha)
+  ||
+  (assertion.event_name == 'workflow_dispatch' &&
+   assertion.workflow_ref == 'li-minjian/Traveller/.github/workflows/deploy-shared-dev.yml@refs/heads/feature/cloud-run-deployment')
+)
+```
+
+### Overlap and recovery
+
+GitHub serializes automatic and manual deployments under the existing concurrency group. The acquire job atomically creates lightweight tag `refs/tags/ci/dev-build-lease` at the deployment SHA before the credentialed job can run. Competing creates fail. The release job verifies tag ownership and clears it only after a successful build receipt and smoke test. A cancellation, timeout or failed smoke deliberately leaves the lease. Only the protected release's lease jobs write the ref. The WIF job keeps read-only repository contents and its token permission. The exact caller must declare `contents: write` to allow those reusable jobs; PR CI and normal main push jobs stay read-only. The tag is outside both integration branches and outside the CI push filter.
+
+To reconcile a retained lease, find its SHA and the workflow run. Use the recorded build ID or look up recent regional Cloud Builds by the exact source SHA. Confirm there is no queued or working build, any migration has finished, and the currently serving revisions pass smoke tests before deleting the exact tag. GitHub cancellation is not proof a Cloud Build stopped. Verify the Cloud Build receipt, migration and deployment logs and record the recovery. The pinned manual Cloud Build and two-service traffic rollback remain the operator's recovery path. Coordinate manual submissions and rollbacks with the same lease and regional build state. When automatic deployment fails after a green Gate, the workflow result is failed. Reconcile the lease and rerun the full CI workflow before GitHub dispatch, or use the pinned operator path. A database restore or incompatible schema recovery is a separate decision.
+
+Pause new automatic runs with `DEV_AUTO_DEPLOY_ENABLED=false`. Set the environment live switch to `false` and disable the provider to suspend live workflow submissions. Reconcile already accepted builds before changing serving traffic. The public build guard remains independently managed.

@@ -1,6 +1,14 @@
 name: Deploy shared DEV
 
 on:
+  workflow_call:
+    inputs:
+      commit_sha:
+        type: string
+        required: true
+      deploy:
+        type: boolean
+        required: true
   workflow_dispatch:
     inputs:
       commit_sha:
@@ -37,11 +45,38 @@ jobs:
           RELEASE_SHA: ${{ inputs.commit_sha }}
         run: bash ci/verify-dev-release.sh
 
+  lease:
+    name: Acquire Shared DEV build lease
+    needs: verify
+    if: inputs.deploy
+    environment: shared-dev
+    permissions:
+      contents: write
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Acquire lease only for enabled live deployment
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ENABLED: ${{ vars.DEV_DEPLOY_ENABLED }}
+        run: |
+          [[ "$ENABLED" == true ]] || { echo "Live deployment is disabled."; exit 1; }
+          set -euo pipefail
+          tip=$(gh api "repos/$GITHUB_REPOSITORY/branches/feature%2Fcloud-run-deployment" --jq '.commit.sha')
+          [[ "$tip" == "$GITHUB_SHA" ]] || { echo "A newer DEV commit is available."; exit 1; }
+          bash ci/dev-build-lease.sh acquire
+
   deploy:
     name: Authenticate and run the DEV pilot
-    needs: verify
+    needs: [verify, lease]
     # GitHub checks the protected environment independently of the preflight script.
     if: >-
+      !cancelled() && needs.verify.result == 'success' &&
+      ((inputs.deploy && needs.lease.result == 'success') ||
+       (!inputs.deploy && needs.lease.result == 'skipped')) &&
       github.repository_id == '1418649544' &&
       github.ref == 'refs/heads/feature/cloud-run-deployment' &&
       github.ref_protected
@@ -124,3 +159,21 @@ jobs:
             -H "Authorization: Bearer $ID_TOKEN" "$BACKEND_URL/api/v1/places/")
           jq -e 'any(.results[]; .name == "Berlin")' <<< "$places"
           echo "Authenticated health and planner smoke passed." >> "$GITHUB_STEP_SUMMARY"
+
+  release-lease:
+    name: Release Shared DEV build lease
+    needs: [lease, deploy]
+    if: needs.lease.result == 'success' && needs.deploy.result == 'success'
+    environment: shared-dev
+    permissions:
+      contents: write
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Remove verified deployment lease
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash ci/dev-build-lease.sh release
