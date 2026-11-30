@@ -18,4 +18,4 @@ Closes #<!-- Ticketnummer. Für Teilaufgaben: Refs #… -->
 ## Vor dem Merge
 
 - [ ] Ticket-DoD und [gemeinsame DoD](../docs/DEFINITION_OF_DONE.md) erfüllt.
-- [ ] Quality Gate auf dem aktuellen Stand grün. Peer-Review abgeschlossen und Gespräche aufgelöst.
+- [ ] Quality Gate auf dem aktuellen Stand grün. Offene Review-Gespräche aufgelöst. Peer-Review ist empfohlen.

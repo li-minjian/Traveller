@@ -1,5 +1,6 @@
 """Exercise the release preflight without GitHub, OIDC or Cloud Build access."""
 
+import json
 import os
 from pathlib import Path
 import subprocess
@@ -105,6 +106,29 @@ class VerifyDevReleaseTests(unittest.TestCase):
                 result, summary = self.run_preflight(CI_CASE=case)
                 self.assertNotEqual(result.returncode, 0, case)
                 self.assertEqual(summary, "")
+
+
+    def test_branch_and_environment_policies_require_technical_checks_only(self):
+        root = Path(__file__).parent
+        branch = json.loads((root / "branch-protection.json").read_text())
+        rules = {rule["type"]: rule.get("parameters") for rule in branch["rules"]}
+        self.assertEqual(branch["bypass_actors"], [])
+        self.assertEqual(branch["conditions"]["ref_name"]["include"], [
+            "refs/heads/main", "refs/heads/feature/cloud-run-deployment",
+        ])
+        self.assertTrue({"deletion", "non_fast_forward", "required_linear_history"} <= rules.keys())
+        self.assertEqual(rules["pull_request"]["required_approving_review_count"], 0)
+        self.assertTrue(rules["pull_request"]["required_review_thread_resolution"])
+        self.assertTrue(rules["required_status_checks"]["strict_required_status_checks_policy"])
+        self.assertEqual(rules["required_status_checks"]["required_status_checks"], [
+            {"context": "Quality Gate", "integration_id": 15368},
+        ])
+        environment = json.loads((root / "shared-dev-environment.json").read_text())
+        self.assertEqual(environment["reviewers"], [])
+        self.assertEqual(environment["wait_timer"], 0)
+        self.assertEqual(environment["deployment_branch_policy"], {
+            "protected_branches": False, "custom_branch_policies": True,
+        })
 
 
 if __name__ == "__main__":
