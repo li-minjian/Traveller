@@ -68,9 +68,9 @@ Set the environment variables listed in [the engineering guide](ENGINEERING.md).
 - Confirm the migration execution completed successfully before the rollout, both ready revisions use the new build ID and image digests, and default Django traffic still points to the pre-pilot revision. Verify the private Django health and Planner smokes in Actions and use an authenticated teammate session to check the protected Vercel Preview. Confirm public Vercel deployment and legacy trigger state after the pilot. End the authorization window by disabling the provider and setting `DEV_DEPLOY_ENABLED=false`.
 - For the approved rollback rehearsal, restore the previous Planner traffic and the previous Django `shared-dev` tag using the existing rollback commands from #150. Check both traffic assignments and repeat the protected smoke. Record the resulting known-good state. Leave the database schema in place. A migration that is incompatible with the old revisions blocks this rehearsal and requires a separate recovery decision. Keep the verified pinned-build path available.
 
-## Permanent activation candidate
+## Permanent operating configuration
 
-The live pilot and rollback succeeded. See [the verified operating record](SHARED_DEV.md#verified-github-actions-live-pilot-30-november-2026). This configuration awaits explicit activation approval. Both enable switches are off or unset and the one-SHA provider is disabled.
+The live pilot and rollback succeeded. Permanent activation is live and [the first automatic run](https://github.com/li-minjian/Traveller/actions/runs/46444436132/attempts/2) verified the exact DEV SHA `dff2e86034e24162e40181d691a984c2aecf2578`. Both switches are enabled. The provider uses the permanent trust below. See [the permanent acceptance record](SHARED_DEV.md#permanent-deployment-acceptance-30-november-2026).
 
 ### Integration flow
 
@@ -78,7 +78,7 @@ After a successful push to protected `main`, anyone with ordinary repository wri
 
 `Traveller CI` on protected DEV runs the full suite. After its successful **Quality Gate**, it calls the reusable `deploy-shared-dev.yml` at the same SHA. The preflight reads the current Actions attempt and its exact Gate job, then rechecks the DEV tip before submission. Manual dispatch keeps the existing completed-push-CI check. Forks, PRs, tags and other branches never enter the automatic deployment job.
 
-### Approval and exact settings
+### Activation record and exact settings
 
 1. Merge this configuration through protected `main`, then use its synchronization PR into protected DEV. Verify both push CI runs while automation is still disabled. Retain the disabled legacy Cloud Build trigger and public Vercel guard until the public release policy is decided.
 2. Reuse `traveller-github-dev/github`, the two existing keyless service accounts and the `shared-dev` environment. Keep its exact DEV branch restriction and zero required reviewers. Keep the issuer, default audience and mapped subject unchanged. Replace only the provider's one-SHA condition with the CEL below. The branch current commit, caller workflow and reusable workflow must refer to the same source SHA. Keep `roles/iam.workloadIdentityUser` on the submitter and OpenID-token creation on the smoke identity granted to the existing mapped subject. Keep the smoke identity's Invoker on Django only.
