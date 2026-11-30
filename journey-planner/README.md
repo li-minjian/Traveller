@@ -1,6 +1,6 @@
 # Journey Planner
 
-Der Journey Planner nimmt Suchaufträge an, fragt die Transportservices ab und wählt passende Reisevarianten aus.
+Eigener Service mit Django 5.2 LTS und Django REST Framework, Python 3.14, Port 8001. Er nimmt den Suchauftrag des Main-Agent entgegen, fragt seine Provider nach Verbindungen, filtert nach den harten Kriterien, sortiert und antwortet mit höchstens fünf Varianten. Nennt der Auftrag einen Zeitraum für den Rückflug, sucht er beide Richtungen und antwortet mit Paaren aus Hin- und Rückflug. Er hat **keine Datenbank und kein LLM**, dieselbe Anfrage ergibt immer dieselbe Antwort.
 
 Bisher enthält dieser Ordner nur die Anbindung an die Transportservices: eine eigene Umsetzung des DS1-Vertrags als Python-Typen, den generischen Aufrufer und Mock-Services. Verbindlich ist der Vertrag in [`domain-services/contract/openapi.yaml`](../domain-services/contract/openapi.yaml); der Code hier ist nur die Sicht des Journey Planners darauf.
 
@@ -43,15 +43,18 @@ Altersabhängige Tarife: Bahn – unter 6 Jahren frei, unter 15 halber Preis; Fl
 
 Nur Python-Standardbibliothek, Python ≥ 3.12 (Projektstandard 3.14).
 
-## Tests
+Die DS1-Tests laufen mit `python manage.py test` zusammen mit den Planner-Tests, oder einzeln ohne Django:
 
 ```sh
 cd journey-planner
-python3 -m unittest -v
+python3 -m unittest tests.test_contract -v
 ```
 
 Die Tests brauchen kein Netz und keine Zugangsdaten. Sind `jsonschema` und `pyyaml` installiert, prüft ein zusätzlicher Test die Beispiele gegen `openapi.yaml`; sonst wird er übersprungen. `domain-services/contract/examples/result-success.json` ist echte Ausgabe des Flug-Mocks: Ändert sich der Mock, schlägt `test_examples_match_mock_output` fehl.
 
-## Noch nicht enthalten
+### Worauf man achten muss
 
-Der Journey-Planner-Service selbst (JP01), seine Docker-Compose-Einbindung (IN02) und echte Transportservices (DS2, DS6) sind **geplant**.
+- **Timeout:** Das Backend wartet höchstens `JOURNEY_PLANNER_TIMEOUT_SECONDS` (Standard 10 Sekunden) auf den Planner. Die Provider werden nacheinander abgefragt, bei Hin- und Rückflug jeder zweimal. Die Summe ihrer Timeouts muss also auch dann darunter bleiben. Sonst meldet der Chat einen nicht erreichbaren Planner statt `provider_unavailable`.
+- **Orte:** Der Auftrag enthält Ortsnamen so, wie der Agent sie aus dem Gespräch gelesen hat, etwa „Berlin“ oder „Lissabon“. Wer daraus die Orts-IDs von DS1 macht, ist offen, siehe [ARCHITECTURE_PROTOTYPE.md](../docs/ARCHITECTURE_PROTOTYPE.md#5-offene-punkte). Kennt der Provider einen Ort nicht, liefert er `[]`.
+- **Budget und Umstiege** darf der Provider an den Service weitergeben, wenn DS1 das vorsieht, um weniger Daten zu holen. Verlassen darf er sich darauf nicht, und der Grund für „keine Treffer“ wird dann ungenauer. Bei Hin- und Rückflug gilt `max_price` für beide Flüge zusammen und nicht für den einzelnen Flug.
+- **Weitere Verkehrsmittel:** Ein Provider mit anderem `mode` wird erst gefragt, wenn der Auftrag dieses Verkehrsmittel nennt. Dafür müssen `SUPPORTED_MODES` in `planner/contract.py`, `SEARCH_CONTRACT.md` und der Agent (`modes` in `backend/agent/main_agent.py`) erweitert werden. Das ist dann mehr als ein neuer Provider.
