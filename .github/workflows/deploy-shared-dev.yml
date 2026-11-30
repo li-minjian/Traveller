@@ -1,0 +1,121 @@
+name: Deploy shared DEV
+
+on:
+  workflow_dispatch:
+    inputs:
+      commit_sha:
+        description: Full reviewed SHA at the tip of feature/cloud-run-deployment
+        type: string
+        required: true
+
+permissions: {}
+
+concurrency:
+  group: traveller-shared-dev
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    name: Verify trusted release and CI
+    if: >-
+      github.repository_id == '1418649544' &&
+      github.ref == 'refs/heads/feature/cloud-run-deployment' &&
+      github.ref_protected
+    permissions:
+      actions: read
+      contents: read
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Verify successful CI for the exact push
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_SHA: ${{ inputs.commit_sha }}
+        run: |
+          set -euo pipefail
+          [[ "$RELEASE_SHA" =~ ^[0-9a-f]{40}$ && "$RELEASE_SHA" == "$GITHUB_SHA" ]]
+          path="repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs"
+          read -r run_id conclusion < <(gh api -X GET "$path" \
+            -f event=push -f branch=feature/cloud-run-deployment -f head_sha="$GITHUB_SHA" \
+            --jq '.workflow_runs[0] | [.id, .conclusion] | @tsv')
+          [[ "$conclusion" == success ]]
+          gate=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run_id/jobs" \
+            --jq '.jobs[] | select(.name == "Quality Gate") | .conclusion')
+          [[ "$gate" == success ]]
+          echo "Verified CI for $GITHUB_SHA in Actions run $run_id" >> "$GITHUB_STEP_SUMMARY"
+
+  deploy:
+    name: Authorize and deploy pinned build
+    needs: verify
+    environment: shared-dev
+    permissions:
+      contents: read
+      id-token: write
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Verify pilot configuration before authenticating
+        env:
+          ENABLED: ${{ vars.DEV_DEPLOY_ENABLED }}
+          WIF_PROVIDER: ${{ vars.DEV_WIF_PROVIDER }}
+          SUBMITTER: ${{ vars.DEV_SUBMITTER_ACCOUNT }}
+          SMOKE_ACCOUNT: ${{ vars.DEV_SMOKE_ACCOUNT }}
+          BACKEND_URL: ${{ vars.DEV_BACKEND_URL }}
+          BACKEND_AUDIENCE: ${{ vars.DEV_BACKEND_AUDIENCE }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          [[ "$ENABLED" == true ]]
+          [[ -n "$WIF_PROVIDER" && -n "$SUBMITTER" && -n "$SMOKE_ACCOUNT" ]]
+          [[ "$BACKEND_URL" =~ ^https://shared-dev---[a-z0-9.-]+\.run\.app$ ]]
+          [[ "$BACKEND_AUDIENCE" =~ ^https://[a-z0-9.-]+\.run\.app$ ]]
+          [[ -s cloudbuild.yaml && -s deploy/cloud-run-dev.sh ]]
+          current_sha=$(gh api "repos/$GITHUB_REPOSITORY/branches/feature%2Fcloud-run-deployment" \
+            --jq '.commit.sha')
+          [[ "$current_sha" == "$GITHUB_SHA" ]]
+      - name: Authenticate the Cloud Build submitter
+        uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3
+        with:
+          workload_identity_provider: ${{ vars.DEV_WIF_PROVIDER }}
+          service_account: ${{ vars.DEV_SUBMITTER_ACCOUNT }}
+      - uses: google-github-actions/setup-gcloud@aa5489c8933f4cc7a4f7d45035b3b1440c9c10db # v3
+      - name: Submit and wait for the reviewed DEV build
+        env:
+          PROJECT_ID: ${{ vars.DEV_PROJECT_ID }}
+          REGION: ${{ vars.DEV_REGION }}
+          SOURCE_LINK: ${{ vars.DEV_SOURCE_LINK }}
+          EXECUTION_ACCOUNT: ${{ vars.DEV_BUILD_EXECUTION_ACCOUNT }}
+          DB_HOST: ${{ vars.DEV_DB_HOST }}
+          MIGRATION_DB_HOST: ${{ vars.DEV_MIGRATION_DB_HOST }}
+          DB_USER: ${{ vars.DEV_DB_USER }}
+          DB_NAME: ${{ vars.DEV_DB_NAME }}
+          BACKEND_HOST: ${{ vars.DEV_BACKEND_HOST }}
+        run: bash ci/submit-dev-build.sh
+      - name: Mint a short-lived backend smoke token
+        id: smoke-auth
+        uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3
+        with:
+          workload_identity_provider: ${{ vars.DEV_WIF_PROVIDER }}
+          service_account: ${{ vars.DEV_SMOKE_ACCOUNT }}
+          create_credentials_file: false
+          export_environment_variables: false
+          token_format: id_token
+          id_token_include_email: true
+          id_token_audience: ${{ vars.DEV_BACKEND_AUDIENCE }}
+      - name: Smoke test tagged Django, PostgreSQL and Planner
+        env:
+          BACKEND_URL: ${{ vars.DEV_BACKEND_URL }}
+          ID_TOKEN: ${{ steps.smoke-auth.outputs.id_token }}
+        run: |
+          set -euo pipefail
+          health=$(curl --fail --silent --show-error --max-time 45 --retry 3 \
+            -H "Authorization: Bearer $ID_TOKEN" "$BACKEND_URL/api/v1/health/")
+          jq -e '.status == "ok" and .database == "ok"' <<< "$health"
+          places=$(curl --fail --silent --show-error --max-time 45 --retry 3 \
+            -H "Authorization: Bearer $ID_TOKEN" "$BACKEND_URL/api/v1/places/")
+          jq -e 'any(.results[]; .name == "Berlin")' <<< "$places"
+          echo "Authenticated health and planner smoke passed." >> "$GITHUB_STEP_SUMMARY"
