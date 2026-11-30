@@ -102,7 +102,7 @@ describe('planning chat', () => {
     expect(screen.getByLabelText<HTMLInputElement>('Travelers').value).toBe('2');
   });
 
-  it('shows a structured journey after the inferred destination is confirmed', async () => {
+  it('labels the simulated flight after the inferred destination is confirmed', async () => {
     const { send } = await openChat();
     await send('Berlin to Lissabon');
     await screen.findByText(/Did you mean Lissabon/);
@@ -111,6 +111,7 @@ describe('planning chat', () => {
     await send('yes');
     await screen.findByText('I found a sample flight.');
     expect(screen.getByText(/EX 1201/)).toBeTruthy();
+    expect(screen.getByText('Simulated flight')).toBeTruthy();
     expect(screen.getByText('recommended')).toBeTruthy();
   });
 
@@ -121,6 +122,7 @@ describe('planning chat', () => {
     await send('yes');
 
     await screen.findByText('No flights match this demo search.');
+    expect(screen.queryByText('Simulated flight')).toBeNull();
     expect(screen.queryByText(/EX 1201/)).toBeNull();
   });
 
