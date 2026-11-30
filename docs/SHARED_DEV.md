@@ -121,11 +121,10 @@ documents the caller, service agent, and execution account separately.
 [Trigger account permissions](https://docs.cloud.google.com/build/docs/cloud-build-service-account#build_triggers)
 [User-managed build identities](https://docs.cloud.google.com/build/docs/securing-builds/configure-user-specified-service-accounts)
 
-The original trigger `f3104fff-f432-4787-a45e-a57f8c629f3c` remains on
-`main` using the default Compute Engine account and an inline root-Dockerfile
+The original trigger `f3104fff-f432-4787-a45e-a57f8c629f3c` is disabled in
+place. Its retained configuration targets `main` using the default Compute Engine account and an inline root-Dockerfile
 build. No DEV replacement exists. The old deploy step has no `--no-traffic`
-flag, so resolve legacy trigger behavior before adding a root Dockerfile to
-`main`. Current broad grants on the default account remain in place pending
+flag. Keep the trigger disabled while the integration PRs are being merged. Current broad grants on the default account remain in place pending
 dependency review. The audit trail can be revisited in Logs Explorer by
 filtering `protoPayload.serviceName="cloudbuild.googleapis.com"` and the
 `CreateBuildTrigger` and `UpdateBuildTrigger` method suffixes.
@@ -139,25 +138,20 @@ keeps the existing registry, migration job, and deployment logic. Giving the
 GitHub identity direct Cloud Run, Artifact Registry, and secret roles would
 duplicate the build executor's access.
 
-Actions are enabled. The repository ID is `1418649544` and owner ID is
-`211904136`. The 30 November inspection returned no GitHub environment and no
-effective ruleset rules for the DEV ref, and its classic protection flag was
-false. Protect that ref and its deployment
-workflow before enabling federation. The current Vercel pool serves application
-traffic and remains separate from GitHub CI.
+Actions are enabled. Repository ID `1418649544` and owner ID `211904136`
+scope the separate GitHub OIDC provider. The `shared-dev` environment allows
+exactly `feature/cloud-run-deployment`. It uses technical checks and zero
+required reviewers. The public Vercel demo is held on its existing deployment
+during the merge window by the production-only build guard on `main`.
 
-For an approved pilot, use a separate GitHub OIDC provider with the numeric repo
-and owner claims, exact `refs/heads/feature/cloud-run-deployment`, and exact
-deployment workflow identity. Give only the deploying job `id-token: write`
-and `contents: read` and use commit-pinned actions. An initial pilot can use
-a push to the protected DEV branch with an environment reviewer gate.
-`workflow_dispatch` requires the workflow to be registered on the default
-branch, which would need a separately coordinated change. Keep pull-request
-and fork events out of the deployment job. Hold the workflow concurrency group
-until the submitted Cloud Build reaches a terminal state, and leave active
-migrations running. Check out and submit the same reviewed SHA.
-[GitHub workflow events](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#workflow_dispatch)
-[Deployment environment protections](https://docs.github.com/en/actions/reference/workflows-and-actions/deployments-and-environments)
+[PR #155](https://github.com/li-minjian/Traveller/pull/155) installs the
+dispatch workflow and describes the pilot. The workflow checks the protected
+DEV ref and successful push CI for the exact tip SHA before it can request
+short-lived credentials. Start with identity-only mode and enable a live
+submission only after explicit authorization for that SHA. Keep PR and fork
+events outside the deployment job. Serialize deployments until the submitted
+Cloud Build reaches a terminal state and leave active migrations running.
+[GitHub workflow events](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows)
 
 Use a dedicated submitter identity with federation access only from that
 workflow, the documented Cloud Build create/get permissions needed by the pilot,
@@ -208,8 +202,8 @@ An application rollback does not reverse database migrations.
 Pause DEV releases by stopping pinned submissions. To pause teammate access,
 revoke the branch link in Vercel and keep Preview protection enabled. Restricting
 all owner access or removing the private tag requires a separately coordinated
-change. A merge to `main` can trigger a public Vercel build as well as the
-legacy Cloud Build trigger, so coordinate that merge separately from PR review.
+change. Before merging either integration PR, verify that the legacy Cloud Build
+trigger is disabled and production builds from `main` are temporarily skipped.
 
 Both serving services scale to zero at idle and use 1 vCPU, 512 MiB, concurrency
 4, and a two-instance cap per revision. The registry measured 188.935 MB on
