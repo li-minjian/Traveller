@@ -82,7 +82,7 @@ After a successful push to protected `main`, anyone with ordinary repository wri
 
 1. Merge this configuration through protected `main`, then use its synchronization PR into protected DEV. Verify both push CI runs while automation is still disabled. Retain the disabled legacy Cloud Build trigger and public Vercel guard until the public release policy is decided.
 2. Reuse `traveller-github-dev/github`, the two existing keyless service accounts and the `shared-dev` environment. Keep its exact DEV branch restriction and zero required reviewers. Keep the issuer, default audience and mapped subject unchanged. Replace only the provider's one-SHA condition with the CEL below. The branch current commit, caller workflow and reusable workflow must refer to the same source SHA. Keep `roles/iam.workloadIdentityUser` on the submitter and OpenID-token creation on the smoke identity granted to the existing mapped subject. Keep the smoke identity's Invoker on Django only.
-3. On explicit activation approval bind `projects/bpvs-traveler/roles/travellerGithubBuildSubmit` to `traveller-gh-submit` on the project. The role contains only `cloudbuild.builds.create` and `cloudbuild.builds.get`. Bind `roles/iam.serviceAccountUser` for that submitter only on `traveller-ci`. Verify the effective permissions, including denial of act-as on the Compute default and other runtime accounts. Preserve the existing executor bindings. Enable the provider, set environment variable `DEV_DEPLOY_ENABLED=true`, and set repository variable `DEV_AUTO_DEPLOY_ENABLED=true` last. The first automatic release is the next successful push on protected DEV; workflow approval and merge settings stay unchanged.
+3. On explicit activation approval bind `projects/bpvs-traveler/roles/travellerGithubBuildSubmit` to `traveller-gh-submit` on the project. The role contains only `cloudbuild.builds.create` and `cloudbuild.builds.get`. Bind `roles/iam.serviceAccountUser` for that submitter only on `traveller-ci`. Verify the effective permissions, including denial of act-as on the Compute default and other runtime accounts. Preserve the existing executor bindings. Enable the provider, set environment variable `DEV_DEPLOY_ENABLED=true`, and set repository variable `DEV_AUTO_DEPLOY_ENABLED=true` last. The first automatic release comes from protected DEV push CI. For initial verification, rerun the successful sync-merge push after enabling the switches; the workflow keeps that push event and exact SHA. If GitHub does not pick up the enabled switch on that attempt, pause and use the next authorized normal sync push. Workflow approval and merge settings stay unchanged.
 
 ```text
 assertion.repository_id == '1418649544' &&
@@ -102,6 +102,14 @@ assertion.workflow_sha == assertion.sha &&
    assertion.workflow_ref == 'li-minjian/Traveller/.github/workflows/deploy-shared-dev.yml@refs/heads/feature/cloud-run-deployment')
 )
 ```
+
+### Infrastructure-sensitive changes
+
+WIF binds token issuance to the protected DEV branch, the workflow paths, and an exact source SHA. It does not attest to the contents of those files. A contributor with repository write access who merges a change to a privileged workflow or build input can influence what the cloud identities execute. A green general-purpose Quality Gate does not certify that an IAM, build, or release change is safe.
+
+The infrastructure owner should review changes affecting `.github/workflows/`, `ci/verify-dev-release.sh`, `ci/dev-build-lease.sh`, `ci/submit-dev-build.sh`, `ci/prepare-dev-sync.sh`, `cloudbuild.yaml`, `deploy/`, service Dockerfiles and deploy-time dependency definitions. Check action pins, new code executed while credentials are available, image provenance, environment scope and effective permissions. Migrations need compatibility and rollback review. If a change alters the trust boundary, pause auto deployment and check the exact DEV SHA and resulting workflow before resuming. Keep write access limited to trusted maintainers. Protecting only workflow paths would leave the Cloud Build inputs exposed.
+
+This is an operational control. The current GitHub rules do not enforce infrastructure-owner review. Routine feature PRs need no independent approval. If the team needs an enforced boundary for less-trusted writers, use a separately agreed path-scoped owner review for the privileged files while preserving zero general approvers.
 
 ### Overlap and recovery
 

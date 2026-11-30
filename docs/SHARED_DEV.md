@@ -35,7 +35,7 @@ without branch-scoped backend configuration also falls back to MSW.
 3. Zum gemeinsamen Testen die geschützte Shared-DEV-Preview mit dem freigegebenen Team-Zugang öffnen. Bei fehlendem Zugriff die Projektverantwortung fragen. Cloud-Konten und Datenbankzugänge sind dafür nicht erforderlich.
 4. Bei einem Fehler Issue, Commit, Schritte zum Nachstellen und den CI- oder Deployment-Lauf angeben. Private Zugangslinks und Zugangsdaten gehören nicht ins Issue.
 
-Die öffentliche Demo ist die separate MSW-Demo. Shared DEV verwendet die gemeinsame API und Datenbank mit simulierten Flugangeboten. Bis zur Abnahme des Actions-Piloten aktualisiert die Projektverantwortung Shared DEV über den gepinnten Build. Der geplante automatische Rollout folgt einem grünen Lauf auf dem geschützten DEV-Branch und meldet den abschließenden Smoke-Test.
+Die öffentliche Demo ist die separate MSW-Demo. Shared DEV verwendet die gemeinsame API und Datenbank mit simulierten Flugangeboten. Der manuelle WIF-Rollout und Rollback sind verifiziert. Für den dauerhaften Ablauf können Teammitglieder mehrere Änderungen nach `main` bündeln und nach grüner Push-CI mit `bash ci/prepare-dev-sync.sh` einen normalen Sync-PR nach DEV öffnen. Nach dessen Merge folgt bei aktivierter Automatisierung der Rollout automatisch auf den grünen DEV-Quality-Gate. Deployment-Probleme im Issue mit dem fehlgeschlagenen Actions-Lauf melden. Der gepinnte Build bleibt der Wiederherstellungsweg der Projektverantwortung.
 
 ## IAM and configuration
 
