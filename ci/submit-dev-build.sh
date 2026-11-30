@@ -17,9 +17,10 @@ for value in "$DB_HOST" "$MIGRATION_DB_HOST" "$DB_USER" "$DB_NAME" "$BACKEND_HOS
 done
 
 target=(--project="$PROJECT_ID" --region="$REGION")
+build_account="projects/$PROJECT_ID/serviceAccounts/$EXECUTION_ACCOUNT"
 build_id=$(gcloud builds submit "$SOURCE_LINK" "${target[@]}" \
   --revision="$GITHUB_SHA" --config=cloudbuild.yaml \
-  --service-account="projects/$PROJECT_ID/serviceAccounts/$EXECUTION_ACCOUNT" \
+  --service-account="$build_account" \
   --substitutions="^|^COMMIT_SHA=$GITHUB_SHA|_DEPLOY_DEV=true|_DB_HOST=$DB_HOST|_MIGRATION_DB_HOST=$MIGRATION_DB_HOST|_DB_USER=$DB_USER|_DB_NAME=$DB_NAME|_BACKEND_HOST=$BACKEND_HOST" \
   --async --quiet --format='value(id)')
 [[ "$build_id" =~ ^[0-9a-f-]{36}$ ]] || exit 1
@@ -27,7 +28,16 @@ printf 'Release commit `%s`, Cloud Build `%s` (%s).\n' "$GITHUB_SHA" "$build_id"
 
 deadline=$((SECONDS + 1500))
 while (( SECONDS < deadline )); do
-  status=$(gcloud builds describe "$build_id" "${target[@]}" --format='value(status)')
+  build=$(gcloud builds describe "$build_id" "${target[@]}" --format=json)
+  status=$(jq -er --arg sha "$GITHUB_SHA" --arg link "$SOURCE_LINK" --arg account "$build_account" '
+    select(.source.developerConnectConfig.revision == $sha and
+           .source.developerConnectConfig.gitRepositoryLink == $link and
+           .substitutions.COMMIT_SHA == $sha and .serviceAccount == $account and
+           (.buildTriggerId // "") == "") | .status
+  ' <<< "$build") || {
+    echo "Cloud Build $build_id does not match the authorized pinned submission." >&2
+    exit 1
+  }
   echo "Cloud Build $build_id: $status"
   case "$status" in
     SUCCESS) exit 0 ;;
