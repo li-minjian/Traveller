@@ -45,6 +45,8 @@ Traveller ist öffentlich und Actions sind aktiv. GitHub stellt klassische Branc
 
 Der freigegebene Betrieb nutzt weiterhin einen manuellen, SHA-gepinnten regionalen Cloud Build. Ablauf, Betriebsdaten und der offene Trigger-403 stehen in [PR #150 und dessen Shared-DEV-Anleitung](https://github.com/li-minjian/Traveller/pull/150). CI und Merge-Standard sind davon unabhängig. Der Actions-Entwurf braucht `cloudbuild.yaml`, `deploy/cloud-run-dev.sh` und die privaten HTTP-Endpunkte aus dem geprüften Deployment-Stand sowie die CI- und Deployment-Workflows auf dem DEV-Branch. Die manuelle Auswahl eines Workflows setzt voraus, dass die Datei zugleich auf dem Default-Branch registriert ist. Ein Merge nach `main` kann bestehende Vercel- und Cloud-Build-Integrationen auslösen. Vor dem Merge mit den Projektverantwortlichen abstimmen. [GitHub-Ereignisse](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#workflow_dispatch)
 
+Die [Pilot-Anleitung](CD_PILOT.md) enthält die konkreten GitHub- und IAM-Einstellungen, die sichere Merge-Reihenfolge sowie die Prüfungen und Freigaben für den ersten Lauf.
+
 ### Freigabepunkte des Actions-Piloten
 
 - Vor Änderungen an IAM, Cloud-Ressourcen oder automatischer Ausführung Projektfreigabe einholen. Zuerst den DEV-Branch schützen und `shared-dev` mit benannten Reviewern, Selbstfreigabesperre und ausschließlich dem exakten DEV-Branch konfigurieren. Möglichkeiten zur Admin-Umgehung für die Environment-Freigabe deaktivieren. `DEV_DEPLOY_ENABLED` erst nach dieser Prüfung auf `true` setzen. Workflow und Skripte auf dem DEV-Branch genauso prüfen wie Anwendungscode.

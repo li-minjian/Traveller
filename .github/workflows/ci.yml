@@ -29,6 +29,8 @@ jobs:
             stack=$(python3 ci/change-scope.py "$BASE_SHA")
           fi
           echo "stack=$stack" >> "$GITHUB_OUTPUT"
+      - name: Verify release preflight decisions
+        run: python3 ci/test-verify-dev-release.py
 
   frontend:
     name: Frontend

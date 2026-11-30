@@ -17,36 +17,30 @@ concurrency:
 jobs:
   verify:
     name: Verify trusted release and CI
-    if: >-
-      github.repository_id == '1418649544' &&
-      github.ref == 'refs/heads/feature/cloud-run-deployment' &&
-      github.ref_protected
     permissions:
       actions: read
       contents: read
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
       - name: Verify successful CI for the exact push
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_SHA: ${{ inputs.commit_sha }}
-        run: |
-          set -euo pipefail
-          [[ "$RELEASE_SHA" =~ ^[0-9a-f]{40}$ && "$RELEASE_SHA" == "$GITHUB_SHA" ]]
-          path="repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs"
-          read -r run_id conclusion < <(gh api -X GET "$path" \
-            -f event=push -f branch=feature/cloud-run-deployment -f head_sha="$GITHUB_SHA" \
-            --jq '.workflow_runs[0] | [.id, .conclusion] | @tsv')
-          [[ "$conclusion" == success ]]
-          gate=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run_id/jobs" \
-            --jq '.jobs[] | select(.name == "Quality Gate") | .conclusion')
-          [[ "$gate" == success ]]
-          echo "Verified CI for $GITHUB_SHA in Actions run $run_id" >> "$GITHUB_STEP_SUMMARY"
+        run: bash ci/verify-dev-release.sh
 
   deploy:
     name: Authorize and deploy pinned build
     needs: verify
+    # GitHub checks the protected environment independently of the preflight script.
+    if: >-
+      github.repository_id == '1418649544' &&
+      github.ref == 'refs/heads/feature/cloud-run-deployment' &&
+      github.ref_protected
     environment: shared-dev
     permissions:
       contents: read
