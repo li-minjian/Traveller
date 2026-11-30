@@ -1,6 +1,13 @@
 // @vitest-environment jsdom
 /// <reference types="vitest/jsdom" />
-import { cleanup, render, screen, waitFor, within } from '@testing-library/react';
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { setupServer } from 'msw/node';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -73,6 +80,27 @@ describe('planning chat', () => {
     expect(screen.getByRole('region', { name: 'Trip map' })).toBeTruthy();
   });
 
+  it('switches the itinerary list with the selected day and exposes the continue control', async () => {
+    const { user } = await openChat();
+
+    expect(screen.getByText('Barrio Gótico (Barri Gòtic)')).toBeTruthy();
+    expect(screen.queryByText('Basílica de la Sagrada Família')).toBeNull();
+
+    const secondDay = screen.getByRole('button', { name: 'Day 2: Gaudí day' });
+    expect(secondDay.getAttribute('aria-pressed')).toBe('false');
+    await user.click(secondDay);
+
+    await screen.findByText('Basílica de la Sagrada Família');
+    expect(screen.queryByText('Barrio Gótico (Barri Gòtic)')).toBeNull();
+    expect(secondDay.getAttribute('aria-pressed')).toBe('true');
+    expect(screen.getByText('176,65 €')).toBeTruthy();
+
+    expect(
+      screen.getByRole('button', { name: /Gesamt 619,50/ }),
+    ).toBeTruthy();
+    expect(screen.getByRole('region', { name: 'Trip map' })).toBeTruthy();
+  });
+
   it('saves the trip and updates travelers through the API', async () => {
     const { user } = await openChat();
     await user.click(
@@ -100,6 +128,26 @@ describe('planning chat', () => {
       screen.getByRole('button', { name: /Dates & travelers/ }),
     );
     expect(screen.getByLabelText<HTMLInputElement>('Travelers').value).toBe('2');
+  });
+
+  it('edits the trip budget through the preference dialog', async () => {
+    const { user } = await openChat();
+
+    await user.click(
+      screen.getByRole('button', { name: 'Budget and trip details' }),
+    );
+    const budget = screen.getByLabelText<HTMLInputElement>(/Budget total/);
+    await user.clear(budget);
+    // jsdom's number input drops all but the first keystroke here; a direct
+    // change event mirrors what a real browser produces for "1200".
+    fireEvent.change(budget, { target: { value: '1200' } });
+    expect(budget.value).toBe('1200');
+    await user.click(screen.getByRole('button', { name: /Update trip/ }));
+    await screen.findByText('Still needed: origin.');
+
+    expect(
+      screen.getByRole('button', { name: 'Budget and trip details' }).textContent,
+    ).toContain('€1,200 budget');
   });
 
   it('shows a structured journey after the inferred destination is confirmed', async () => {

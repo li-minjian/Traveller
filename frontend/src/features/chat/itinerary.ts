@@ -36,18 +36,51 @@ export type ItineraryDay = {
   area: string | null;
   /** A short agent-written brief shown in the chat for this day. */
   summary: string | null;
+  /** Two or three words shown below the day in the bottom timeline. */
+  tagline: string;
+  /** Estimated spend for the day in EUR. Demo data until pricing is served. */
+  estimatedCost: number;
   steps: ItineraryStep[];
+};
+
+/**
+ * Demo cost split shown in the "Kosten" panel. These values are illustrative:
+ * the backend does not expose itinerary pricing yet, so the UI keeps the
+ * breakdown next to the itinerary that produced it.
+ */
+export type ItineraryCosts = {
+  /** Default trip budget in EUR, used until the planner has one. */
+  budget: number;
+  flights: number;
+  transport: number;
+  stay: number;
 };
 
 /** Full itinerary built by the planning agent. */
 export type Itinerary = {
   /** Search query or trip title. */
   title: string;
+  /** Headline destination used before the planner knows one. */
+  destination: string;
+  /** Short travel-style label shown as the selected preference chip. */
+  vibe: string;
+  costs: ItineraryCosts;
   days: ItineraryDay[];
 };
 
 /** An empty itinerary with no steps. */
-export const emptyItinerary: Itinerary = { title: '', days: [] };
+export const emptyItinerary: Itinerary = {
+  title: '',
+  destination: '',
+  vibe: '',
+  costs: { budget: 0, flights: 0, transport: 0, stay: 0 },
+  days: [],
+};
+
+/** Sum of the cost breakdown, i.e. the amount shown on the total button. */
+export function totalCost(costs: ItineraryCosts): number {
+  return costs.flights + costs.transport + costs.stay;
+}
 
 /**
  * Wikimedia Commons serves the place photos without an API key. The special
@@ -66,6 +99,14 @@ function commonsImage(file: string, width = 640): string {
  */
 export const demoItinerary: Itinerary = {
   title: 'weekend trip nach barcelona',
+  destination: 'Barcelona',
+  vibe: 'City & culture',
+  costs: {
+    budget: 900,
+    flights: 238,
+    transport: 17.5,
+    stay: 364,
+  },
   days: [
     {
       dayNumber: 1,
@@ -73,6 +114,8 @@ export const demoItinerary: Itinerary = {
       area: 'Gothic Quarter, El Born, La Rambla',
       summary:
         'Start in the Gothic Quarter and let the alleys pull you toward the cathedral, then graze your way through La Boqueria and finish with tapas around Plaça Reial.',
+      tagline: 'Historic core',
+      estimatedCost: 176.65,
       steps: [
         {
           id: 'step-1',
@@ -83,8 +126,8 @@ export const demoItinerary: Itinerary = {
           reviewCount: null,
           tags: ['First-timers welcome', 'Highly rated'],
           imageUrl: commonsImage('Barri Gotic, Barcelona (P1170658).jpg'),
-          lat: 41.3833,
-          lng: 2.1761,
+          lat: 41.3826,
+          lng: 2.1745,
           saved: false,
         },
         {
@@ -134,6 +177,8 @@ export const demoItinerary: Itinerary = {
       area: 'Eixample, Park Güell',
       summary:
         'Give Gaudí a full day: the Sagrada Família in the morning, Casa Batlló on Passeig de Gràcia, and Park Güell for the late-afternoon light.',
+      tagline: 'Gaudí day',
+      estimatedCost: 318.2,
       steps: [
         {
           id: 'step-5',
@@ -184,6 +229,8 @@ export const demoItinerary: Itinerary = {
       area: 'Montjuïc, Barceloneta',
       summary:
         'Make Day 3 your "big views" day: go up Montjuïc, take your time with one major museum if you\'re in the mood, then aim for sunset viewpoints. This day feels different from the city-core days, which is exactly what you want on a weekend.',
+      tagline: 'Big views',
+      estimatedCost: 124.65,
       steps: [
         {
           id: 'step-8',

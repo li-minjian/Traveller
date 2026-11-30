@@ -1,15 +1,14 @@
 import {
   ArrowUp,
-  CalendarDays,
   Check,
-  ChevronDown,
-  Menu,
+  PanelLeft,
   Plus,
   RefreshCw,
   Share2,
 } from 'lucide-react';
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
+import { Link } from 'react-router';
 import { ApiError, backend } from '../api/client';
 import type {
   ChatMessage,
@@ -21,20 +20,21 @@ import type {
 import { Results } from './chat/Results';
 import { ItineraryPanel } from './chat/ItineraryPanel';
 import { MapPanel } from './chat/MapPanel';
+import { TripDetailsDialog } from './chat/TripDetailsDialog';
 import { demoItinerary } from './chat/itinerary';
 import type { Itinerary } from './chat/itinerary';
+import { formatTripDates, tripBudgetTotal } from './chat/format';
 import { emptyTripState, requiredFields } from './chat/tripDraft';
 
 /**
- * Planning workspace: three-panel layout.
- *   Left   – chat with the planning agent
- *   Center – itinerary steps by day
- *   Right  – interactive map with georeferenced markers
+ * Planning workspace: two-panel layout from the "Trip Planning" Figma frame.
+ *   Left   – AI conversation (360px)
+ *   Centre – selected day of the itinerary + day timeline
+ *   Right  – interactive map and cost overview
  *
  * The session, message history and trip state come from the same `/api/v1`
- * endpoints the status page uses. The chat itself is text-only here; the
- * compact dates/travellers form sends structured `fields` through the message
- * endpoint once the user changes something.
+ * endpoints the status page uses. The chat handles free text and the trip
+ * details dialog sends structured `fields` through the message endpoint.
  */
 
 const chatSessionKey = 'traveller.chatSessionId';
@@ -124,30 +124,7 @@ type Start = { fresh: boolean };
 /** The running chat request. */
 type Pending = { text: string };
 
-type DetailsForm = {
-  departure: string;
-  return: string;
-  travelers: string;
-  oneWay: boolean;
-};
-
-const emptyDetails: DetailsForm = {
-  departure: '',
-  return: '',
-  travelers: '',
-  oneWay: false,
-};
-
-function detailsFromState(state: TripState): DetailsForm {
-  return {
-    departure: state.departure.value?.earliest ?? '',
-    return: state.return.value?.earliest ?? '',
-    travelers: state.travelers.value?.toString() ?? '',
-    oneWay: state.trip_type.value === 'one_way',
-  };
-}
-
-/** Suggestion chips shown in the chat. */
+/** Suggestion chips shown above the input. */
 type SuggestionGroup = {
   question: string;
   options: string[];
@@ -170,9 +147,19 @@ const vibeSuggestions: SuggestionGroup = {
   ],
 };
 
-const demoDay = demoItinerary.days.at(-1);
-const demoSummary =
-  demoDay?.summary ??
+const suggestions = [
+  ...durationSuggestions.options.map((label) => ({
+    label,
+    title: durationSuggestions.question,
+  })),
+  ...vibeSuggestions.options.map((label) => ({
+    label,
+    title: vibeSuggestions.question,
+  })),
+];
+
+const welcomeMessage =
+  demoItinerary.days[0]?.summary ??
   'Tell me where you want to go and what you enjoy, and I will build the days around it.';
 
 export function ChatPage() {
@@ -189,17 +176,25 @@ export function ChatPage() {
 
   /** Itinerary state – starts with demo data for visual design. */
   const [itinerary, setItinerary] = useState<Itinerary>(demoItinerary);
+  const [selectedDayNumber, setSelectedDayNumber] = useState(
+    demoItinerary.days[0]?.dayNumber ?? 1,
+  );
   /** Hover previews a stop; clicking keeps it selected. */
   const [hoveredStepId, setHoveredStepId] = useState<string | null>(null);
   const [selectedStepId, setSelectedStepId] = useState<string | null>(
     demoItinerary.days[0]?.steps[0]?.id ?? null,
   );
   const [menuOpen, setMenuOpen] = useState(false);
-  const [datesOpen, setDatesOpen] = useState(false);
+  const [detailsOpen, setDetailsOpen] = useState(false);
   const [tripSaved, setTripSaved] = useState(false);
-  const [details, setDetails] = useState<DetailsForm>(emptyDetails);
   const [detailsBusy, setDetailsBusy] = useState(false);
   const [detailsError, setDetailsError] = useState<string | null>(null);
+
+  // Keep the current itinerary days readable inside stable callbacks.
+  const daysRef = useRef(itinerary.days);
+  useEffect(() => {
+    daysRef.current = itinerary.days;
+  }, [itinerary.days]);
 
   // Open the conversation: reuse the remembered session or create a new one.
   useEffect(() => {
@@ -254,27 +249,48 @@ export function ChatPage() {
     if (element) element.scrollTop = element.scrollHeight;
   }, [messages, pending, error]);
 
-  // The compact details form mirrors the server-side trip state.
+  // Closing the header menu when the user clicks elsewhere.
   useEffect(() => {
-    setDetails(detailsFromState(trip.state));
-  }, [trip.state]);
+    if (!menuOpen) return;
+    const onDown = (event: MouseEvent) => {
+      const target = event.target;
+      if (target instanceof Element && !target.closest('[data-chat-menu]'))
+        setMenuOpen(false);
+    };
+    document.addEventListener('mousedown', onDown);
+    return () => document.removeEventListener('mousedown', onDown);
+  }, [menuOpen]);
+
+  // The selected stop may live in a day that was just made visible.
+  useEffect(() => {
+    if (!selectedStepId) return;
+    const frame = requestAnimationFrame(() => {
+      const card = document.querySelector<HTMLElement>(
+        `[data-step-id="${selectedStepId}"]`,
+      );
+      card?.scrollIntoView?.({ block: 'nearest', behavior: 'smooth' });
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [selectedStepId, selectedDayNumber]);
 
   function restart(fresh: boolean) {
     setSessionId(null);
     setError(null);
     setDetailsError(null);
-    setDatesOpen(false);
+    setDetailsOpen(false);
+    setMenuOpen(false);
     if (fresh) {
       setMessages([]);
       setTrip(emptyTrip);
+      setSelectedDayNumber(demoItinerary.days[0]?.dayNumber ?? 1);
       setSelectedStepId(demoItinerary.days[0]?.steps[0]?.id ?? null);
+      setHoveredStepId(null);
       setTripSaved(false);
-      setDetails(emptyDetails);
     }
     setStart({ fresh });
   }
 
-  /** Shows the reply and syncs the trip state used by the details form. */
+  /** Shows the reply and syncs the trip state used by the preference chips. */
   function adopt(turn: ChatTurn) {
     setMessages((current) => [
       ...current,
@@ -301,34 +317,13 @@ export function ChatPage() {
   }
 
   /**
-   * Sends only the changed dates/travellers as structured fields through the
-   * same message endpoint. The agent then answers and updates the trip state.
+   * Sends only the changed trip fields through the message endpoint. The agent
+   * then answers and updates the trip state used by the preference chips.
    */
-  async function submitDetails(event: FormEvent) {
-    event.preventDefault();
+  async function submitDetails(fields: TripFieldsInput) {
     if (!sessionId || detailsBusy) return;
-
-    const current = detailsFromState(trip.state);
-    const fields: TripFieldsInput = {};
-    if (details.departure !== current.departure)
-      fields.departure = details.departure || null;
-
-    if (details.oneWay !== current.oneWay)
-      fields.trip_type = details.oneWay ? 'one_way' : 'round_trip';
-
-    if (details.oneWay) {
-      if (current.return) fields.return = null;
-    } else if (details.return !== current.return) {
-      fields.return = details.return || null;
-    }
-
-    if (details.travelers !== current.travelers)
-      fields.travelers = details.travelers.trim()
-        ? Number(details.travelers)
-        : null;
-
     if (Object.keys(fields).length === 0) {
-      setDatesOpen(false);
+      setDetailsOpen(false);
       return;
     }
 
@@ -336,7 +331,7 @@ export function ChatPage() {
     setDetailsError(null);
     try {
       adopt(await backend.sendMessage(sessionId, { fields }));
-      setDatesOpen(false);
+      setDetailsOpen(false);
     } catch (reason) {
       setDetailsError(describeError(reason));
     } finally {
@@ -354,15 +349,30 @@ export function ChatPage() {
     void submit(suggestion);
   }
 
+  function openDetails() {
+    setMenuOpen(false);
+    setDetailsError(null);
+    setDetailsOpen(true);
+  }
+
   const handleStepHover = useCallback((id: string | null) => {
     setHoveredStepId(id);
   }, []);
 
   const handleStepClick = useCallback((id: string) => {
+    const day = daysRef.current.find((item) =>
+      item.steps.some((step) => step.id === id),
+    );
+    if (day) setSelectedDayNumber(day.dayNumber);
     setSelectedStepId(id);
     setHoveredStepId(null);
-    const card = document.querySelector<HTMLElement>(`[data-step-id="${id}"]`);
-    card?.scrollIntoView?.({ block: 'nearest', behavior: 'smooth' });
+  }, []);
+
+  const handleDaySelect = useCallback((dayNumber: number) => {
+    setSelectedDayNumber(dayNumber);
+    setHoveredStepId(null);
+    const day = daysRef.current.find((item) => item.dayNumber === dayNumber);
+    setSelectedStepId(day?.steps[0]?.id ?? null);
   }, []);
 
   const handleToggleSaved = useCallback((stepId: string) => {
@@ -381,7 +391,15 @@ export function ChatPage() {
     setTripSaved((saved) => !saved);
   }, []);
 
+  const handleContinue = useCallback(() => {
+    // The booking / trip-summary page is the next iteration. This handler is
+    // the single hand-off point: replace the body with the router navigation
+    // once that page exists. The button already has hover, pressed and focus
+    // states and is not disabled.
+  }, []);
+
   async function share() {
+    setMenuOpen(false);
     try {
       if (typeof navigator.share === 'function') {
         await navigator.share({
@@ -401,405 +419,271 @@ export function ChatPage() {
   const busy = pending !== null || detailsBusy;
   const activeStepId = hoveredStepId ?? selectedStepId;
 
+  const datesLabel = formatTripDates(trip.state);
+  const travellers = trip.state.travelers.value;
+  const budget = tripBudgetTotal(trip.state) ?? itinerary.costs.budget;
+
   return (
-    <div className="h-dvh w-full overflow-hidden bg-surface font-sans text-ink max-[1000px]:h-auto max-[1000px]:min-h-dvh max-[1000px]:overflow-visible">
-      <div className="grid h-full min-h-0 grid-cols-[20vw_min(40vw,1024px)_minmax(0,1fr)] max-[1920px]:grid-cols-[20vw_min(40vw,768px)_minmax(0,1fr)] max-[1000px]:flex max-[1000px]:h-auto max-[1000px]:min-h-dvh max-[1000px]:flex-col">
-        {/* ─── LEFT: chat panel ─── */}
-        <section
-          className="relative flex h-full min-h-0 min-w-0 flex-col border-r border-line bg-surface max-[1000px]:h-[84dvh] max-[1000px]:min-h-[540px] max-[1000px]:border-b max-[1000px]:border-r-0"
-          aria-labelledby="chat-heading"
+    <div className="chat-workspace flex h-dvh w-full overflow-hidden bg-canvas font-sans text-ink max-[1000px]:h-auto max-[1000px]:min-h-dvh max-[1000px]:flex-col max-[1000px]:overflow-visible">
+      {/* ─── LEFT: AI conversation ─── */}
+      <aside
+        className="relative flex h-full min-h-0 w-[clamp(260px,18.75vw,360px)] shrink-0 flex-col border-r border-line bg-paper max-[1000px]:h-[78dvh] max-[1000px]:min-h-[540px] max-[1000px]:w-full max-[1000px]:border-r-0 max-[1000px]:border-b"
+        aria-labelledby="chat-heading"
+      >
+        <header
+          className="relative flex h-14 shrink-0 items-center gap-2 border-b border-[#e9efec] px-5"
+          data-chat-menu
         >
-          <div className="relative flex min-h-[58px] items-center gap-2 border-b border-line px-3.5 py-3">
-            <button
-              type="button"
-              className="grid h-[34px] w-[34px] shrink-0 place-items-center rounded-lg text-[#1b2f2a] hover:bg-mist"
-              aria-label="Open menu"
-              aria-expanded={menuOpen}
-              onClick={() => {
-                setMenuOpen((open) => !open);
-                setDatesOpen(false);
-              }}
-            >
-              <Menu size={20} />
-            </button>
-
-            <h2
-              id="chat-heading"
-              className="min-w-0 flex-1 truncate font-sans text-base font-bold leading-tight tracking-[-0.015em] text-forest-deep"
-            >
-              AI Assistant
-            </h2>
-
-            <div className="flex items-center gap-0.5">
-              <button
-                type="button"
-                className="inline-flex min-h-8 items-center gap-1.5 rounded-lg px-1.5 py-1.5 text-[0.8rem] font-semibold whitespace-nowrap text-forest-deep hover:bg-mist disabled:opacity-50 max-[1400px]:w-[34px] max-[1400px]:justify-center max-[1400px]:p-1.5"
-                onClick={() => restart(true)}
-                disabled={busy || opening}
-                aria-label="New chat"
-              >
-                <Plus size={15} />
-                <span className="max-[1400px]:hidden">New chat</span>
-              </button>
-              <button
-                type="button"
-                className="grid h-[34px] w-[34px] shrink-0 place-items-center rounded-lg text-[#1b2f2a] hover:bg-mist"
-                onClick={() => void share()}
-                aria-label="Share this itinerary"
-                title="Share this itinerary"
-              >
-                <Share2 size={18} />
-              </button>
-            </div>
-
-            {menuOpen && (
-              <div
-                className="absolute top-[52px] left-3 z-30 grid min-w-[178px] gap-0 rounded-[10px] border border-line bg-surface p-1.5 shadow-xl"
-                role="menu"
-                aria-label="Main menu"
-              >
-                <a
-                  href="/"
-                  role="menuitem"
-                  className="rounded-md px-2.5 py-2 text-[0.8rem] font-semibold text-forest-deep hover:bg-forest-soft"
-                  onClick={() => setMenuOpen(false)}
-                >
-                  Traveller home
-                </a>
-                <a
-                  href="/status"
-                  role="menuitem"
-                  className="rounded-md px-2.5 py-2 text-[0.8rem] font-semibold text-forest-deep hover:bg-forest-soft"
-                  onClick={() => setMenuOpen(false)}
-                >
-                  System status
-                </a>
-              </div>
-            )}
-          </div>
+          <h1
+            id="chat-heading"
+            className="font-display text-[26px] leading-none font-semibold tracking-[-0.045em] text-ink"
+          >
+            Traveller
+          </h1>
 
           <button
             type="button"
-            className="flex min-h-[46px] w-full shrink-0 items-center gap-2 border-b border-line bg-surface px-4 py-2.5 text-left text-[0.78rem] font-semibold text-forest-deep hover:bg-[#f7f8f5]"
-            aria-expanded={datesOpen}
-            onClick={() => {
-              setDatesOpen((open) => !open);
-              setMenuOpen(false);
-              setDetailsError(null);
-            }}
+            className="ml-auto inline-flex h-8 items-center gap-1 rounded-md px-1.5 text-[10.5px] font-semibold whitespace-nowrap text-[#253b37] transition-colors hover:bg-tint disabled:opacity-50"
+            onClick={() => restart(true)}
+            disabled={busy || opening}
+            aria-label="New search"
           >
-            <CalendarDays size={15} />
-            <span>Dates &amp; travelers</span>
-            <ChevronDown
-              size={15}
-              className={`ml-0.5 transition-transform ${datesOpen ? 'rotate-180' : ''}`}
-            />
+            <Plus size={13} /> New search
           </button>
 
-          {datesOpen && (
-            <form
-              className="grid shrink-0 gap-2 border-b border-line bg-[#fafbf8] px-4 pt-2.5 pb-3 text-[0.74rem]"
-              onSubmit={submitDetails}
-            >
-              <div className="grid gap-1">
-                <label
-                  htmlFor="chat-departure"
-                  className="font-semibold text-[#64736d]"
-                >
-                  Departure
-                </label>
-                <input
-                  id="chat-departure"
-                  type="date"
-                  value={details.departure}
-                  onChange={(event) =>
-                    setDetails((current) => ({
-                      ...current,
-                      departure: event.target.value,
-                    }))
-                  }
-                  disabled={detailsBusy}
-                  className="min-h-8 min-w-0 rounded-md border border-line bg-white px-2 py-1 text-[0.76rem] text-forest-deep outline-none focus:border-forest"
-                />
-              </div>
-              <div className="grid gap-1">
-                <label
-                  htmlFor="chat-return"
-                  className="font-semibold text-[#64736d]"
-                >
-                  Return
-                </label>
-                <input
-                  id="chat-return"
-                  type="date"
-                  value={details.return}
-                  onChange={(event) =>
-                    setDetails((current) => ({
-                      ...current,
-                      return: event.target.value,
-                    }))
-                  }
-                  disabled={detailsBusy || details.oneWay}
-                  className="min-h-8 min-w-0 rounded-md border border-line bg-white px-2 py-1 text-[0.76rem] text-forest-deep outline-none focus:border-forest disabled:bg-mist disabled:opacity-60"
-                />
-              </div>
-              <div className="flex items-end gap-2">
-                <div className="grid flex-1 gap-1">
-                  <label
-                    htmlFor="chat-travelers"
-                    className="font-semibold text-[#64736d]"
-                  >
-                    Travelers
-                  </label>
-                  <input
-                    id="chat-travelers"
-                    type="number"
-                    min={1}
-                    inputMode="numeric"
-                    value={details.travelers}
-                    onChange={(event) =>
-                      setDetails((current) => ({
-                        ...current,
-                        travelers: event.target.value,
-                      }))
-                    }
-                    disabled={detailsBusy}
-                    className="min-h-8 min-w-0 rounded-md border border-line bg-white px-2 py-1 text-[0.76rem] text-forest-deep outline-none focus:border-forest"
-                  />
-                </div>
-                <label className="flex min-h-8 items-center gap-1.5 pb-1 font-medium text-[#1d3a34]">
-                  <input
-                    type="checkbox"
-                    checked={details.oneWay}
-                    onChange={(event) =>
-                      setDetails((current) => ({
-                        ...current,
-                        oneWay: event.target.checked,
-                      }))
-                    }
-                    disabled={detailsBusy}
-                    className="size-3.5 accent-forest"
-                  />
-                  One-way
-                </label>
-              </div>
+          <button
+            type="button"
+            className="grid h-8 w-8 shrink-0 place-items-center rounded-md border border-line bg-white text-[#4d625c] transition-colors hover:border-[#b7d5cb] hover:bg-tint"
+            aria-label="Open menu"
+            aria-expanded={menuOpen}
+            onClick={() => setMenuOpen((open) => !open)}
+          >
+            <PanelLeft size={14} />
+          </button>
 
-              <div className="flex items-center gap-2">
-                <button
-                  type="submit"
-                  disabled={detailsBusy || sessionId === null}
-                  className="inline-flex min-h-8 items-center gap-1.5 rounded-full bg-forest px-3.5 py-1.5 text-[0.74rem] font-semibold text-white hover:bg-[#15543e] disabled:opacity-50"
-                >
-                  {detailsBusy ? (
-                    <>
-                      <RefreshCw size={13} className="animate-spin" /> Updating…
-                    </>
-                  ) : (
-                    <>
-                      <Check size={13} /> Update trip
-                    </>
-                  )}
-                </button>
-                {detailsError && (
-                  <p
-                    className="min-w-0 text-[0.7rem] leading-snug text-[#7a2e1c]"
-                    role="alert"
-                  >
-                    {detailsError}
+          {menuOpen && (
+            <div
+              className="absolute top-[50px] right-4 z-40 grid min-w-[190px] gap-0.5 rounded-lg border border-line bg-white p-1.5 shadow-[0_12px_32px_rgb(0_21_26/0.16)]"
+              role="menu"
+              aria-label="Main menu"
+            >
+              <button
+                type="button"
+                role="menuitem"
+                className="flex items-center gap-2 rounded-md px-2.5 py-2 text-left text-[11.5px] font-semibold text-[#253b37] transition-colors hover:bg-tint"
+                onClick={() => void share()}
+              >
+                <Share2 size={13} /> Share itinerary
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                className="rounded-md px-2.5 py-2 text-left text-[11.5px] font-semibold text-[#253b37] transition-colors hover:bg-tint"
+                onClick={openDetails}
+              >
+                Trip preferences
+              </button>
+              <Link
+                to="/"
+                role="menuitem"
+                className="rounded-md px-2.5 py-2 text-[11.5px] font-semibold text-[#253b37] transition-colors hover:bg-tint"
+                onClick={() => setMenuOpen(false)}
+              >
+                Traveller home
+              </Link>
+              <Link
+                to="/status"
+                role="menuitem"
+                className="rounded-md px-2.5 py-2 text-[11.5px] font-semibold text-[#253b37] transition-colors hover:bg-tint"
+                onClick={() => setMenuOpen(false)}
+              >
+                System status
+              </Link>
+            </div>
+          )}
+        </header>
+
+        <div
+          className="min-h-0 flex-1 overflow-y-auto px-5 py-5 [scrollbar-width:thin]"
+          ref={list}
+          tabIndex={0}
+        >
+          <div
+            className="flex flex-col gap-3.5"
+            role="log"
+            aria-live="polite"
+            aria-label="Messages"
+          >
+            {opening && (
+              <p className="text-[11.5px] text-muted">Opening conversation…</p>
+            )}
+
+            {messages.length === 0 && !opening && (
+              <div className="rounded-lg border border-line bg-white px-4 py-3 text-[12.5px] leading-relaxed text-[#203b35] shadow-[0_1px_2px_rgb(0_21_26/0.03)]">
+                <p className="[overflow-wrap:anywhere] whitespace-pre-wrap">
+                  {welcomeMessage}
+                </p>
+              </div>
+            )}
+
+            {messages.map((message) => (
+              <div
+                key={message.id}
+                className={`flex min-w-0 flex-col gap-2 ${
+                  message.role === 'user' ? 'items-end' : ''
+                }`}
+              >
+                {message.role === 'assistant' ? (
+                  <div className="w-full rounded-lg border border-line bg-white px-4 py-3 text-[12.5px] leading-relaxed text-[#203b35] shadow-[0_1px_2px_rgb(0_21_26/0.03)]">
+                    <p className="[overflow-wrap:anywhere] whitespace-pre-wrap">
+                      {message.content}
+                    </p>
+                    {message.result && <Results result={message.result} />}
+                  </div>
+                ) : (
+                  <p className="max-w-[92%] self-end rounded-xl rounded-br-[4px] bg-ink px-4 py-3 text-[12px] leading-relaxed text-white [overflow-wrap:anywhere] whitespace-pre-wrap">
+                    {message.content}
                   </p>
                 )}
               </div>
-            </form>
-          )}
+            ))}
 
-          <div
-            className="min-h-0 flex-1 overflow-y-auto bg-surface [scrollbar-width:thin]"
-            ref={list}
-            tabIndex={0}
-          >
-            <div
-              className="flex flex-col gap-3.5 px-4 pt-[18px] pb-3.5"
-              role="log"
-              aria-live="polite"
-              aria-label="Messages"
-            >
-              {opening && (
-                <p className="text-[0.78rem] text-muted">
-                  Opening conversation…
+            {pending !== null && (
+              <div className="flex flex-col gap-2">
+                <p className="max-w-[92%] self-end rounded-xl rounded-br-[4px] bg-ink px-4 py-3 text-[12px] leading-relaxed text-white">
+                  {pending.text}
                 </p>
-              )}
-
-              {messages.length === 0 && !opening && (
-                <div className="flex min-w-0 flex-col gap-1.5">
-                  <p className="mb-0.5 font-sans text-[0.86rem] font-bold leading-tight text-forest-deep">
-                    Day {demoDay?.dayNumber ?? 1}
-                  </p>
-                  <p className="max-w-full text-[0.9rem] leading-relaxed [overflow-wrap:anywhere] whitespace-pre-wrap text-[#172f2b]">
-                    {demoSummary}
-                  </p>
+                <div className="w-fit rounded-lg border border-line bg-white px-4 py-2.5 text-[11.5px] text-[#7b8e88] shadow-[0_1px_2px_rgb(0_21_26/0.03)]">
+                  thinking…
                 </div>
-              )}
-
-              {messages.map((message) => (
-                <div
-                  key={message.id}
-                  className={`flex min-w-0 flex-col gap-1.5 ${
-                    message.role === 'user' ? 'items-end' : ''
-                  }`}
-                >
-                  {message.role === 'assistant' ? (
-                    <>
-                      <p className="max-w-full text-[0.9rem] leading-relaxed [overflow-wrap:anywhere] whitespace-pre-wrap text-[#172f2b]">
-                        {message.content}
-                      </p>
-                      {message.result && <Results result={message.result} />}
-                    </>
-                  ) : (
-                    <p className="max-w-[90%] self-end rounded-[14px_14px_4px_14px] bg-forest px-3 py-2 text-[0.82rem] leading-snug text-white">
-                      {message.content}
-                    </p>
-                  )}
-                </div>
-              ))}
-
-              {pending !== null && (
-                <div className="flex flex-col gap-1.5">
-                  <p className="max-w-[90%] self-end rounded-[14px_14px_4px_14px] bg-forest px-3 py-2 text-[0.82rem] leading-snug text-white">
-                    {pending.text}
-                  </p>
-                  <p className="text-[0.9rem] italic text-[#6c7a74]">
-                    thinking…
-                  </p>
-                </div>
-              )}
-            </div>
-
-            <div
-              className="flex flex-col gap-3.5 border-t border-line bg-surface px-4 pt-3.5 pb-[18px]"
-              aria-label="Suggested replies"
-            >
-              <SuggestionChips
-                group={durationSuggestions}
-                onSelect={sendSuggestion}
-                disabled={busy || sessionId === null}
-              />
-              <SuggestionChips
-                group={vibeSuggestions}
-                onSelect={sendSuggestion}
-                disabled={busy || sessionId === null}
-              />
-            </div>
+              </div>
+            )}
           </div>
+        </div>
 
-          {error && (
-            <p
-              className="mx-3 mb-2 shrink-0 rounded-lg border border-[#e1baab] bg-[#fdf4f1] px-3 py-2.5 text-[0.82rem] text-[#7a2e1c]"
-              role="alert"
-            >
-              {error}
-            </p>
-          )}
-          {sessionId === null && error && (
-            <div className="mx-4 mb-2 flex shrink-0 flex-wrap items-center gap-x-4 gap-y-2">
+        <div className="shrink-0 border-t border-[#e9efec] px-4 pt-3 pb-1">
+          <p className="font-mono text-[8.5px] font-bold tracking-[0.16em] text-[#93a39e] uppercase">
+            Refine
+          </p>
+          <div className="mt-2 flex gap-1.5 overflow-x-auto pb-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+            {suggestions.map((suggestion) => (
               <button
-                className="inline-flex min-h-[42px] items-center justify-center gap-2 rounded-md border border-[#c9d1d1] bg-surface px-3.5 py-2.5 text-[0.79rem] font-bold text-ink hover:border-teal hover:bg-tint"
+                key={suggestion.label}
                 type="button"
-                onClick={() => restart(false)}
+                className="inline-flex h-[30px] shrink-0 items-center whitespace-nowrap rounded-full border border-line bg-white px-3 text-[10.5px] font-medium text-[#364d47] transition-colors hover:border-[#b7d5cb] hover:bg-tint disabled:opacity-50"
+                onClick={() => sendSuggestion(suggestion.label)}
+                disabled={busy || sessionId === null}
+                title={suggestion.title}
               >
-                <RefreshCw size={15} /> Try again
+                {suggestion.label}
               </button>
-            </div>
-          )}
+            ))}
+          </div>
+        </div>
 
-          <form
-            className="mx-3.5 mt-2 mb-3.5 flex shrink-0 items-center gap-1.5 rounded-2xl border-[1.5px] border-[#1e6b49] bg-white p-2 transition focus-within:border-forest focus-within:ring-2 focus-within:ring-forest/10"
-            onSubmit={send}
+        {error && (
+          <p
+            className="mx-3.5 mb-2 shrink-0 rounded-lg border border-[#e7c4ba] bg-[#fdf4f1] px-3 py-2.5 text-[11px] leading-snug text-[#7a2e1c]"
+            role="alert"
           >
-            <label htmlFor={inputId} className="sr-only">
-              Message
-            </label>
+            {error}
+          </p>
+        )}
+        {sessionId === null && error && (
+          <div className="mx-3.5 mb-2 flex shrink-0">
             <button
               type="button"
-              className="grid h-[34px] w-[34px] shrink-0 place-items-center rounded-full bg-forest text-white hover:bg-[#15543e]"
+              className="inline-flex h-8 items-center gap-1.5 rounded-full border border-line bg-white px-3 text-[11px] font-semibold text-[#253b37] transition-colors hover:border-[#b7d5cb] hover:bg-tint"
+              onClick={() => restart(false)}
+            >
+              <RefreshCw size={13} /> Try again
+            </button>
+          </div>
+        )}
+
+        <form
+          className="m-3.5 mt-2 grid shrink-0 gap-2 rounded-xl border border-[#dfe8e4] bg-white p-3 shadow-[0_2px_10px_rgb(0_21_26/0.05)] transition focus-within:border-[#8cc7bd] focus-within:ring-2 focus-within:ring-teal/10"
+          onSubmit={send}
+        >
+          <label htmlFor={inputId} className="sr-only">
+            Message
+          </label>
+          <input
+            id={inputId}
+            value={text}
+            onChange={(event) => setText(event.target.value)}
+            placeholder="Ask anything or refine your trip..."
+            autoComplete="off"
+            disabled={busy || sessionId === null}
+            className="h-7 w-full min-w-0 border-0 bg-transparent px-0.5 text-[12px] text-ink outline-none placeholder:text-[#8fa09a] disabled:opacity-60"
+          />
+          <div className="flex items-center justify-between">
+            <button
+              type="button"
+              className="grid h-8 w-8 place-items-center rounded-full text-[#5b716a] transition-colors hover:bg-tint hover:text-ink"
               aria-label="Add an attachment"
               title="Add an attachment"
             >
-              <Plus size={18} />
+              <Plus size={16} />
             </button>
-            <input
-              id={inputId}
-              value={text}
-              onChange={(event) => setText(event.target.value)}
-              placeholder='Ask anything or type "/" to see options'
-              autoComplete="off"
-              disabled={busy || sessionId === null}
-              className="h-[34px] min-w-0 flex-1 border-0 bg-transparent px-0.5 text-[0.8rem] text-forest-deep outline-none placeholder:text-[#7a8781] disabled:opacity-60"
-            />
             <button
               type="submit"
-              className="grid h-[34px] w-[34px] shrink-0 place-items-center rounded-full bg-[#c8cdc7] text-white disabled:opacity-100 enabled:bg-forest enabled:hover:bg-[#15543e]"
+              className="grid h-8 w-8 shrink-0 place-items-center rounded-full bg-ink text-white transition duration-150 hover:bg-[#0b2b33] active:scale-95 active:bg-[#071e24] disabled:bg-[#c8d8d1]"
               disabled={busy || sessionId === null || text.trim() === ''}
               aria-label={pending !== null ? 'Sending…' : 'Send'}
             >
               {pending !== null ? (
-                <Check size={18} />
+                <Check size={15} />
               ) : (
-                <ArrowUp size={18} />
+                <ArrowUp size={15} />
               )}
             </button>
-          </form>
-        </section>
+          </div>
+        </form>
+      </aside>
 
-        {/* ─── CENTER: itinerary panel ─── */}
+      {/* ─── CENTRE + RIGHT ─── */}
+      <div className="grid min-h-0 min-w-0 flex-1 grid-cols-[minmax(0,1.35fr)_minmax(340px,1fr)] max-[1000px]:flex max-[1000px]:flex-col">
         <ItineraryPanel
           itinerary={itinerary}
+          selectedDayNumber={selectedDayNumber}
+          departure={trip.state.departure.value?.earliest ?? null}
+          origin={trip.state.origin.value}
+          destination={trip.state.destination.value}
+          datesLabel={datesLabel}
+          travellers={travellers}
+          budget={budget}
           activeStepId={activeStepId}
+          selectedStepId={selectedStepId}
+          onDaySelect={handleDaySelect}
           onStepHover={handleStepHover}
           onStepClick={handleStepClick}
           onToggleSaved={handleToggleSaved}
+          onOpenDetails={openDetails}
         />
 
-        {/* ─── RIGHT: map panel ─── */}
         <MapPanel
           itinerary={itinerary}
-          activeStepId={activeStepId}
-          onStepHover={handleStepHover}
-          onStepClick={handleStepClick}
+          selectedDayNumber={selectedDayNumber}
+          selectedStepId={selectedStepId}
+          hoveredStepId={hoveredStepId}
+          budget={budget}
           saved={tripSaved}
           onSaveTrip={handleSaveTrip}
+          onContinue={handleContinue}
+          onStepHover={handleStepHover}
+          onStepClick={handleStepClick}
         />
       </div>
-    </div>
-  );
-}
 
-function SuggestionChips({
-  group,
-  onSelect,
-  disabled,
-}: {
-  group: SuggestionGroup;
-  onSelect: (text: string) => void;
-  disabled: boolean;
-}) {
-  return (
-    <div className="flex flex-col gap-1.5">
-      <p className="m-0 font-sans text-[0.82rem] font-bold leading-snug text-forest-deep">
-        {group.question}
-      </p>
-      <div className="flex flex-wrap gap-1.5">
-        {group.options.map((option) => (
-          <button
-            key={option}
-            type="button"
-            className="inline-flex min-h-[34px] items-center gap-1 whitespace-nowrap rounded-full border border-[#b9c6bd] bg-white px-3 py-1.5 text-[0.79rem] font-medium text-[#173b31] transition hover:border-[#1d6a49] hover:bg-forest-soft disabled:opacity-50"
-            onClick={() => onSelect(option)}
-            disabled={disabled}
-          >
-            <Plus size={13} /> {option}
-          </button>
-        ))}
-      </div>
+      <TripDetailsDialog
+        open={detailsOpen}
+        state={trip.state}
+        busy={detailsBusy}
+        error={detailsError}
+        onClose={() => setDetailsOpen(false)}
+        onSubmit={(fields) => void submitDetails(fields)}
+      />
     </div>
   );
 }

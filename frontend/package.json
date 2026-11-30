@@ -18,6 +18,7 @@
   },
   "dependencies": {
     "@fontsource-variable/eb-garamond": "^5.3.0",
+    "@fontsource-variable/jetbrains-mono": "^5.3.0",
     "@fontsource-variable/plus-jakarta-sans": "^5.3.0",
     "leaflet": "^1.9.4",
     "lucide-react": "0.555.0",
