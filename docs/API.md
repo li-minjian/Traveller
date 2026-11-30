@@ -15,6 +15,7 @@ Basis-URLs in der lokalen Entwicklung:
 | `GET` | [`/api/v1/planning-sessions/{id}/trip-state/`](#get-apiv1planning-sessionsidtrip-state) | Reise-State einer Planungssitzung abrufen |
 | `POST` | [`/api/v1/planning-sessions/{id}/messages/`](#post-apiv1planning-sessionsidmessages) | Nachricht oder Formularwerte an den Main-Agent senden, Antwort erhalten |
 | `GET` | [`/api/v1/planning-sessions/{id}/messages/`](#get-apiv1planning-sessionsidmessages) | Gesprächsverlauf einer Planungssitzung abrufen |
+| `GET` | [`/api/v1/planning-sessions/{id}/itinerary/`](#get-apiv1planning-sessionsiditinerary) | gespeicherte Reise von Tür zu Tür abrufen (Versuch) |
 | `GET` | [`/api/v1/reference-cases/`](#get-apiv1reference-cases) | historische Benchmark-Fälle auflisten |
 | `GET` | [`/api/v1/reference-cases/{id}/`](#get-apiv1reference-casesid) | einzelnen Benchmark-Fall mit Referenzinformationen abrufen |
 
@@ -466,6 +467,23 @@ Bei `400` und `503` wird nichts gespeichert, weder Nachrichten noch Reise-State.
 Kein Fehler ist ein einzelner Ort in `fields`, der dem jeweils anderen bekannten Wert gleicht: Der Ort wechselt die Rolle, siehe [oben](#post-apiv1planning-sessionsidmessages).
 
 **Kein Fehlerstatus** ist ein Ausfall der Suche: Ist der Journey Planner nicht erreichbar oder meldet er selbst einen Fehler, antwortet der Endpunkt mit `201`. `reply.content` erklärt den Ausfall, `reply.result.status` ist `error`, und die Angaben bleiben im Reise-State gespeichert.
+
+---
+
+## `GET /api/v1/planning-sessions/{id}/itinerary/`
+
+> Versuch auf dem Testbranch, noch nicht abgestimmt. Alles dazu steht in [DOOR_TO_DOOR.md](DOOR_TO_DOOR.md).
+
+Liefert die gespeicherte Reise der Sitzung: den gewählten Flug, die Adressen von Start und Unterkunft und die Wege dazwischen, jeweils mit Abschnitten, Zeiten und der Linie für die Karte. Solange keine Verbindung gewählt ist, ist `status` `empty` und `routes` leer. Aufbau, Beispielantwort und Regeln: [DOOR_TO_DOOR.md](DOOR_TO_DOOR.md#schnittstellen).
+
+Dazu gehören zwei Ergänzungen an `POST …/messages/`:
+
+- `fields` darf `selected_journey` enthalten, die ID einer Verbindung aus dem letzten Suchergebnis der Sitzung. Der Agent übernimmt sie als gewählten Flug und antwortet mit der nächsten Frage. Eine unbekannte ID ergibt `400` mit `fields.selected_journey`. `selected_journey` ist kein Feld des Reise-States.
+- Hat die Sitzung ein Suchergebnis und ändert die Nachricht den Reise-State nicht, prüft der Agent vor Fall 3 zuerst, ob die Nachricht eine Verbindung wählt, eine Adresse nennt oder ein Verkehrsmittel für den Weg zum Flughafen. Dann plant er weiter, statt neu zu suchen; `result` ist `null`.
+
+| Fall | Status | `error.code` |
+| --- | --- | --- |
+| Sitzung unbekannt oder aus einem anderen Browser | `404` | `not_found` |
 
 ---
 
