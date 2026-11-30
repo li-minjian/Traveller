@@ -128,6 +128,13 @@ export type TripStateResponse = {
   missing_fields: string[];
 };
 
+export type Coordinates = { latitude: number; longitude: number };
+/** The concrete airport or station of a leg, e.g. "BER". */
+export type Stop = {
+  name: string | null;
+  code: string | null;
+  coordinates: Coordinates | null;
+};
 export type Leg = {
   mode: string;
   origin: string;
@@ -137,8 +144,18 @@ export type Leg = {
   arrival: string;
   carrier: string | null;
   number: string | null;
+  /** Missing in results stored before stops existed. */
+  origin_stop?: Stop | null;
+  destination_stop?: Stop | null;
 };
-export type Offer = { id: string; provider: string; price: Money };
+export type Offer = {
+  id: string;
+  provider: string;
+  price: Money;
+  /** True for cached or table prices that are not a bookable quote. */
+  is_price_estimate?: boolean;
+  booking_url?: string | null;
+};
 /** One direction of a journey. */
 export type FlightPart = {
   id: string;
@@ -194,8 +211,99 @@ export type ChatTurn = {
   missing_fields: string[];
 };
 
-/** With only `fields` the turn has no user message; the agent still replies. */
-export type ChatInput = { text?: string; fields?: TripFieldsInput };
+/**
+ * With only `fields` the turn has no user message; the agent still replies.
+ * `selected_journey` is the ID of a connection of the last search result:
+ * the user picked it by clicking it.
+ */
+export type ChatInput = {
+  text?: string;
+  fields?: TripFieldsInput & { selected_journey?: string };
+};
+
+/** Where the user starts or stays, as the address search found it. */
+export type TripPlace = {
+  role: 'home' | 'accommodation';
+  /** What the user wrote. */
+  address: string;
+  label: string;
+  latitude: number;
+  longitude: number;
+  source: string;
+};
+export type TripStop = {
+  name: string;
+  /** Airport code; null for stops, addresses and stations. */
+  code: string | null;
+  latitude: number;
+  longitude: number;
+};
+export type TripLegMode = 'flight' | 'walk' | 'transit' | 'taxi' | 'car';
+/** One section of a route without a change. */
+export type TripLeg = {
+  mode: TripLegMode;
+  /** For public transport: "subway", "bus", "regional_rail" … */
+  vehicle: string | null;
+  origin: TripStop;
+  destination: TripStop;
+  /** ISO local time with offset. */
+  departure: string;
+  arrival: string;
+  operator: string | null;
+  /** Flight number or line. */
+  number: string | null;
+  distance_km: number | null;
+  /** Points [latitude, longitude] of the line on the map; empty for flights. */
+  geometry: [number, number][];
+};
+/** access: home → airport, main: the flight, egress: airport → accommodation. */
+export type TripRouteKind = 'access' | 'main' | 'egress' | 'return';
+export type StoredRoute = {
+  kind: TripRouteKind;
+  /** A stale route belongs to an earlier flight and is planned again. */
+  state: 'chosen' | 'stale';
+  mode: 'flight' | 'transit' | 'taxi' | 'car';
+  journey_id: string | null;
+  /** True if the times are computed from the distance, not from a timetable. */
+  is_estimate: boolean;
+  source: string;
+  price: Money | null;
+  is_price_estimate: boolean;
+  booking_url: string | null;
+  departure: string;
+  arrival: string;
+  duration_minutes: number;
+  /** Changes on the way, and minutes on foot. */
+  transfers: number;
+  walk_minutes: number;
+  legs: TripLeg[];
+  /** Only for a taxi: how to get one. Information, nothing is booked here. */
+  contacts?: TaxiContact[];
+};
+/** A local taxi service (`local`) or a ride app that works in many cities (`app`). */
+export type TaxiContact = {
+  name: string;
+  phone: string | null;
+  url: string;
+  kind: 'local' | 'app';
+};
+/** The trip from door to door, as stored for a planning session. */
+export type TripItinerary = {
+  /** "empty" until a connection is chosen. */
+  status: 'empty' | 'planned';
+  title: string | null;
+  places: { home: TripPlace | null; accommodation: TripPlace | null };
+  modes: { access: string; egress: string };
+  /** In travel order: access, main, egress, return. */
+  routes: StoredRoute[];
+  /** The ways the user can choose from: public transport first, then a taxi. */
+  options: { access: StoredRoute[]; egress: StoredRoute[] };
+  airport_buffer_minutes: number;
+  /** Everything that has a price; `unpriced` names the routes without one. */
+  total_price:
+    | (Money & { is_estimate: boolean; unpriced: TripRouteKind[] })
+    | null;
+};
 
 /**
  * - `unreachable`: no answer from Django (connection failed, or the proxy or
@@ -360,6 +468,13 @@ export const backend = {
   getTripState: (sessionId: string, signal?: AbortSignal) =>
     request<TripStateResponse>(
       `/planning-sessions/${encodeURIComponent(sessionId)}/trip-state/`,
+      { signal },
+    ),
+
+  /** The stored trip from door to door: chosen flight, addresses, ways. */
+  getItinerary: (sessionId: string, signal?: AbortSignal) =>
+    request<TripItinerary>(
+      `/planning-sessions/${encodeURIComponent(sessionId)}/itinerary/`,
       { signal },
     ),
 

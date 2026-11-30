@@ -2,9 +2,10 @@ import { delay, http, HttpResponse } from 'msw';
 import { API_BASE } from '../api/client';
 import type {
   ChatInput, ChatMessage, ChatTurn, DateWindow, Field, Paginated, Place, PlanningSession,
-  SearchResult, TripState, TripStateResponse,
+  SearchResult, TripItinerary, TripState, TripStateResponse,
 } from '../api/client';
 import { emptyTripState, requiredFields } from '../features/chat/tripDraft';
+import { emptyItinerary, plannedItinerary, withHome } from './itinerary';
 import { journey } from './journey';
 
 export type MockScenario = 'success' | 'empty' | 'backend-error' | 'api-error';
@@ -12,6 +13,8 @@ type Session = {
   summary: PlanningSession;
   trip: TripState;
   messages: ChatMessage[];
+  /** The stored trip; missing until a connection is chosen. */
+  itinerary?: TripItinerary;
 };
 
 const createdAt = '2026-11-18T12:00:00Z';
@@ -115,6 +118,10 @@ export function createMockHandlers({
       const session = sessions[params.id];
       return session ? HttpResponse.json(tripResponse(session.trip)) : notFound();
     }),
+    http.get<{ id: string }>(`${sessionPath}/itinerary/`, ({ params }) => {
+      const session = sessions[params.id];
+      return session ? HttpResponse.json(session.itinerary ?? emptyItinerary) : notFound();
+    }),
     http.get<{ id: string }>(`${sessionPath}/messages/`, ({ params }) => {
       const session = sessions[params.id];
       return session ? HttpResponse.json(page(session.messages)) : notFound();
@@ -130,6 +137,40 @@ export function createMockHandlers({
       const message = text?.trim();
       if (scenario === 'api-error' || (!message && Object.keys(fields).length === 0)) {
         return error(400, 'validation_error', 'The input is invalid.');
+      }
+
+      const makeMessage = (role: ChatMessage['role'], content: string, result: SearchResult | null): ChatMessage => {
+        // Keep message IDs unique within and across mock sessions.
+        const id = uuid(parseInt(session.summary.id.slice(0, 8), 16), session.messages.length + 1);
+        const record = { id, role, content, created_at: createdAt, result };
+        session.messages.push(record);
+        return record;
+      };
+
+      // Door to door: a click chooses the sample flight; with a chosen
+      // flight the next text is the address the user starts from.
+      const { selected_journey: selected, ...tripFields } = fields;
+      const chosen = session.itinerary?.status === 'planned';
+      if (selected !== undefined || (chosen && message && Object.keys(tripFields).length === 0)) {
+        if (selected !== undefined && selected !== journey.id) {
+          return error(400, 'validation_error', 'The input is invalid.');
+        }
+        session.itinerary = selected !== undefined
+          ? plannedItinerary
+          : withHome(session.itinerary ?? plannedItinerary, message ?? '');
+        const turn: ChatTurn = {
+          ...tripResponse(session.trip),
+          user_message: message ? makeMessage('user', message, null) : null,
+          reply: makeMessage(
+            'assistant',
+            selected !== undefined
+              ? 'Flight chosen. Where do you start?'
+              : 'The way to the airport is planned. Where do you stay?',
+            null,
+          ),
+        };
+        save();
+        return HttpResponse.json(turn, { status: 201 });
       }
 
       const state = { ...session.trip };
@@ -168,13 +209,8 @@ export function createMockHandlers({
         : needsConfirmation ? 'Did you mean Lissabon? Reply “yes” to confirm.'
         : result?.status === 'ok' ? 'I found a sample flight.'
         : 'No flights match this demo search.';
-      const makeMessage = (role: ChatMessage['role'], content: string, result: SearchResult | null): ChatMessage => {
-        // Keep message IDs unique within and across mock sessions.
-        const id = uuid(parseInt(session.summary.id.slice(0, 8), 16), session.messages.length + 1);
-        const record = { id, role, content, created_at: createdAt, result };
-        session.messages.push(record);
-        return record;
-      };
+      // A new search: the earlier choice no longer applies.
+      if (result) session.itinerary = undefined;
 
       const turn: ChatTurn = {
         ...response,

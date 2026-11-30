@@ -56,7 +56,23 @@ describe('planning chat', () => {
     expect(input.value).toBe('');
   });
 
-  it('restores the saved conversation next to the itinerary workspace', async () => {
+  it('starts with a clean chat and an empty plan', async () => {
+    await openChat();
+    const messages = within(screen.getByRole('log'));
+    expect(messages.getByText(/Tell me where you want to travel from/)).toBeTruthy();
+    // No demo trip and no buttons with prepared answers.
+    expect(screen.queryByText(/barcelona/i)).toBeNull();
+    expect(screen.queryByLabelText('Suggested replies')).toBeNull();
+    const plan = within(screen.getByRole('region', { name: 'Trip steps' }));
+    expect(plan.getByRole('heading', { name: 'Your trip' })).toBeTruthy();
+    expect(plan.getByText('Choose one of the flights it finds')).toBeTruthy();
+    expect(screen.getByRole('region', { name: 'Trip route map' })).toBeTruthy();
+    expect(
+      within(screen.getByRole('region', { name: 'Trip costs' })).getByText(/Costs appear here/),
+    ).toBeTruthy();
+  });
+
+  it('restores the saved conversation next to the plan', async () => {
     const { send, view } = await openChat();
     await send('I want to travel');
     await screen.findByText('Still needed: origin.');
@@ -67,21 +83,12 @@ describe('planning chat', () => {
     const messages = within(screen.getByRole('log'));
     expect(messages.getByText('I want to travel')).toBeTruthy();
     expect(messages.getByText('Still needed: origin.')).toBeTruthy();
-    expect(
-      screen.getByRole('heading', { name: /Results for/ }),
-    ).toBeTruthy();
-    expect(screen.getByRole('region', { name: 'Trip map' })).toBeTruthy();
+    expect(screen.getByRole('region', { name: 'Trip steps' })).toBeTruthy();
+    expect(screen.getByRole('region', { name: 'Trip route map' })).toBeTruthy();
   });
 
-  it('saves the trip and updates travelers through the API', async () => {
+  it('updates travelers through the API', async () => {
     const { user } = await openChat();
-    await user.click(
-      screen.getByRole('button', { name: 'Save this itinerary to a trip' }),
-    );
-    expect(
-      screen.getByRole('button', { name: /Saved to your trip/ }),
-    ).toBeTruthy();
-
     await user.click(
       screen.getByRole('button', { name: /Dates & travelers/ }),
     );
@@ -113,6 +120,40 @@ describe('planning chat', () => {
     expect(screen.getByText(/EX 1201/)).toBeTruthy();
     expect(screen.getByText('Simulated flight')).toBeTruthy();
     expect(screen.getByText('recommended')).toBeTruthy();
+  });
+
+  it('stores the chosen connection and shows the trip step by step', async () => {
+    const { send, user } = await openChat();
+    await send('Berlin to Lissabon');
+    await screen.findByText(/Did you mean Lissabon/);
+    await send('yes');
+    await screen.findByText('I found a sample flight.');
+    // Nothing is chosen yet: the plan is still empty.
+    expect(screen.getByRole('heading', { name: 'Your trip' })).toBeTruthy();
+
+    await user.click(screen.getByRole('button', { name: 'Choose this connection' }));
+    await screen.findByText('Flight chosen. Where do you start?');
+    const steps = within(await screen.findByRole('region', { name: 'Trip steps' }));
+    expect(steps.getByRole('heading', { name: /Berlin → Lissabon/ })).toBeTruthy();
+    // One day, one numbered section with the legs of the flight.
+    expect(steps.getByRole('tab', { name: /Thu 20\..*Travel day.*189,00/ })).toBeTruthy();
+    expect(steps.getByRole('heading', { name: 'Day 1 · Thursday, 20.05. · Travel day' })).toBeTruthy();
+    expect(steps.getByText('Flight to Aeroporto de Lisboa')).toBeTruthy();
+    const costs = within(screen.getByRole('region', { name: 'Trip costs' }));
+    expect(costs.getAllByText(/189,00/).length).toBe(2);
+    expect(steps.getByText('Flight BER → LIS')).toBeTruthy();
+    expect(steps.getByText('Be at Flughafen Berlin Brandenburg')).toBeTruthy();
+    expect(steps.getByText(/tell the assistant where you start/)).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Chosen' })).toBeTruthy();
+    expect(screen.getByRole('region', { name: 'Trip route map' })).toBeTruthy();
+
+    await send('Florastraße 10');
+    await screen.findByText('The way to the airport is planned. Where do you stay?');
+    await steps.findByText('Public transport to Flughafen Berlin Brandenburg');
+    expect(steps.getByText('Home → Flughafen Berlin Brandenburg')).toBeTruthy();
+    expect(costs.getByText('no fares yet')).toBeTruthy();
+    expect(steps.getByText('from Florastraße 10')).toBeTruthy();
+    expect(steps.queryByText(/tell the assistant where you start/)).toBeNull();
   });
 
   it('shows a no-results reply without a flight card', async () => {

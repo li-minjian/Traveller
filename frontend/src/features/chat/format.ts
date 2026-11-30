@@ -33,3 +33,13 @@ export function localTime(iso: string) {
 export function localDate(iso: string) {
   return `${iso.slice(8, 10)}.${iso.slice(5, 7)}.`;
 }
+
+/** 85 → "85,00 €": an amount without "per person" or "total". */
+export function formatAmount(amount: number, currency: string) {
+  try {
+    return new Intl.NumberFormat('de-DE', { style: 'currency', currency }).format(amount);
+  } catch {
+    // Unknown currency code.
+    return `${amount} ${currency}`;
+  }
+}

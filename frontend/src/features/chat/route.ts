@@ -1,0 +1,680 @@
+import type {
+  FlightPart,
+  Journey,
+  Leg,
+  Money,
+  Stop,
+  StoredRoute,
+  TripItinerary,
+  TripLeg,
+  TripStop,
+} from '../../api/client';
+
+/**
+ * A connection from the search result as a step-by-step route: when to be at
+ * the airport, each flight, each change. The steps carry coordinates so the
+ * map can draw them. Everything is derived from the journey the backend sent;
+ * no time or price is invented here except the airport buffer below.
+ */
+
+/** How long before departure the traveller should be at the airport. */
+export const AIRPORT_BUFFER_MINUTES = 120;
+
+export type RoutePoint = {
+  lat: number;
+  lng: number;
+  name: string;
+  code: string | null;
+  /** The user's own places get a named pin on the map. */
+  role?: 'home' | 'stay';
+};
+
+export type RouteStep = {
+  id: string;
+  kind:
+    | 'airport'
+    | 'flight'
+    | 'change'
+    | 'walk'
+    | 'transit'
+    | 'taxi'
+    | 'car'
+    | 'stay';
+  title: string;
+  detail: string | null;
+  /** ISO local times with offset, as in the search result. */
+  start: string;
+  end: string;
+  from: RoutePoint;
+  to: RoutePoint;
+  /** The line on the map for a way on the ground; flights are drawn as arcs. */
+  line?: [number, number][];
+  /** True if the times are estimated from the distance. */
+  estimated?: boolean;
+};
+
+/** What a section is, for its colour and icon. */
+export type SectionKind = 'ground' | 'flight' | 'stay';
+
+/**
+ * One numbered entry of a day: the way to the airport, the flight, the way
+ * to the accommodation, the accommodation. Its steps are the single legs.
+ */
+export type RouteSection = {
+  /** 'access' | 'out' | 'egress' | 'stay' | 'back' */
+  id: string;
+  kind: SectionKind;
+  title: string;
+  summary: string | null;
+  badge: { text: string; tone: 'data' | 'estimate' | 'user' | 'preview' } | null;
+  start: string;
+  end: string;
+  /** The price as the data source gave it, e.g. per person. */
+  price: Money | null;
+  /** The same for all travellers together; null if there is no price. */
+  cost: number | null;
+  steps: RouteStep[];
+};
+
+export type RouteDay = {
+  /** YYYY-MM-DD, local date. */
+  date: string;
+  label: 'Outbound' | 'Return' | 'Travel day' | 'Free';
+  /** A day between arrival and return: nothing can be planned for it yet. */
+  locked: boolean;
+  sections: RouteSection[];
+  /** All steps of the sections, in order. */
+  steps: RouteStep[];
+  /** Everything on this day that has a price, for all travellers. */
+  cost: number | null;
+};
+
+/** What the trip costs so far, for all travellers together. */
+export type TripCosts = {
+  currency: string;
+  travelers: number;
+  flights: number;
+  /** Ways to the airport and to the accommodation that have a price. */
+  ways: number;
+  total: number;
+  /** True if a part is a cached or computed price. */
+  estimated: boolean;
+  /** True if a planned way has no price (public transport has no fares yet). */
+  unpricedWays: boolean;
+};
+
+export type TripRoute = {
+  journeyId: string;
+  title: string;
+  days: RouteDay[];
+  price: Money | null;
+  /** True if the price is a cached or table price, not a bookable quote. */
+  estimated: boolean;
+  bookingUrl: string | null;
+  /** True for the invented sample flights. */
+  simulated: boolean;
+  /** False while the route only previews a search result nobody chose yet. */
+  chosen: boolean;
+  /** What is still missing or not included, for the note under the steps. */
+  notes: string[];
+  costs: TripCosts | null;
+};
+
+function point(stop: Stop | null | undefined, city: string): RoutePoint | null {
+  if (!stop?.coordinates) return null;
+  return {
+    lat: stop.coordinates.latitude,
+    lng: stop.coordinates.longitude,
+    name: stop.name ?? city,
+    code: stop.code ?? null,
+  };
+}
+
+function label(place: RoutePoint): string {
+  return place.code ?? place.name;
+}
+
+/** Moves an ISO local time by minutes and keeps its UTC offset. */
+export function shiftIso(iso: string, minutes: number): string {
+  const offset = iso.slice(19) || 'Z';
+  const sign = offset.startsWith('-') ? -1 : 1;
+  const offsetMinutes =
+    offset === 'Z'
+      ? 0
+      : sign * (Number(offset.slice(1, 3)) * 60 + Number(offset.slice(4, 6)));
+  const local = new Date(
+    Date.parse(iso) + (minutes + offsetMinutes) * 60_000,
+  );
+  return `${local.toISOString().slice(0, 19)}${offset}`;
+}
+
+function minutesBetween(start: string, end: string): number {
+  return Math.round((Date.parse(end) - Date.parse(start)) / 60_000);
+}
+
+function flightDetail(leg: Leg): string | null {
+  const parts = [leg.carrier, leg.number].filter(
+    (part): part is string => Boolean(part),
+  );
+  return parts.length > 0 ? parts.join(' · ') : null;
+}
+
+function partSteps(part: FlightPart, prefix: string): RouteStep[] | null {
+  const steps: RouteStep[] = [];
+  let previous: { leg: Leg; to: RoutePoint } | null = null;
+  for (const [index, leg] of part.legs.entries()) {
+    const from = point(leg.origin_stop, leg.origin);
+    const to = point(leg.destination_stop, leg.destination);
+    if (!from || !to) return null;
+    if (previous === null) {
+      steps.push({
+        id: `${prefix}-airport`,
+        kind: 'airport',
+        title: `Be at ${from.name}`,
+        detail: `${AIRPORT_BUFFER_MINUTES / 60} h before departure for check-in and security`,
+        start: shiftIso(leg.departure, -AIRPORT_BUFFER_MINUTES),
+        end: leg.departure,
+        from,
+        to: from,
+      });
+    } else {
+      const wait = minutesBetween(previous.leg.arrival, leg.departure);
+      steps.push({
+        id: `${prefix}-change-${index}`,
+        kind: 'change',
+        title: `Change at ${from.name}`,
+        detail: `${wait} min between flights`,
+        start: previous.leg.arrival,
+        end: leg.departure,
+        from: previous.to,
+        to: from,
+      });
+    }
+    steps.push({
+      id: `${prefix}-flight-${index}`,
+      kind: 'flight',
+      title: `Flight ${label(from)} → ${label(to)}`,
+      detail: flightDetail(leg),
+      start: leg.departure,
+      end: leg.arrival,
+      from,
+      to,
+    });
+    previous = { leg, to };
+  }
+  return steps;
+}
+
+function groupCost(price: Money | null, travelers: number): number | null {
+  if (!price) return null;
+  return price.basis === 'per_person' ? price.amount * travelers : price.amount;
+}
+
+function minutesText(minutes: number): string {
+  const hours = Math.floor(minutes / 60);
+  const rest = minutes % 60;
+  return hours > 0 ? `${hours} h ${String(rest).padStart(2, '0')} min` : `${rest} min`;
+}
+
+/** A flight with its wait at the airport and its changes as one section. */
+function flightSection(
+  id: string,
+  steps: RouteStep[],
+  price: Money | null,
+  travelers: number,
+  badge: RouteSection['badge'],
+): RouteSection {
+  const flights = steps.filter((step) => step.kind === 'flight');
+  const first = flights[0];
+  const last = flights[flights.length - 1];
+  const changes = flights.length - 1;
+  const parts = [
+    changes === 0
+      ? 'Direct'
+      : `${changes} ${changes === 1 ? 'change' : 'changes'} (${flights
+          .slice(0, -1)
+          .map((step) => label(step.to))
+          .join(', ')})`,
+    `${label(first.from)} → ${label(last.to)}`,
+    minutesText(minutesBetween(first.start, last.end)),
+  ];
+  return {
+    id,
+    kind: 'flight',
+    title: `Flight to ${last.to.name}`,
+    summary: parts.join(' · '),
+    badge,
+    start: first.start,
+    end: last.end,
+    price,
+    cost: groupCost(price, travelers),
+    steps,
+  };
+}
+
+function nextDate(date: string): string {
+  const [year, month, day] = date.split('-').map(Number);
+  return new Date(Date.UTC(year, month - 1, day + 1)).toISOString().slice(0, 10);
+}
+
+/**
+ * Every day from the first section to the last, also the days in between
+ * that have nothing planned: those are locked.
+ */
+function buildDays(sections: RouteSection[]): RouteDay[] {
+  if (sections.length === 0) return [];
+  // A section belongs to the day its first step starts on: a flight shortly
+  // after midnight belongs to the evening the traveller goes to the airport.
+  const dateOf = (section: RouteSection) =>
+    (section.steps[0]?.start ?? section.start).slice(0, 10);
+  const dates = sections.map(dateOf).sort();
+  const lastDate = dates[dates.length - 1];
+  const days: RouteDay[] = [];
+  // The limit only guards against a broken date; a trip is not a year long.
+  for (let date = dates[0]; date <= lastDate && days.length < 366; date = nextDate(date)) {
+    const own = sections.filter((section) => dateOf(section) === date);
+    const costs = own.map((section) => section.cost).filter((cost) => cost !== null);
+    days.push({
+      date,
+      label: 'Free',
+      locked: own.length === 0,
+      sections: own,
+      steps: own.flatMap((section) => section.steps),
+      cost: costs.length > 0 ? costs.reduce((sum, cost) => sum + cost, 0) : null,
+    });
+  }
+  const planned = days.filter((day) => !day.locked);
+  const hasReturn = sections.some((section) => section.id === 'back');
+  planned.forEach((day, index) => {
+    if (planned.length === 1) day.label = 'Travel day';
+    else if (index === 0) day.label = 'Outbound';
+    else if (index === planned.length - 1 && hasReturn) day.label = 'Return';
+    else day.label = 'Travel day';
+  });
+  return days;
+}
+
+function tripCosts(sections: RouteSection[], travelers: number): TripCosts | null {
+  const priced = sections.filter((section) => section.price && section.cost !== null);
+  if (priced.length === 0) return null;
+  const sum = (kind: SectionKind) =>
+    priced
+      .filter((section) => section.kind === kind)
+      .reduce((total, section) => total + (section.cost ?? 0), 0);
+  const flights = sum('flight');
+  const ways = sum('ground');
+  return {
+    currency: priced[0].price?.currency ?? 'EUR',
+    travelers,
+    flights,
+    ways,
+    total: flights + ways,
+    estimated: priced.some((section) => section.badge?.tone === 'estimate'),
+    unpricedWays: sections.some((section) => section.kind === 'ground' && !section.price),
+  };
+}
+
+/** The steps a click on a section or on a single step refers to. */
+export function stepIdsOf(route: TripRoute, id: string | null): string[] {
+  if (id === null) return [];
+  for (const day of route.days) {
+    const section = day.sections.find((candidate) => candidate.id === id);
+    if (section) return section.steps.map((step) => step.id);
+  }
+  return [id];
+}
+
+/** The route of a journey, or null if its legs carry no coordinates. */
+export function routeFromJourney(journey: Journey, travelers = 1): TripRoute | null {
+  const outbound = partSteps(journey, 'out');
+  if (!outbound || outbound.length === 0) return null;
+  const inbound = journey.inbound ? partSteps(journey.inbound, 'back') : [];
+  if (!inbound) return null;
+
+  const offers = [...journey.offers, ...(journey.inbound?.offers ?? [])];
+  const preview: RouteSection['badge'] = { text: 'Preview', tone: 'preview' };
+  const sections = [flightSection('out', outbound, journey.price, travelers, preview)];
+  if (inbound.length > 0)
+    sections.push(
+      flightSection('back', inbound, journey.inbound?.price ?? null, travelers, preview),
+    );
+  const days = buildDays(sections);
+  const first = journey.legs[0];
+  const last = journey.legs.at(-1);
+  return {
+    journeyId: journey.id,
+    title: first && last ? `${first.origin} → ${last.destination}` : 'Your trip',
+    days,
+    price: journey.total_price ?? journey.price,
+    estimated: offers.some((offer) => offer.is_price_estimate === true),
+    bookingUrl: offers.find((offer) => offer.booking_url)?.booking_url ?? null,
+    simulated: offers.some((offer) => offer.provider === 'dummy'),
+    chosen: false,
+    notes: ['This is a preview. Choose a connection to plan the way to the airport.'],
+    costs: tripCosts(sections, travelers),
+  };
+}
+
+const VEHICLES: Record<string, string> = {
+  subway: 'Underground',
+  metro: 'Underground',
+  tram: 'Tram',
+  bus: 'Bus',
+  coach: 'Coach',
+  suburban: 'Suburban train',
+  regional_rail: 'Regional train',
+  regional_fast_rail: 'Regional train',
+  rail: 'Train',
+  long_distance: 'Long-distance train',
+  highspeed_rail: 'High-speed train',
+  ferry: 'Ferry',
+};
+
+function stopPoint(stop: TripStop, role?: RoutePoint['role']): RoutePoint {
+  return {
+    lat: stop.latitude,
+    lng: stop.longitude,
+    name: stop.name,
+    code: stop.code,
+    ...(role ? { role } : {}),
+  };
+}
+
+function groundTitle(leg: TripLeg): string {
+  const to = leg.destination.name;
+  if (leg.mode === 'walk') return `Walk to ${to}`;
+  if (leg.mode === 'taxi') return `Taxi to ${to}`;
+  if (leg.mode === 'car') return `Drive to ${to}`;
+  const what =
+    leg.number ?? VEHICLES[leg.vehicle ?? ''] ?? 'Public transport';
+  return `${what} to ${to}`;
+}
+
+/** "Book ahead: Taxi Berlin 030 20 20 20. Apps (not in every city): Uber, Bolt." */
+function taxiContacts(route: StoredRoute): string {
+  const contacts = route.contacts ?? [];
+  const local = contacts
+    .filter((contact) => contact.kind === 'local')
+    .map((contact) => [contact.name, contact.phone].filter(Boolean).join(' '));
+  const apps = contacts
+    .filter((contact) => contact.kind === 'app')
+    .map((contact) => contact.name);
+  const parts = ['Book ahead' + (local.length > 0 ? `: ${local.join(', ')}.` : '.')];
+  if (apps.length > 0) parts.push(`Apps (not in every city): ${apps.join(', ')}.`);
+  return parts.join(' ');
+}
+
+function groundDetail(leg: TripLeg, route: StoredRoute): string | null {
+  if (route.mode === 'taxi')
+    return `Time estimated from the distance. ${taxiContacts(route)}`;
+  if (route.is_estimate)
+    return route.mode === 'transit'
+      ? 'No timetable found: time estimated from the distance'
+      : 'Time estimated from the distance';
+  if (leg.mode !== 'transit') return null;
+  const parts = [
+    leg.number ? VEHICLES[leg.vehicle ?? ''] : null,
+    leg.operator,
+  ].filter((part): part is string => Boolean(part));
+  return parts.length > 0 ? parts.join(' · ') : null;
+}
+
+/** The steps of a way on the ground: to the airport or to the accommodation. */
+function groundSteps(route: StoredRoute): RouteStep[] {
+  const last = route.legs.length - 1;
+  return route.legs.map((leg, index) => ({
+    id: `${route.kind}-${index}`,
+    kind: leg.mode === 'flight' ? ('transit' as const) : leg.mode,
+    title: groundTitle(leg),
+    detail: groundDetail(leg, route),
+    start: leg.departure,
+    end: leg.arrival,
+    from: stopPoint(
+      leg.origin,
+      route.kind === 'access' && index === 0 ? 'home' : undefined,
+    ),
+    to: stopPoint(
+      leg.destination,
+      route.kind === 'egress' && index === last ? 'stay' : undefined,
+    ),
+    line: leg.geometry,
+    estimated: route.is_estimate,
+  }));
+}
+
+/** The steps of a stored flight route: be at the airport, flights, changes. */
+function flightSteps(route: StoredRoute, buffer: number): RouteStep[] {
+  const steps: RouteStep[] = [];
+  const prefix = route.kind === 'return' ? 'back' : 'out';
+  route.legs.forEach((leg, index) => {
+    const from = stopPoint(leg.origin);
+    const to = stopPoint(leg.destination);
+    const previous = route.legs[index - 1];
+    if (!previous) {
+      steps.push({
+        id: `${prefix}-airport`,
+        kind: 'airport',
+        title: `Be at ${from.name}`,
+        detail: `${buffer / 60} h before departure for check-in and security`,
+        start: shiftIso(leg.departure, -buffer),
+        end: leg.departure,
+        from,
+        to: from,
+      });
+    } else {
+      steps.push({
+        id: `${prefix}-change-${index}`,
+        kind: 'change',
+        title: `Change at ${from.name}`,
+        detail: `${minutesBetween(previous.arrival, leg.departure)} min between flights`,
+        start: previous.arrival,
+        end: leg.departure,
+        from: stopPoint(previous.destination),
+        to: from,
+      });
+    }
+    const parts = [leg.operator, leg.number].filter(
+      (part): part is string => Boolean(part),
+    );
+    steps.push({
+      id: `${prefix}-flight-${index}`,
+      kind: 'flight',
+      title: `Flight ${label(from)} → ${label(to)}`,
+      detail: parts.length > 0 ? parts.join(' · ') : null,
+      start: leg.departure,
+      end: leg.arrival,
+      from,
+      to,
+    });
+  });
+  return steps;
+}
+
+/**
+ * The stored trip from door to door as steps: way to the airport, flight,
+ * way to the accommodation. Null until a connection is chosen. `title`
+ * replaces the airport names, e.g. "Berlin → Lissabon".
+ */
+/** A way on the ground as one section: "Home → airport" with its legs. */
+function groundSection(route: StoredRoute, travelers: number): RouteSection {
+  const steps = groundSteps(route);
+  const first = steps[0];
+  const last = steps[steps.length - 1];
+  const lines = route.legs
+    .filter((leg) => leg.mode === 'transit')
+    .map((leg) => leg.number ?? VEHICLES[leg.vehicle ?? ''] ?? 'Public transport');
+  const parts: string[] = [];
+  if (route.mode === 'taxi') parts.push('Taxi');
+  else if (route.mode === 'car') parts.push('Own car');
+  else if (lines.length > 0) parts.push(lines.join(' → '));
+  else parts.push('Public transport');
+  parts.push(minutesText(route.duration_minutes));
+  if (route.mode === 'transit' && !route.is_estimate) {
+    if (route.transfers > 0)
+      parts.push(`${route.transfers} ${route.transfers === 1 ? 'change' : 'changes'}`);
+    if (route.walk_minutes > 0) parts.push(`${route.walk_minutes} min on foot`);
+  }
+  if (route.mode === 'taxi') parts.push('book ahead');
+  return {
+    id: route.kind,
+    kind: 'ground',
+    title:
+      route.kind === 'access'
+        ? `Home → ${last.to.name}`
+        : `${first.from.name} → Accommodation`,
+    summary: parts.join(' · '),
+    badge: route.is_estimate
+      ? { text: 'Estimate', tone: 'estimate' }
+      : { text: 'Timetable', tone: 'data' },
+    start: route.departure,
+    end: route.arrival,
+    price: route.price,
+    cost: groupCost(route.price, travelers),
+    steps,
+  };
+}
+
+export function routeFromItinerary(
+  itinerary: TripItinerary,
+  title?: string | null,
+  travelers = 1,
+): TripRoute | null {
+  const usable = itinerary.routes.filter(
+    (route) => route.state === 'chosen' && route.legs.length > 0,
+  );
+  const main = usable.find((route) => route.kind === 'main');
+  if (!main) return null;
+
+  const sections: RouteSection[] = [];
+  for (const route of usable) {
+    if (route.mode !== 'flight') {
+      sections.push(groundSection(route, travelers));
+      continue;
+    }
+    const badge: RouteSection['badge'] =
+      route.source === 'dummy'
+        ? { text: 'Simulated flight', tone: 'preview' }
+        : route.is_price_estimate
+          ? { text: 'Estimated price', tone: 'estimate' }
+          : { text: 'Price from service', tone: 'data' };
+    sections.push(
+      flightSection(
+        route.kind === 'return' ? 'back' : 'out',
+        flightSteps(route, itinerary.airport_buffer_minutes),
+        route.price,
+        travelers,
+        badge,
+      ),
+    );
+  }
+  // Where the outbound day ends: the accommodation, once the user named it.
+  const stay = itinerary.places.accommodation;
+  if (stay) {
+    const egress = usable.find((route) => route.kind === 'egress');
+    const arrival = egress?.arrival ?? main.arrival;
+    const place: RoutePoint = {
+      lat: stay.latitude,
+      lng: stay.longitude,
+      name: stay.label,
+      code: null,
+      role: 'stay',
+    };
+    const section: RouteSection = {
+      id: 'stay',
+      kind: 'stay',
+      title: stay.label,
+      summary: 'Your accommodation',
+      badge: { text: 'Entered by you', tone: 'user' },
+      start: arrival,
+      end: arrival,
+      price: null,
+      cost: null,
+      steps: [
+        {
+          id: 'stay-0',
+          kind: 'stay',
+          title: 'Arrive at your accommodation',
+          detail: stay.address === stay.label ? null : `You wrote: ${stay.address}`,
+          start: arrival,
+          end: arrival,
+          from: place,
+          to: place,
+        },
+      ],
+    };
+    const after = sections.findIndex((candidate) => candidate.id === 'back');
+    sections.splice(after === -1 ? sections.length : after, 0, section);
+  }
+  const days = buildDays(sections);
+
+  const kinds = new Set(usable.map((route) => route.kind));
+  const notes: string[] = [];
+  if (!kinds.has('access'))
+    notes.push(
+      itinerary.places.home
+        ? 'The way to the airport could not be planned yet.'
+        : 'The way to the airport is missing: tell the assistant where you start.',
+    );
+  if (!kinds.has('egress'))
+    notes.push(
+      itinerary.places.accommodation
+        ? 'The way to your accommodation could not be planned yet.'
+        : 'The way to your accommodation is missing: tell the assistant where you stay.',
+    );
+  const total = itinerary.total_price;
+  if (total && total.unpriced.some((kind) => kinds.has(kind)))
+    notes.push('The price does not include tickets for local transport.');
+
+  return {
+    journeyId: main.journey_id ?? 'trip',
+    title: title ?? itinerary.title ?? 'Your trip',
+    days,
+    price: total
+      ? { amount: total.amount, currency: total.currency, basis: total.basis }
+      : null,
+    estimated: total?.is_estimate ?? false,
+    bookingUrl: main.booking_url,
+    simulated: main.source === 'dummy',
+    chosen: true,
+    notes,
+    costs: tripCosts(sections, travelers),
+  };
+}
+
+export function routeSteps(route: TripRoute): RouteStep[] {
+  return route.days.flatMap((day) => day.steps);
+}
+
+/**
+ * Points along the great circle between two places, so a flight is drawn as
+ * the curve an aircraft roughly follows instead of a straight line.
+ */
+export function greatCircle(
+  from: RoutePoint,
+  to: RoutePoint,
+  segments = 48,
+): [number, number][] {
+  const rad = (value: number) => (value * Math.PI) / 180;
+  const deg = (value: number) => (value * 180) / Math.PI;
+  const [lat1, lng1, lat2, lng2] = [from.lat, from.lng, to.lat, to.lng].map(rad);
+  const angle =
+    2 *
+    Math.asin(
+      Math.sqrt(
+        Math.sin((lat2 - lat1) / 2) ** 2 +
+          Math.cos(lat1) * Math.cos(lat2) * Math.sin((lng2 - lng1) / 2) ** 2,
+      ),
+    );
+  if (angle === 0) return [[from.lat, from.lng]];
+  const points: [number, number][] = [];
+  for (let step = 0; step <= segments; step += 1) {
+    const fraction = step / segments;
+    const a = Math.sin((1 - fraction) * angle) / Math.sin(angle);
+    const b = Math.sin(fraction * angle) / Math.sin(angle);
+    const x = a * Math.cos(lat1) * Math.cos(lng1) + b * Math.cos(lat2) * Math.cos(lng2);
+    const y = a * Math.cos(lat1) * Math.sin(lng1) + b * Math.cos(lat2) * Math.sin(lng2);
+    const z = a * Math.sin(lat1) + b * Math.sin(lat2);
+    points.push([deg(Math.atan2(z, Math.hypot(x, y))), deg(Math.atan2(y, x))]);
+  }
+  return points;
+}

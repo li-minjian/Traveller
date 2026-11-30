@@ -8,28 +8,40 @@ import {
   RefreshCw,
   Share2,
 } from 'lucide-react';
-import { useCallback, useEffect, useId, useRef, useState } from 'react';
-import type { FormEvent } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
+import type { FormEvent, ReactNode } from 'react';
 import { ApiError, backend } from '../api/client';
 import type {
   ChatMessage,
   ChatTurn,
+  Journey,
   TripFieldsInput,
+  TripItinerary,
   TripState,
   TripStateResponse,
 } from '../api/client';
 import { Results } from './chat/Results';
-import { ItineraryPanel } from './chat/ItineraryPanel';
-import { MapPanel } from './chat/MapPanel';
-import { demoItinerary } from './chat/itinerary';
-import type { Itinerary } from './chat/itinerary';
+import { CostPanel } from './chat/CostPanel';
+import { MessageBody } from './chat/MessageBody';
+import { aroundResults, parseMessage } from './chat/messageBlocks';
+import { ColumnDivider, useColumns } from './chat/useColumns';
+import { RouteMap } from './chat/RouteMap';
+import { RoutePanel } from './chat/RoutePanel';
+import { routeFromItinerary, routeFromJourney, stepIdsOf } from './chat/route';
 import { emptyTripState, requiredFields } from './chat/tripDraft';
 
 /**
  * Planning workspace: three-panel layout.
  *   Left   – chat with the planning agent
- *   Center – itinerary steps by day
- *   Right  – interactive map with georeferenced markers
+ *   Center – the trip as a plan: days side by side, numbered sections
+ *   Right  – the map of the chosen day, and the costs
  *
  * The session, message history and trip state come from the same `/api/v1`
  * endpoints the status page uses. The chat itself is text-only here; the
@@ -98,6 +110,19 @@ async function loadTrip(sessionId: string, signal: AbortSignal) {
   }
 }
 
+/**
+ * The stored trip from door to door. Null if the backend has no such
+ * endpoint or it failed: the page then only previews search results.
+ */
+async function loadItinerary(sessionId: string, signal?: AbortSignal) {
+  try {
+    return await backend.getItinerary(sessionId, signal);
+  } catch (reason) {
+    if (signal?.aborted) throw reason;
+    return null;
+  }
+}
+
 /** Every text inside a (possibly nested) field error object. */
 function errorTexts(value: unknown): string[] {
   if (typeof value === 'string') return [value];
@@ -121,8 +146,8 @@ function describeError(error: unknown) {
 }
 
 type Start = { fresh: boolean };
-/** The running chat request. */
-type Pending = { text: string };
+/** The running chat request; a click on a connection has no text. */
+type Pending = { text: string | null };
 
 type DetailsForm = {
   departure: string;
@@ -147,36 +172,9 @@ function detailsFromState(state: TripState): DetailsForm {
   };
 }
 
-/** Suggestion chips shown in the chat. */
-type SuggestionGroup = {
-  question: string;
-  options: string[];
-};
-
-const durationSuggestions: SuggestionGroup = {
-  question: 'How long is your weekend in Barcelona?',
-  options: ['2 days', '3 days', '4 days'],
-};
-
-const vibeSuggestions: SuggestionGroup = {
-  question: 'What vibe do you want most?',
-  options: [
-    'Gaudí and architecture',
-    'Food and tapas',
-    'Beaches and waterfront',
-    'Nightlife',
-    'Museums and culture',
-    'Day trip outside the city',
-  ],
-};
-
-const demoDay = demoItinerary.days.at(-1);
-const demoSummary =
-  demoDay?.summary ??
-  'Tell me where you want to go and what you enjoy, and I will build the days around it.';
-
 export function ChatPage() {
   const inputId = useId();
+  const { container, columns, dragging, handle } = useColumns();
   const list = useRef<HTMLDivElement>(null);
   const previousMessageCount = useRef(0);
   const [start, setStart] = useState<Start>({ fresh: false });
@@ -187,16 +185,23 @@ export function ChatPage() {
   const [pending, setPending] = useState<Pending | null>(null);
   const [error, setError] = useState<string | null>(null);
 
-  /** Itinerary state – starts with demo data for visual design. */
-  const [itinerary, setItinerary] = useState<Itinerary>(demoItinerary);
-  /** Hover previews a stop; clicking keeps it selected. */
-  const [hoveredStepId, setHoveredStepId] = useState<string | null>(null);
-  const [selectedStepId, setSelectedStepId] = useState<string | null>(
-    demoItinerary.days[0]?.steps[0]?.id ?? null,
+  /** The connection picked from the latest search result, and its active step. */
+  const [picked, setPicked] = useState<{
+    messageId: string;
+    journey: Journey;
+  } | null>(null);
+  /** The trip as the backend stored it: chosen flight, addresses, ways. */
+  const [stored, setStored] = useState<TripItinerary | null>(null);
+  const [hoveredRouteStepId, setHoveredRouteStepId] = useState<string | null>(
+    null,
   );
+  const [selectedRouteStepId, setSelectedRouteStepId] = useState<
+    string | null
+  >(null);
   const [menuOpen, setMenuOpen] = useState(false);
   const [datesOpen, setDatesOpen] = useState(false);
-  const [tripSaved, setTripSaved] = useState(false);
+  /** The day shown in the plan; null means the first day of the trip. */
+  const [selectedDate, setSelectedDate] = useState<string | null>(null);
   const [details, setDetails] = useState<DetailsForm>(emptyDetails);
   const [detailsBusy, setDetailsBusy] = useState(false);
   const [detailsError, setDetailsError] = useState<string | null>(null);
@@ -206,21 +211,28 @@ export function ChatPage() {
     const controller = new AbortController();
     const { signal } = controller;
 
-    function show(id: string, history: ChatMessage[], loaded: Trip) {
+    function show(
+      id: string,
+      history: ChatMessage[],
+      loaded: Trip,
+      plan: TripItinerary | null,
+    ) {
       setMessages(history);
       setTrip(loaded);
+      setStored(plan);
       setSessionId(id);
     }
 
     async function open() {
-      const stored = start.fresh ? '' : readSessionId();
-      if (stored) {
+      const remembered = start.fresh ? '' : readSessionId();
+      if (remembered) {
         try {
-          const [history, loaded] = await Promise.all([
-            loadHistory(stored, signal),
-            loadTrip(stored, signal),
+          const [history, loaded, plan] = await Promise.all([
+            loadHistory(remembered, signal),
+            loadTrip(remembered, signal),
+            loadItinerary(remembered, signal),
           ]);
-          show(stored, history, loaded);
+          show(remembered, history, loaded, plan);
           return;
         } catch (reason) {
           // A session that no longer exists is replaced by a fresh one.
@@ -233,7 +245,12 @@ export function ChatPage() {
         signal,
       );
       storeSessionId(created.id);
-      show(created.id, [], await loadTrip(created.id, signal));
+      show(
+        created.id,
+        [],
+        await loadTrip(created.id, signal),
+        await loadItinerary(created.id, signal),
+      );
     }
 
     open().catch((reason: unknown) => {
@@ -267,8 +284,10 @@ export function ChatPage() {
     if (fresh) {
       setMessages([]);
       setTrip(emptyTrip);
-      setSelectedStepId(demoItinerary.days[0]?.steps[0]?.id ?? null);
-      setTripSaved(false);
+      setStored(null);
+      setPicked(null);
+      setSelectedRouteStepId(null);
+      setSelectedDate(null);
       setDetails(emptyDetails);
     }
     setStart({ fresh });
@@ -291,9 +310,34 @@ export function ChatPage() {
     setError(null);
     try {
       adopt(await backend.sendMessage(sessionId, { text: message }));
+      // The answer may have chosen a flight or planned a way.
+      setStored(await loadItinerary(sessionId));
     } catch (reason) {
       // The failed text goes back into the input so it can be sent again.
       setText(message);
+      setError(describeError(reason));
+    } finally {
+      setPending(null);
+    }
+  }
+
+  /**
+   * Chooses a connection of the latest search result. The backend stores it,
+   * the agent answers with the next question ("where do you start?").
+   */
+  async function choose(journey: Journey) {
+    if (!sessionId || pending !== null || detailsBusy) return;
+    setPending({ text: null });
+    setError(null);
+    try {
+      adopt(
+        await backend.sendMessage(sessionId, {
+          fields: { selected_journey: journey.id },
+        }),
+      );
+      setStored(await loadItinerary(sessionId));
+      setSelectedRouteStepId(null);
+    } catch (reason) {
       setError(describeError(reason));
     } finally {
       setPending(null);
@@ -336,6 +380,7 @@ export function ChatPage() {
     setDetailsError(null);
     try {
       adopt(await backend.sendMessage(sessionId, { fields }));
+      setStored(await loadItinerary(sessionId));
       setDatesOpen(false);
     } catch (reason) {
       setDetailsError(describeError(reason));
@@ -350,43 +395,12 @@ export function ChatPage() {
     if (message) void submit(message);
   }
 
-  function sendSuggestion(suggestion: string) {
-    void submit(suggestion);
-  }
-
-  const handleStepHover = useCallback((id: string | null) => {
-    setHoveredStepId(id);
-  }, []);
-
-  const handleStepClick = useCallback((id: string) => {
-    setSelectedStepId(id);
-    setHoveredStepId(null);
-    const card = document.querySelector<HTMLElement>(`[data-step-id="${id}"]`);
-    card?.scrollIntoView?.({ block: 'nearest', behavior: 'smooth' });
-  }, []);
-
-  const handleToggleSaved = useCallback((stepId: string) => {
-    setItinerary((previous) => ({
-      ...previous,
-      days: previous.days.map((day) => ({
-        ...day,
-        steps: day.steps.map((step) =>
-          step.id === stepId ? { ...step, saved: !step.saved } : step,
-        ),
-      })),
-    }));
-  }, []);
-
-  const handleSaveTrip = useCallback(() => {
-    setTripSaved((saved) => !saved);
-  }, []);
-
   async function share() {
     try {
       if (typeof navigator.share === 'function') {
         await navigator.share({
           title: 'Traveller itinerary',
-          text: `Results for "${itinerary.title}"`,
+          text: route ? `Trip: ${route.title}` : 'Traveller trip',
           url: window.location.href,
         });
         return;
@@ -399,11 +413,103 @@ export function ChatPage() {
 
   const opening = sessionId === null && error === null;
   const busy = pending !== null || detailsBusy;
-  const activeStepId = hoveredStepId ?? selectedStepId;
+
+  // The newest search result decides what the plan and the map show: the
+  // connection the user picked from it, otherwise its first one.
+  const latest = useMemo(() => {
+    for (let index = messages.length - 1; index >= 0; index -= 1) {
+      const result = messages[index].result;
+      if (!result) continue;
+      const journeys =
+        result.journeys.length > 0
+          ? result.journeys
+          : (result.alternative?.journeys ?? []);
+      return journeys.length > 0
+        ? { messageId: messages[index].id, journeys }
+        : null;
+    }
+    return null;
+  }, [messages]);
+  const shownJourney = latest
+    ? picked?.messageId === latest.messageId
+      ? picked.journey
+      : latest.journeys[0]
+    : null;
+  // What the backend stored wins; until a connection is chosen the first
+  // search result is shown as a preview.
+  const origin = trip.state.origin.value;
+  const destination = trip.state.destination.value;
+  const travelers = trip.state.travelers.value ?? 1;
+  const route = useMemo(() => {
+    const title = origin && destination ? `${origin} → ${destination}` : null;
+    const planned = stored ? routeFromItinerary(stored, title, travelers) : null;
+    return (
+      planned ?? (shownJourney ? routeFromJourney(shownJourney, travelers) : null)
+    );
+  }, [stored, shownJourney, origin, destination, travelers]);
+  // The day shown in the plan and on the map: the chosen one, else the first.
+  const plannedDays = route?.days.filter((day) => !day.locked) ?? [];
+  const shownDay =
+    plannedDays.find((day) => day.date === selectedDate) ?? plannedDays[0] ?? null;
+  // A section or a single leg the user points at; the map zooms to its steps.
+  const activeRouteId = hoveredRouteStepId ?? selectedRouteStepId;
+  const activeStepIds = route ? stepIdsOf(route, activeRouteId) : [];
+  const activeSection = shownDay?.sections.find(
+    (section) =>
+      section.id === activeRouteId ||
+      section.steps.some((step) => step.id === activeRouteId),
+  );
+  const mapLabel = shownDay
+    ? `Day ${plannedDays.indexOf(shownDay) + 1} · ${activeSection?.title ?? shownDay.label}`
+    : null;
+  const handleRouteStepClick = useCallback((id: string) => {
+    // A second click on the same entry shows the whole day again.
+    setSelectedRouteStepId((current) => (current === id ? null : id));
+    setHoveredRouteStepId(null);
+  }, []);
+  const handleSelectDay = useCallback((date: string) => {
+    setSelectedDate(date);
+    setSelectedRouteStepId(null);
+    setHoveredRouteStepId(null);
+  }, []);
+  // "01.–04.12.2026 · 3 nights · 1 traveller" next to the title.
+  const meta = useMemo(() => {
+    if (!route || route.days.length === 0) return null;
+    const first = route.days[0].date;
+    const last = route.days[route.days.length - 1].date;
+    const short = (date: string) => `${date.slice(8, 10)}.${date.slice(5, 7)}.`;
+    const nights = route.days.length - 1;
+    return [
+      first === last
+        ? `${short(first)}${first.slice(0, 4)}`
+        : `${short(first)}–${short(last)}${last.slice(0, 4)}`,
+      ...(nights > 0 ? [`${nights} ${nights === 1 ? 'night' : 'nights'}`] : []),
+      `${travelers} ${travelers === 1 ? 'traveller' : 'travellers'}`,
+    ].join(' · ');
+  }, [route, travelers]);
 
   return (
     <div className="h-dvh w-full overflow-hidden bg-surface font-sans text-ink max-[1000px]:h-auto max-[1000px]:min-h-dvh max-[1000px]:overflow-visible">
-      <div className="grid h-full min-h-0 grid-cols-[20vw_min(40vw,1024px)_minmax(0,1fr)] max-[1920px]:grid-cols-[20vw_min(40vw,768px)_minmax(0,1fr)] max-[1000px]:flex max-[1000px]:h-auto max-[1000px]:min-h-dvh max-[1000px]:flex-col">
+      {/* On wide screens the user sets the widths with the two dividers. */}
+      <div
+        ref={container}
+        className="relative grid h-full min-h-0 max-[1000px]:flex max-[1000px]:h-auto max-[1000px]:min-h-dvh max-[1000px]:flex-col"
+        style={{
+          gridTemplateColumns: `${columns.chat * 100}% ${columns.plan * 100}% minmax(0, 1fr)`,
+        }}
+      >
+        <ColumnDivider
+          label="Resize chat"
+          position={columns.chat}
+          active={dragging === 'chat'}
+          {...handle('chat')}
+        />
+        <ColumnDivider
+          label="Resize plan"
+          position={columns.chat + columns.plan}
+          active={dragging === 'plan'}
+          {...handle('plan')}
+        />
         {/* ─── LEFT: chat panel ─── */}
         <section
           className="relative flex h-full min-h-0 min-w-0 flex-col border-r border-line bg-surface max-[1000px]:h-[84dvh] max-[1000px]:min-h-[540px] max-[1000px]:border-b max-[1000px]:border-r-0"
@@ -630,14 +736,10 @@ export function ChatPage() {
               )}
 
               {messages.length === 0 && !opening && (
-                <div className="flex min-w-0 flex-col gap-1.5">
-                  <p className="mb-0.5 font-sans text-[0.86rem] font-bold leading-tight text-forest-deep">
-                    Day {demoDay?.dayNumber ?? 1}
-                  </p>
-                  <p className="max-w-full text-[0.9rem] leading-relaxed [overflow-wrap:anywhere] whitespace-pre-wrap text-[#172f2b]">
-                    {demoSummary}
-                  </p>
-                </div>
+                <p className="m-0 flex max-w-full min-w-0 flex-col gap-2 rounded-[14px_14px_14px_4px] bg-[#f3f5f1] px-3.5 py-3 text-[0.86rem] leading-relaxed text-[#172f2b]">
+                  Hi! Tell me where you want to travel from, where to and when.
+                  I will ask for everything else.
+                </p>
               )}
 
               {messages.map((message) => (
@@ -648,14 +750,45 @@ export function ChatPage() {
                   }`}
                 >
                   {message.role === 'assistant' ? (
-                    <>
-                      <p className="max-w-full text-[0.9rem] leading-relaxed [overflow-wrap:anywhere] whitespace-pre-wrap text-[#172f2b]">
-                        {message.content}
-                      </p>
-                      {message.result && <Results result={message.result} />}
-                    </>
+                    <AssistantMessage
+                      content={message.content}
+                      results={
+                        message.result && (
+                        <Results
+                          result={message.result}
+                          selection={
+                            message.id !== latest?.messageId
+                              ? undefined
+                              : stored
+                                ? {
+                                    // The backend stores the choice.
+                                    selectedId: route?.chosen
+                                      ? route.journeyId
+                                      : null,
+                                    chosen: true,
+                                    disabled: busy,
+                                    onSelect: (journey) => void choose(journey),
+                                  }
+                                : route
+                                  ? {
+                                      selectedId: shownJourney?.id ?? null,
+                                      chosen: false,
+                                      onSelect: (journey) => {
+                                        setPicked({
+                                          messageId: message.id,
+                                          journey,
+                                        });
+                                        setSelectedRouteStepId(null);
+                                      },
+                                    }
+                                  : undefined
+                          }
+                        />
+                        )
+                      }
+                    />
                   ) : (
-                    <p className="max-w-[90%] self-end rounded-[14px_14px_4px_14px] bg-forest px-3 py-2 text-[0.82rem] leading-snug text-white">
+                    <p className="m-0 max-w-[88%] self-end rounded-[14px_14px_4px_14px] bg-forest px-3.5 py-2.5 text-[0.86rem] leading-snug text-white [overflow-wrap:anywhere]">
                       {message.content}
                     </p>
                   )}
@@ -664,31 +797,18 @@ export function ChatPage() {
 
               {pending !== null && (
                 <div className="flex flex-col gap-1.5">
-                  <p className="max-w-[90%] self-end rounded-[14px_14px_4px_14px] bg-forest px-3 py-2 text-[0.82rem] leading-snug text-white">
-                    {pending.text}
-                  </p>
-                  <p className="text-[0.9rem] italic text-[#6c7a74]">
+                  {pending.text !== null && (
+                    <p className="m-0 max-w-[88%] self-end rounded-[14px_14px_4px_14px] bg-forest px-3.5 py-2.5 text-[0.86rem] leading-snug text-white [overflow-wrap:anywhere]">
+                      {pending.text}
+                    </p>
+                  )}
+                  <p className="m-0 w-fit animate-pulse rounded-[14px_14px_14px_4px] bg-[#f3f5f1] px-3.5 py-2.5 text-[0.86rem] text-[#6c7a74]">
                     thinking…
                   </p>
                 </div>
               )}
             </div>
 
-            <div
-              className="flex flex-col gap-3.5 border-t border-line bg-surface px-4 pt-3.5 pb-[18px]"
-              aria-label="Suggested replies"
-            >
-              <SuggestionChips
-                group={durationSuggestions}
-                onSelect={sendSuggestion}
-                disabled={busy || sessionId === null}
-              />
-              <SuggestionChips
-                group={vibeSuggestions}
-                onSelect={sendSuggestion}
-                disabled={busy || sessionId === null}
-              />
-            </div>
           </div>
 
           {error && (
@@ -750,56 +870,53 @@ export function ChatPage() {
           </form>
         </section>
 
-        {/* ─── CENTER: itinerary panel ─── */}
-        <ItineraryPanel
-          itinerary={itinerary}
-          activeStepId={activeStepId}
-          onStepHover={handleStepHover}
-          onStepClick={handleStepClick}
-          onToggleSaved={handleToggleSaved}
+        {/* ─── CENTER: the trip as a plan; RIGHT: the map of the chosen day and the costs ─── */}
+        <RoutePanel
+          route={route}
+          meta={meta}
+          day={shownDay}
+          onSelectDay={handleSelectDay}
+          activeId={activeRouteId}
+          onHover={setHoveredRouteStepId}
+          onSelect={handleRouteStepClick}
         />
-
-        {/* ─── RIGHT: map panel ─── */}
-        <MapPanel
-          itinerary={itinerary}
-          activeStepId={activeStepId}
-          onStepHover={handleStepHover}
-          onStepClick={handleStepClick}
-          saved={tripSaved}
-          onSaveTrip={handleSaveTrip}
+        <RouteMap
+          steps={shownDay?.steps ?? []}
+          activeIds={activeStepIds}
+          label={mapLabel}
+          onStepClick={handleRouteStepClick}
+          footer={
+            <CostPanel
+              costs={route?.costs ?? null}
+              budget={trip.state.budget.value}
+            />
+          }
         />
       </div>
     </div>
   );
 }
 
-function SuggestionChips({
-  group,
-  onSelect,
-  disabled,
+/**
+ * An answer of the agent: laid out in blocks instead of one run of text. With
+ * a search result, the cards take the place of the numbered list in the text.
+ */
+function AssistantMessage({
+  content,
+  results,
 }: {
-  group: SuggestionGroup;
-  onSelect: (text: string) => void;
-  disabled: boolean;
+  content: string;
+  results: ReactNode;
 }) {
+  const blocks = useMemo(() => parseMessage(content), [content]);
+  const { before, after } = results
+    ? aroundResults(blocks)
+    : { before: blocks, after: [] };
   return (
-    <div className="flex flex-col gap-1.5">
-      <p className="m-0 font-sans text-[0.82rem] font-bold leading-snug text-forest-deep">
-        {group.question}
-      </p>
-      <div className="flex flex-wrap gap-1.5">
-        {group.options.map((option) => (
-          <button
-            key={option}
-            type="button"
-            className="inline-flex min-h-[34px] items-center gap-1 whitespace-nowrap rounded-full border border-[#b9c6bd] bg-white px-3 py-1.5 text-[0.79rem] font-medium text-[#173b31] transition hover:border-[#1d6a49] hover:bg-forest-soft disabled:opacity-50"
-            onClick={() => onSelect(option)}
-            disabled={disabled}
-          >
-            <Plus size={13} /> {option}
-          </button>
-        ))}
-      </div>
+    <div className="flex max-w-full min-w-0 flex-col gap-2 rounded-[14px_14px_14px_4px] bg-[#f3f5f1] px-3.5 py-3 text-[0.86rem] leading-relaxed text-[#172f2b]">
+      <MessageBody blocks={before} />
+      {results}
+      <MessageBody blocks={after} />
     </div>
   );
 }
