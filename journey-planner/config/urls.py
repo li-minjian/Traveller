@@ -6,6 +6,8 @@ urlpatterns = [
     path("health", views.health, name="health"),
     path("plan", views.PlanView.as_view(), name="plan"),
     path("places", views.places, name="places"),
+    path("geocode", views.GeocodeView.as_view(), name="geocode"),
+    path("local-route", views.LocalRouteView.as_view(), name="local-route"),
     re_path(r"^", views.not_found),
 ]
 

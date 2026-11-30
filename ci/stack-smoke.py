@@ -46,6 +46,35 @@ class StackSmokeTest(unittest.TestCase):
             api(f"planning-sessions/{session['id']}/trip-state/", 200)["trip_state"], turn["trip_state"]
         )
 
+    def test_trip_from_door_to_door(self):
+        """Search, pick a connection, give two addresses: the stored trip has all three ways."""
+        session = api("planning-sessions/", 201, {"title": "CI door to door"})
+        messages = f"planning-sessions/{session['id']}/messages/"
+        itinerary = f"planning-sessions/{session['id']}/itinerary/"
+        year = datetime.date.today().year + 1
+        turn = api(messages, 201, {
+            "text": f"Ich will am 20.05.{year} alleine von Berlin nach Lissabon, nur Hinflug",
+        })
+        journey = turn["reply"]["result"]["journeys"][0]
+        self.assertEqual(api(itinerary, 200)["status"], "empty")
+
+        # A click on the connection, then the two addresses in the chat.
+        api(messages, 201, {"fields": {"selected_journey": journey["id"]}})
+        api(messages, 201, {"text": "Ich wohne in der Florastraße 10 in Pankow"})
+        api(messages, 201, {"text": "Mein Hotel ist in der Rua Augusta 10 in Lissabon"})
+
+        trip = api(itinerary, 200)
+        self.assertEqual(trip["status"], "planned")
+        self.assertEqual([route["kind"] for route in trip["routes"]], ["access", "main", "egress"])
+        access, main, egress = trip["routes"]
+        self.assertEqual(main["journey_id"], journey["id"])
+        self.assertEqual(main["legs"][0]["origin"]["code"], "BER")
+        # At the airport two hours before departure; leaving it after landing.
+        self.assertLess(access["arrival"], main["departure"])
+        self.assertGreater(egress["departure"], main["arrival"])
+        self.assertTrue(trip["places"]["home"] and trip["places"]["accommodation"])
+        self.assertTrue(all(leg["geometry"] for leg in access["legs"] + egress["legs"]))
+
 
 if __name__ == "__main__":
     unittest.main()

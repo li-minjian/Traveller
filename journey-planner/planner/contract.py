@@ -52,3 +52,44 @@ class SearchRequestSerializer(serializers.Serializer):
                 {"return": ["Must not be before the departure."]}
             )
         return attrs
+
+
+class GeocodeRequestSerializer(serializers.Serializer):
+    """POST /geocode: an address as the user wrote it."""
+
+    query = serializers.CharField(max_length=200)
+    #: City the address is expected in, e.g. the origin of the trip.
+    near = serializers.CharField(max_length=100, required=False, allow_null=True, allow_blank=True)
+
+
+class PointSerializer(serializers.Serializer):
+    latitude = serializers.FloatField(min_value=-90, max_value=90)
+    longitude = serializers.FloatField(min_value=-180, max_value=180)
+    label = serializers.CharField(max_length=200, required=False, allow_null=True, allow_blank=True)
+    #: IATA code if the point is an airport; the way then ends at its terminal.
+    code = serializers.CharField(max_length=4, required=False, allow_null=True, allow_blank=True)
+
+
+class LocalRouteRequestSerializer(serializers.Serializer):
+    """POST /local-route: a way between two points, tied to one time.
+
+    `arrive_by`: be there at the latest then (way to the airport).
+    `depart_after`: leave at the earliest then (way from the airport).
+    """
+
+    origin = PointSerializer()
+    destination = PointSerializer()
+    arrive_by = serializers.DateTimeField(required=False, allow_null=True)
+    depart_after = serializers.DateTimeField(required=False, allow_null=True)
+    mode = serializers.ChoiceField(choices=("transit", "taxi", "car"), default="transit")
+
+    def validate(self, attrs):
+        if bool(attrs.get("arrive_by")) == bool(attrs.get("depart_after")):
+            raise serializers.ValidationError(
+                {"arrive_by": ["Give exactly one of arrive_by and depart_after."]}
+            )
+        for name in ("arrive_by", "depart_after"):
+            moment = attrs.get(name)
+            if moment is not None and moment.tzinfo is None:
+                raise serializers.ValidationError({name: ["Needs a UTC offset."]})
+        return attrs

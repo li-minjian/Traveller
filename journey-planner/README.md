@@ -58,3 +58,7 @@ Die Tests brauchen kein Netz und keine Zugangsdaten. Sind `jsonschema` und `pyya
 - **Orte:** Der Auftrag enthält Ortsnamen so, wie der Agent sie aus dem Gespräch gelesen hat, etwa „Berlin“ oder „Lissabon“. Wer daraus die Orts-IDs von DS1 macht, ist offen, siehe [ARCHITECTURE_PROTOTYPE.md](../docs/ARCHITECTURE_PROTOTYPE.md#5-offene-punkte). Kennt der Provider einen Ort nicht, liefert er `[]`.
 - **Budget und Umstiege** darf der Provider an den Service weitergeben, wenn DS1 das vorsieht, um weniger Daten zu holen. Verlassen darf er sich darauf nicht, und der Grund für „keine Treffer“ wird dann ungenauer. Bei Hin- und Rückflug gilt `max_price` für beide Flüge zusammen und nicht für den einzelnen Flug.
 - **Weitere Verkehrsmittel:** Ein Provider mit anderem `mode` wird erst gefragt, wenn der Auftrag dieses Verkehrsmittel nennt. Dafür müssen `SUPPORTED_MODES` in `planner/contract.py`, `SEARCH_CONTRACT.md` und der Agent (`modes` in `backend/agent/main_agent.py`) erweitert werden. Das ist dann mehr als ein neuer Provider.
+
+## Adressen und Wege vor Ort (Versuch)
+
+Auf dem Testbranch hat der Planner zwei weitere interne Endpunkte: `POST /geocode` (Adresse zu Koordinaten, über Photon) und `POST /local-route` (Weg zum Flughafen oder zur Unterkunft, über Transitous oder als Schätzung). Dazu fragt er Flüge über `FLIGHT_PROVIDER` beim Flight Service ab. Beschreibung, Beispiele und Einstellungen stehen in [docs/DOOR_TO_DOOR.md](../docs/DOOR_TO_DOOR.md).

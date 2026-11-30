@@ -42,6 +42,8 @@ services:
       POSTGRES_PORT: "5432"
       # The Main-Agent reaches the planner via its service name.
       JOURNEY_PLANNER_URL: http://journey-planner:8001
+      # The Flight Service may take up to 8 s per airport pair.
+      JOURNEY_PLANNER_TIMEOUT_SECONDS: ${JOURNEY_PLANNER_TIMEOUT_SECONDS:-20}
     volumes:
       - ./backend:/app:z
       # Shared contract examples, used by the tests of agent and planner.
@@ -73,10 +75,20 @@ services:
     command: python manage.py runserver 0.0.0.0:8001
     environment:
       DJANGO_DEBUG: ${DJANGO_DEBUG:-false}
-      FLIGHT_PROVIDER: ${FLIGHT_PROVIDER:-dummy}
+      # auto: ask the Flight Service, fall back to the sample flights if it
+      # cannot be reached. dummy: sample flights only. flight-service: no fallback.
+      FLIGHT_PROVIDER: ${FLIGHT_PROVIDER:-auto}
+      FLIGHT_SERVICE_URL: http://flight-service:8000
+      # Address -> coordinates (photon) and ways to the airport (transitous):
+      # open data, no key. dummy / estimate work without network.
+      GEOCODER: ${GEOCODER:-photon}
+      LOCAL_ROUTES: ${LOCAL_ROUTES:-transitous}
+      HTTP_USER_AGENT: ${HTTP_USER_AGENT:-traveller-prototype/0.1}
     volumes:
       - ./journey-planner:/app:z
       - ./docs/contracts:/docs/contracts:ro,z
+      # Contract and examples of the Domain Services, read by the planner's contract tests.
+      - ./domain-services/contract:/domain-services/contract:ro,z
     ports:
       - "127.0.0.1:8001:8001"
     healthcheck:
@@ -85,6 +97,33 @@ services:
         - python
         - -c
         - import urllib.request; urllib.request.urlopen('http://127.0.0.1:8001/health', timeout=3)
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 15s
+
+  # Flight Service (domain-services/services/flight-service): real flights
+  # from Travelpayouts over the Domain Service contract. It needs
+  # TRAVELPAYOUTS_API_TOKEN in .env. Without the token only this service
+  # stops; the planner then answers with its sample flights (FLIGHT_PROVIDER=auto).
+  flight-service:
+    build: ./domain-services/services/flight-service
+    image: traveller-flight-service:dev
+    environment:
+      TRAVELPAYOUTS_API_TOKEN: ${TRAVELPAYOUTS_API_TOKEN:-}
+      TRAVELPAYOUTS_MARKER: ${TRAVELPAYOUTS_MARKER:-}
+      TRAVELPAYOUTS_CURRENCY: ${TRAVELPAYOUTS_CURRENCY:-}
+      FLIGHT_SEARCH_RADIUS_KM: ${FLIGHT_SEARCH_RADIUS_KM:-}
+      FLIGHT_SEARCH_RADIUS_STEP_KM: ${FLIGHT_SEARCH_RADIUS_STEP_KM:-}
+      FLIGHT_MAX_AIRPORTS: ${FLIGHT_MAX_AIRPORTS:-}
+    ports:
+      - "127.0.0.1:8101:8000"
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=3)
       interval: 10s
       timeout: 5s
       retries: 5
