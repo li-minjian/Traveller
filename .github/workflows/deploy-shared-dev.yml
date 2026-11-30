@@ -7,6 +7,10 @@ on:
         description: Full reviewed SHA at the tip of feature/cloud-run-deployment
         type: string
         required: true
+      deploy:
+        description: Submit a Cloud Build after the approved identity-only check
+        type: boolean
+        default: false
 
 permissions: {}
 
@@ -54,6 +58,7 @@ jobs:
           persist-credentials: false
       - name: Verify pilot configuration before authenticating
         env:
+          DEPLOY_REQUESTED: ${{ inputs.deploy }}
           ENABLED: ${{ vars.DEV_DEPLOY_ENABLED }}
           WIF_PROVIDER: ${{ vars.DEV_WIF_PROVIDER }}
           SUBMITTER: ${{ vars.DEV_SUBMITTER_ACCOUNT }}
@@ -63,7 +68,10 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          [[ "$ENABLED" == true ]]
+          case "$DEPLOY_REQUESTED/$ENABLED" in
+            false/*|true/true) ;;
+            *) echo "Live deployment is disabled."; exit 1 ;;
+          esac
           [[ -n "$WIF_PROVIDER" && -n "$SUBMITTER" && -n "$SMOKE_ACCOUNT" ]]
           [[ "$BACKEND_URL" =~ ^https://shared-dev---[a-z0-9.-]+\.run\.app$ ]]
           [[ "$BACKEND_AUDIENCE" =~ ^https://[a-z0-9.-]+\.run\.app$ ]]
@@ -76,8 +84,11 @@ jobs:
         with:
           workload_identity_provider: ${{ vars.DEV_WIF_PROVIDER }}
           service_account: ${{ vars.DEV_SUBMITTER_ACCOUNT }}
+          token_format: access_token
       - uses: google-github-actions/setup-gcloud@aa5489c8933f4cc7a4f7d45035b3b1440c9c10db # v3
+        if: inputs.deploy
       - name: Submit and wait for the reviewed DEV build
+        if: inputs.deploy
         env:
           PROJECT_ID: ${{ vars.DEV_PROJECT_ID }}
           REGION: ${{ vars.DEV_REGION }}
