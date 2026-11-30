@@ -1,0 +1,16 @@
+# Remove published ports and use project-scoped image tags for disposable stacks.
+services:
+  backend:
+    image: ${COMPOSE_PROJECT_NAME}-backend:ci
+    environment:
+      LLM_PROVIDER: offline
+      LLM_API_KEY: ''
+    ports: !reset []
+  journey-planner:
+    image: ${COMPOSE_PROJECT_NAME}-journey-planner:ci
+    environment:
+      FLIGHT_PROVIDER: dummy
+    ports: !reset []
+  frontend:
+    image: ${COMPOSE_PROJECT_NAME}-frontend:ci
+    ports: !reset []

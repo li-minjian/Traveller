@@ -28,4 +28,4 @@ Gilt für jedes Ticket zusätzlich zu dessen eigener Definition of Done. Ein Tic
 - [ ] Was noch nicht umgesetzt ist, ist ausdrücklich als **geplant** markiert.
 - [ ] Die Doku stimmt mit dem umgesetzten Stand überein, Beispiele stammen aus der laufenden Anwendung.
 
-Die [PR-Vorlage](../.github/pull_request_template.md) enthält diese Punkte als Checkliste.
+Der [Engineering-Leitfaden](ENGINEERING.md) beschreibt den Pflichtcheck, Peer-Review und Merge. Die [PR-Vorlage](../.github/pull_request_template.md) enthält diese Punkte als Checkliste.
