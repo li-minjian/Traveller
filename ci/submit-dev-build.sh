@@ -3,12 +3,17 @@ set -euo pipefail
 
 : "${GITHUB_SHA:?}" "${GITHUB_STEP_SUMMARY:?}" "${PROJECT_ID:?}" "${REGION:?}" "${SOURCE_LINK:?}"
 : "${EXECUTION_ACCOUNT:?}" "${DB_HOST:?}" "${MIGRATION_DB_HOST:?}" "${DB_USER:?}" "${DB_NAME:?}" "${BACKEND_HOST:?}"
-[[ "$GITHUB_SHA" =~ ^[0-9a-f]{40}$ ]]
-[[ "$(git rev-parse HEAD)" == "$GITHUB_SHA" && -z "$(git status --porcelain --untracked-files=no)" ]]
-[[ "$SOURCE_LINK" == "projects/$PROJECT_ID/locations/$REGION/connections/"*/gitRepositoryLinks/* ]]
-[[ "$EXECUTION_ACCOUNT" == "traveller-ci@$PROJECT_ID.iam.gserviceaccount.com" ]]
+[[ "$GITHUB_SHA" =~ ^[0-9a-f]{40}$ ]] || exit 1
+checked_out_sha=$(git rev-parse HEAD)
+tracked_changes=$(git status --porcelain --untracked-files=no)
+if [[ "$checked_out_sha" != "$GITHUB_SHA" || -n "$tracked_changes" ]]; then
+  echo "The release requires a clean checkout of the reviewed SHA." >&2
+  exit 1
+fi
+[[ "$SOURCE_LINK" == "projects/$PROJECT_ID/locations/$REGION/connections/"*/gitRepositoryLinks/* ]] || exit 1
+[[ "$EXECUTION_ACCOUNT" == "traveller-ci@$PROJECT_ID.iam.gserviceaccount.com" ]] || exit 1
 for value in "$DB_HOST" "$MIGRATION_DB_HOST" "$DB_USER" "$DB_NAME" "$BACKEND_HOST"; do
-  [[ "$value" =~ ^[a-zA-Z0-9_.,-]+$ ]]
+  [[ "$value" =~ ^[a-zA-Z0-9_.,-]+$ ]] || exit 1
 done
 
 target=(--project="$PROJECT_ID" --region="$REGION")
@@ -17,7 +22,7 @@ build_id=$(gcloud builds submit "$SOURCE_LINK" "${target[@]}" \
   --service-account="projects/$PROJECT_ID/serviceAccounts/$EXECUTION_ACCOUNT" \
   --substitutions="^|^COMMIT_SHA=$GITHUB_SHA|_DEPLOY_DEV=true|_DB_HOST=$DB_HOST|_MIGRATION_DB_HOST=$MIGRATION_DB_HOST|_DB_USER=$DB_USER|_DB_NAME=$DB_NAME|_BACKEND_HOST=$BACKEND_HOST" \
   --async --quiet --format='value(id)')
-[[ "$build_id" =~ ^[0-9a-f-]{36}$ ]]
+[[ "$build_id" =~ ^[0-9a-f-]{36}$ ]] || exit 1
 printf 'Release commit `%s`, Cloud Build `%s` (%s).\n' "$GITHUB_SHA" "$build_id" "$REGION" | tee -a "$GITHUB_STEP_SUMMARY"
 
 deadline=$((SECONDS + 1500))
