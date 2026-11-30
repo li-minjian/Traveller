@@ -1,22 +1,21 @@
-## Ticket
+## Ticket und Änderungen
 
-Closes #
+Closes #<!-- Ticketnummer. Für Teilaufgaben: Refs #… -->
 
-## Änderungen
+- Was ändert sich und warum?
 
--
+## Prüfnachweis
 
-## Prüfung
+- Relevante Befehle, Ergebnisse und CI-Lauf verlinken. Bei manuellen Prüfungen Schritte und Ergebnis angeben.
+- Bekannte Lücken oder bewusst ausgelassene Prüfungen begründen.
 
--
+## Auswirkungen
 
-## Definition of Done
+- Datenbank: Migrationen, Test auf bestehendem Datenstand und Rückrollbarkeit oder „keine“.
+- Konfiguration/Deployment: neue Variablen, Standardwerte, Reihenfolge und Kompatibilität oder „keine“.
+- API/Dokumentation: aktualisierte Verträge und Dokumente oder „keine“.
 
-Siehe [docs/DEFINITION_OF_DONE.md](../docs/DEFINITION_OF_DONE.md).
+## Vor dem Merge
 
-- [ ] DoD des Tickets erfüllt und im Issue abgehakt
-- [ ] Backend-Tests grün (`docker compose exec backend python manage.py test`)
-- [ ] Frontend: Typprüfung, Lint, Tests und Build grün
-- [ ] API-Konventionen eingehalten, neue/geänderte Endpunkte in `docs/API.md`
-- [ ] Migrationen eingecheckt, keine Zugangsdaten im Repository
-- [ ] Doku im selben PR aktualisiert (API, Einrichtung, Aufbau), Geplantes als geplant markiert
+- [ ] Ticket-DoD und [gemeinsame DoD](../docs/DEFINITION_OF_DONE.md) erfüllt.
+- [ ] Quality Gate auf dem aktuellen Stand grün. Offene Review-Gespräche aufgelöst. Peer-Review ist empfohlen.
