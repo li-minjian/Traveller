@@ -139,11 +139,15 @@ function Flight({
   showPrice?: boolean;
 }) {
   const first = part.legs[0];
+  const simulated = part.offers?.some((offer) => offer.provider === 'dummy');
   return (
     <div className="mt-2 border-t border-line pt-2">
       <p className="m-0 flex flex-wrap gap-x-2 gap-y-0.5 text-[0.68rem] text-muted">
         {label && (
           <span className="font-semibold text-forest">{label}</span>
+        )}
+        {simulated && (
+          <span className="font-semibold text-forest">Simulated flight</span>
         )}
         {first && <span>{localDate(first.departure)}</span>}
         <span>{formatDuration(part.duration_minutes)}</span>

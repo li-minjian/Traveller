@@ -38,6 +38,7 @@ Im Chat fragt der Main-Agent die Reisedaten ab und zeigt dann Flugvarianten für
 | [API-Konventionen](docs/API_CONVENTIONS.md) | verbindliche Regeln: Pfade, Methoden, Statuscodes, Fehlerformat, Feldnamen, Datum, Geld, Listen |
 | [API-Referenz](docs/API.md) | alle vorhandenen Endpunkte mit Beispielen und Fehlerfällen |
 | [Neuen Endpunkt ergänzen](docs/EXTENDING.md) | Schritt für Schritt von Modell bis Frontend |
+| [Engineering-Leitfaden](docs/ENGINEERING.md) | Branches, Pull Requests, CI, Merge und Shared DEV |
 | [Definition of Done](docs/DEFINITION_OF_DONE.md) | gemeinsame Kriterien für jedes Ticket, Doku im selben Pull Request |
 | [Architektur des Prototyps](docs/ARCHITECTURE_PROTOTYPE.md) | Services, Kommunikation, Aufteilung zwischen Code und LLM, offene Punkte |
 | [Suchauftrag](docs/SEARCH_CONTRACT.md) | Format zwischen Main-Agent und Journey Planner mit Beispielen |
