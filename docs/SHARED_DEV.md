@@ -24,10 +24,21 @@ has browser-level ownership and no cross-device account mapping.
 
 The DEV agent uses `LLM_PROVIDER=offline` and the planner uses
 `FLIGHT_PROVIDER=dummy`. The chat and flight cards use hosted API responses
-with simulated flight data. The hosted flight cards do not carry a separate
-simulation badge. The itinerary and map still use sample data.
+with simulated flight data. The current deployed baseline displays the dummy
+flight cards without a badge. This PR labels flight offers from the dummy
+provider as **Simulated flight**. Check the label in the protected Preview
+during the release pilot. The itinerary and map still use sample data.
 The [public demo](https://traveller-vs.vercel.app/) uses MSW. A review preview
 without branch-scoped backend configuration also falls back to MSW.
+
+## Kurzübergabe fürs Team
+
+1. Ein Issue auswählen, auf einem Feature-Branch arbeiten und einen Pull Request öffnen.
+2. Im PR **Checks → Traveller CI** öffnen. Fehler beheben und offene Review-Gespräche auflösen. Bei grünem **Quality Gate** auf aktueller Basis per Squash mergen. Peer-Review ist empfohlen.
+3. Zum gemeinsamen Testen die geschützte Shared-DEV-Preview mit dem freigegebenen Team-Zugang öffnen. Bei fehlendem Zugriff die Projektverantwortung fragen. Cloud-Konten und Datenbankzugänge sind dafür nicht erforderlich.
+4. Bei einem Fehler Issue, Commit, Schritte zum Nachstellen und den CI- oder Deployment-Lauf angeben. Private Zugangslinks und Zugangsdaten gehören nicht ins Issue.
+
+Die öffentliche Demo ist die separate MSW-Demo. Shared DEV verwendet die gemeinsame API und Datenbank mit simulierten Flugangeboten. Bis zur Abnahme des Actions-Piloten aktualisiert die Projektverantwortung Shared DEV über den gepinnten Build. Der geplante automatische Rollout folgt einem grünen Lauf auf dem geschützten DEV-Branch und meldet den abschließenden Smoke-Test.
 
 ## IAM and configuration
 
