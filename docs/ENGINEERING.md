@@ -57,3 +57,5 @@ Der freigegebene Betrieb nutzt weiterhin einen manuellen, SHA-gepinnten regional
 - Vor Umstellung einen autorisierten positiven Lauf samt Smoke und Rollback dokumentieren. Fehlende Freigabe, ungeschützter Branch, abweichender SHA, fehlendes oder fehlgeschlagenes CI, Fremdrepos und unerlaubte Workflow-Identitäten und Build-Konten müssen blockiert sein. Bis dahin bleibt die manuelle Einreichung der Betriebsweg.
 
 <!-- Temporary zero-approval branch protection verification. -->
+
+<!-- Separate green PR to verify mergeability with zero approvals. -->
