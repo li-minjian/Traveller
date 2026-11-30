@@ -34,6 +34,19 @@ if args == query:
     if case == "other_commit":
         run["head_sha"] = "b" * 40
     print(json.dumps({"workflow_runs": [] if case == "missing" else [run]}))
+elif args == ["api", "repos/li-minjian/Traveller/actions/runs/17"]:
+    run = {
+        "id": 17, "run_attempt": 2, "head_sha": sha, "event": "push",
+        "head_branch": "feature/cloud-run-deployment",
+        "path": ".github/workflows/ci.yml", "status": "in_progress",
+    }
+    if case == "wrong_workflow":
+        run["path"] = ".github/workflows/other.yml"
+    if case == "other_commit":
+        run["head_sha"] = "b" * 40
+    if case == "old_attempt":
+        run["run_attempt"] = 1
+    print(json.dumps(run))
 elif args == ["api", "--paginate", "repos/li-minjian/Traveller/actions/runs/17/attempts/2/jobs"]:
     gate = {"name": "Quality Gate", "conclusion": "success"}
     if case == "failed_gate":
@@ -60,6 +73,9 @@ class VerifyDevReleaseTests(unittest.TestCase):
                 "GITHUB_REPOSITORY": "li-minjian/Traveller",
                 "GITHUB_REF": "refs/heads/feature/cloud-run-deployment",
                 "GITHUB_REF_PROTECTED": "true",
+                "GITHUB_EVENT_NAME": "workflow_dispatch",
+                "GITHUB_RUN_ID": "17",
+                "GITHUB_RUN_ATTEMPT": "2",
                 "GITHUB_SHA": SHA,
                 "GITHUB_STEP_SUMMARY": str(summary),
                 "RELEASE_SHA": SHA,
@@ -75,6 +91,18 @@ class VerifyDevReleaseTests(unittest.TestCase):
         result, summary = self.run_preflight()
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn(f"{SHA} in Actions run 17 (attempt 2)", summary)
+
+    def test_automatic_release_uses_the_current_successful_gate(self):
+        result, summary = self.run_preflight(GITHUB_EVENT_NAME="push")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(f"{SHA} in Actions run 17 (attempt 2)", summary)
+
+    def test_automatic_release_rejects_invalid_context_or_gate(self):
+        for case in ("wrong_workflow", "other_commit", "old_attempt", "failed_gate", "missing_gate"):
+            with self.subTest(case=case):
+                result, summary = self.run_preflight(GITHUB_EVENT_NAME="push", CI_CASE=case)
+                self.assertNotEqual(result.returncode, 0, case)
+                self.assertEqual(summary, "")
 
     def test_unauthorized_refs(self):
         for overrides in (
