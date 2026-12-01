@@ -181,7 +181,7 @@ class DayWayConversationTests(Conversation):
         self.assertIn("   Ohne Uhrzeit oder Ort plane ich keinen Weg: Castelo de São Jorge.", reply["content"])
         self.assertIn("Wege am Samstag, 22.05.: 2 Wege geplant", reply["content"])
         self.assertEqual(len(self.planner.short_ways()), 2)
-        self.assertTrue(reply["content"].endswith(texts.DAY_ASK_TIME))
+        self.assertTrue(reply["content"].endswith(texts.day_ask_time("Castelo de São Jorge")))
 
     def test_an_entry_at_the_accommodation_needs_no_way(self):
         # The address search finds "Hotelbar" at the hotel itself.
@@ -213,7 +213,8 @@ class DayWayConversationTests(Conversation):
         self.assertEqual(breakfast["place"], {"name": "Café A Brasileira"})
         self.assertIn("Diese Angabe konnte ich nicht übernehmen: Ort des Termins.", reply["content"])
         self.assertIn("Eingetragen: Samstag, 22.05., 09:00–10:00 Uhr · Frühstück (Café A Brasileira)", reply["content"])
-        self.assertIn("Ohne Uhrzeit oder Ort plane ich keinen Weg: Frühstück.", reply["content"])
+        # Nothing to list: the reason is already given above.
+        self.assertNotIn("Wege am", reply["content"])
         # No way of several hundred kilometres is asked from the planner.
         self.assertEqual(self.planner.short_ways(), [])
         self.assertEqual(self.ways("2027-05-22"), [])
@@ -428,7 +429,13 @@ class WayTextTests(SimpleTestCase):
         self.assertIsNone(texts.day_ways("2027-05-22", [], [], stay_known=True))
         self.assertIsNone(texts.day_ways("2027-05-22", [], [], stay_known=False))
 
-    def test_only_entries_without_a_time(self):
-        text = texts.day_ways("2027-05-22", [], [{"title": "Castelo"}], stay_known=True)
-        self.assertEqual(text, "Wege am Samstag, 22.05.: noch keine\n"
-                               "   Ohne Uhrzeit oder Ort plane ich keinen Weg: Castelo.")
+    def test_only_entries_without_a_time_is_no_block_of_its_own(self):
+        # The agent asks for the time right below; a block "no ways yet" would only repeat that.
+        self.assertIsNone(texts.day_ways("2027-05-22", [], [{"title": "Castelo"}], stay_known=True))
+
+    def test_entries_without_a_time_are_named_next_to_the_ways_that_exist(self):
+        text = texts.day_ways("2027-05-22", [self.way()], [{"title": "Castelo"}], stay_known=False)
+        self.assertTrue(text.endswith(
+            "   Ohne Uhrzeit oder Ort plane ich keinen Weg: Castelo.\n"
+            "   Deine Unterkunft kenne ich noch nicht, deshalb fehlen die Wege von dort und zurück."
+        ))

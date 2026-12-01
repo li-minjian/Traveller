@@ -158,6 +158,15 @@ class MessageListCreateView(generics.ListAPIView):
             raise serializers.ValidationError(
                 {"fields": {"picked_place": ["This place is not in the last list."]}}
             )
+        # Clicks on ways offered in the chat: {"access": "option:2", "egress": "mode:taxi"}.
+        clicked = fields.pop("way_choices", None)
+        if clicked is not None and (
+            not isinstance(clicked, dict) or not clicked
+            or len(door_to_door.way_answers(clicked)) != len(clicked)
+        ):
+            raise serializers.ValidationError(
+                {"fields": {"way_choices": ["Must map ways to \"option:<number>\" or \"mode:<name>\"."]}}
+            )
         # The day the user has open in the plan: a message without a day is about it.
         focus = fields.pop("selected_day", None)
         if focus is not None:
@@ -198,6 +207,7 @@ class MessageListCreateView(generics.ListAPIView):
                 suggestions_fresh=offered is not None and last is not None and offered.pk == last.pk,
                 picked_place=picked,
                 focus_date=focus,
+                way_choices=clicked,
             )
         except LLMError as error:
             # Nothing is saved; the client can send the same message again.
@@ -217,6 +227,7 @@ class MessageListCreateView(generics.ListAPIView):
             content=turn.reply,
             result=turn.result,
             suggestions=turn.suggestions,
+            choices=turn.choices or None,
         )
         return Response(
             {

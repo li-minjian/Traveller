@@ -25,6 +25,20 @@ class PlanningSession(models.Model):
     # The ways between the entries of a day at the destination:
     # {"2026-12-14": [way, …]}, see planning.itinerary.
     day_ways = models.JSONField(default=dict, blank=True)
+    # The entry of a day the agent just asked the time for: {"date", "title"}.
+    # Only the very next message can answer it; otherwise null.
+    awaiting_time = models.JSONField(null=True, blank=True)
+    # The day the last reply was about, YYYY-MM-DD, or empty. The next message
+    # is about that day unless it names another one.
+    talk_day = models.CharField(max_length=10, blank=True, default="")
+    # What the last reply asked for when the LLM leads the conversation:
+    # "accommodation", "home", "time", "day", "pick" or empty.
+    asked_topic = models.CharField(max_length=20, blank=True, default="")
+    # A place picked from a list without a day, waiting for the day:
+    # {"place", "start", "end"}; otherwise null.
+    awaiting_pick = models.JSONField(null=True, blank=True)
+    # What the user does not want to be asked about again: {"accommodation": "declined", …}.
+    topic_notes = models.JSONField(default=dict, blank=True)
 
     class Meta:
         ordering = ["-created_at"]
@@ -173,6 +187,9 @@ class Message(models.Model):
     # A list of sights or restaurants the agent offered with this answer:
     # {"kind", "date", "time", "near", "places"}; otherwise null.
     suggestions = models.JSONField(null=True, blank=True)
+    # Ways the user can choose from with this answer, as clickable options:
+    # [{"kind", "title", "advice", "options": [{"key", "mode", "label", "chosen"}]}]; otherwise null.
+    choices = models.JSONField(null=True, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:

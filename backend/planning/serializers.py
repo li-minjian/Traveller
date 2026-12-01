@@ -15,7 +15,7 @@ class MessageSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = Message
-        fields = ["id", "role", "content", "created_at", "result", "suggestions"]
+        fields = ["id", "role", "content", "created_at", "result", "suggestions", "choices"]
 
 
 class MessageInputSerializer(serializers.Serializer):

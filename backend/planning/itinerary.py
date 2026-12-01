@@ -51,7 +51,7 @@ DAY = "day"
 # Order of a trip; also the order in the API.
 KINDS = (ACCESS, MAIN, EGRESS, RETURN_ACCESS, RETURN, RETURN_EGRESS)
 HOME, ACCOMMODATION = "home", "accommodation"
-MODES = ("transit", "taxi", "car")
+MODES = ("transit", "taxi", "car", "walk")
 # The ways to and from an airport, in the order of the trip:
 # way -> (the place at its other end, the flight it hangs on, whether it leads to the airport).
 WAYS = {
@@ -197,6 +197,18 @@ class Itinerary:
     items: list[dict] = field(default_factory=list)
     #: The ways between the entries of a day, per date; see the module text.
     day_ways: dict[str, list[dict]] = field(default_factory=dict)
+    #: The entry the agent just asked the time for, {"date", "title"}, or None.
+    #: It is the open question of exactly one turn (agent/day_plan.py).
+    awaiting_time: dict | None = None
+    #: The day the last reply was about, or None. Like `awaiting_time` it holds
+    #: for one turn: the next message is about that day unless it names another.
+    talk_day: str | None = None
+    #: What the last reply asked for when the LLM leads (agent/conversation.py), one turn long.
+    asked_topic: str | None = None
+    #: A place picked from a list without a day, waiting for the day; one turn long.
+    awaiting_pick: dict | None = None
+    #: Topics the user does not want to be asked about again: {"accommodation": "declined"}.
+    topic_notes: dict = field(default_factory=dict)
 
     # -- changes ---------------------------------------------------------
 
@@ -242,6 +254,9 @@ class Itinerary:
             self.options.pop(kind, None)
             if kind in self.routes:
                 self.routes[kind]["state"] = "stale"
+            if self.modes[kind] == "walk":
+                # Walking fitted the old place; for the new one the planner decides again.
+                self.modes[kind] = "transit"
         if role == ACCOMMODATION:
             # The days start and end at the accommodation.
             self.day_ways.clear()
@@ -258,6 +273,10 @@ class Itinerary:
         """A freshly planned way, with the other ways the user could take instead."""
         self.routes[kind] = route
         self.options[kind] = options
+        if route["mode"] == "walk":
+            # The planner chose the walk because it is short: remember it, so
+            # that "lieber mit der Bahn" is a change and not what is planned anyway.
+            self.modes[kind] = "walk"
 
     def set_mode(self, kind: str, mode: str) -> bool:
         """True if the means of transport for this way changed.
@@ -430,6 +449,14 @@ def load_itinerary(session: PlanningSession) -> Itinerary:
         itinerary.day_ways = {
             date: ways for date, ways in session.day_ways.items() if isinstance(ways, list) and ways
         }
+    if isinstance(session.awaiting_time, dict) and {"date", "title"} <= set(session.awaiting_time):
+        itinerary.awaiting_time = dict(session.awaiting_time)
+    itinerary.talk_day = session.talk_day or None
+    itinerary.asked_topic = session.asked_topic or None
+    if isinstance(session.awaiting_pick, dict) and isinstance(session.awaiting_pick.get("place"), dict):
+        itinerary.awaiting_pick = dict(session.awaiting_pick)
+    if isinstance(session.topic_notes, dict):
+        itinerary.topic_notes = dict(session.topic_notes)
     for place in session.places.all():
         itinerary.places[place.role] = {
             "role": place.role,
@@ -507,7 +534,15 @@ def save_itinerary(session: PlanningSession, itinerary: Itinerary) -> None:
         setattr(session, f"{kind}_mode", itinerary.modes[kind])
     session.way_options = itinerary.options
     session.day_ways = itinerary.day_ways
-    session.save(update_fields=[*(f"{kind}_mode" for kind in WAYS), "way_options", "day_ways"])
+    session.awaiting_time = itinerary.awaiting_time
+    session.talk_day = itinerary.talk_day or ""
+    session.asked_topic = itinerary.asked_topic or ""
+    session.awaiting_pick = itinerary.awaiting_pick
+    session.topic_notes = itinerary.topic_notes
+    session.save(update_fields=[
+        *(f"{kind}_mode" for kind in WAYS), "way_options", "day_ways", "awaiting_time", "talk_day",
+        "asked_topic", "awaiting_pick", "topic_notes",
+    ])
 
     session.places.all().delete()
     Place.objects.bulk_create(

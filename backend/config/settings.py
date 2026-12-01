@@ -115,6 +115,14 @@ LLM_RATE_LIMIT_WAIT_SECONDS = float(env("LLM_RATE_LIMIT_WAIT_SECONDS", "2"))
 # LLM_PROVIDER=openai-compatible only: "json_schema" or "json_object", see llm/openai_compatible.py.
 LLM_JSON_MODE = env("LLM_JSON_MODE", "json_schema").strip().lower()
 
+# Tools for the Main-Agent, offered by an MCP server (mcp-server/). Empty: no tools.
+MCP_SERVER_URL = env("MCP_SERVER_URL", "").strip()
+MCP_TIMEOUT_SECONDS = float(env("MCP_TIMEOUT_SECONDS", "20"))
+# How the agent leads the conversation once a connection is chosen:
+#   auto   the LLM leads and uses the tools, if it can call tools and MCP_SERVER_URL is set
+#   form   the code leads with fixed questions (always the case with LLM_PROVIDER=offline)
+AGENT_MODE = env("AGENT_MODE", "auto").strip().lower()
+
 # Journey Planner (own service, see docs/SEARCH_CONTRACT.md).
 JOURNEY_PLANNER_USE_CLOUD_RUN_IAM = env_bool("JOURNEY_PLANNER_USE_CLOUD_RUN_IAM", default=False)
 JOURNEY_PLANNER_URL = env("JOURNEY_PLANNER_URL", "http://localhost:8001")

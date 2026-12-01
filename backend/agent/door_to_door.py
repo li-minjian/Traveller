@@ -50,7 +50,8 @@ SELECTED, HOME_ADDRESS, ACCOMMODATION_ADDRESS = (
 _ADDRESS_OF = {HOME: HOME_ADDRESS, ACCOMMODATION: ACCOMMODATION_ADDRESS}
 # One's own car is only at home, not at the destination.
 _ALLOWED_MODES = {
-    ACCESS: MODES, EGRESS: ("transit", "taxi"), RETURN_ACCESS: ("transit", "taxi"), RETURN_EGRESS: MODES,
+    ACCESS: MODES, EGRESS: ("transit", "taxi", "walk"), RETURN_ACCESS: ("transit", "taxi", "walk"),
+    RETURN_EGRESS: MODES,
 }
 # The ways each address gives, in the order they are reported.
 _WAYS_OF = {HOME: (ACCESS, RETURN_EGRESS), ACCOMMODATION: (EGRESS, RETURN_ACCESS)}
@@ -78,6 +79,56 @@ class Step:
     closing: str | None = None
     #: What could not be used, with the reason the user is told.
     problems: dict[str, str] = field(default_factory=dict)
+    #: The ways the user can choose from, as data for clickable answers in
+    #: the chat: [{"kind", "title", "options": [{"key", "label", "chosen"}]}].
+    choices: list[dict] = field(default_factory=list)
+
+
+def way_answers(chosen) -> dict:
+    """Clicks on ways ({"access": "option:2", "egress": "mode:taxi"}) as door-to-door answers."""
+    found = {}
+    if not isinstance(chosen, dict):
+        return found
+    for kind, key in chosen.items():
+        what, _, value = str(key).partition(":")
+        if kind not in WAYS:
+            continue
+        if what == "option" and value.isdigit():
+            found[f"{kind}_option"] = int(value)
+        elif what == "mode" and value in _ALLOWED_MODES[kind]:
+            found[f"{kind}_mode"] = value
+    return found
+
+
+def choices_for(itinerary: Itinerary, kinds) -> list[dict]:
+    """The ways on offer for these kinds, with the one that is planned marked."""
+    found = []
+    for kind in kinds:
+        offered = itinerary.options.get(kind) or []
+        route = itinerary.routes.get(kind)
+        if route is None or len(offered) < 2:
+            continue
+        options, number = [], 0
+        for option in offered:
+            if option["mode"] == "transit":
+                number += 1
+                key = f"option:{number}"
+            else:
+                key = f"mode:{option['mode']}"
+            options.append({
+                "key": key,
+                "mode": option["mode"],
+                "label": texts.option_label(option),
+                "chosen": option["mode"] == route["mode"] and option["departure"] == route["departure"]
+                and option["arrival"] == route["arrival"],
+            })
+        found.append({
+            "kind": kind,
+            "title": texts.choice_question(kind, route),
+            "advice": texts.taxi_advice(route) if any(o["mode"] == "taxi" for o in offered) else None,
+            "options": options,
+        })
+    return found
 
 
 def extras(data: dict) -> dict:
@@ -201,9 +252,11 @@ def advance(
 
     main = itinerary.routes.get(MAIN)
     if "flight" in done:
-        details.append(
-            texts.chosen_flight(main, itinerary.routes.get(RETURN), itinerary.deadline(ACCESS))
-        )
+        back = itinerary.routes.get(RETURN)
+        details.append(texts.chosen_flight(
+            main, back, itinerary.deadline(ACCESS),
+            itinerary.deadline(RETURN_ACCESS) if back else None,
+        ))
     for role, kinds in _WAYS_OF.items():
         if role in done and role in itinerary.places:
             details.append(texts.place_line(role, itinerary.places[role]))
@@ -211,7 +264,7 @@ def advance(
             if kind not in planned and kind not in switched:
                 continue
             route = itinerary.routes[kind]
-            if kind in planned and route["mode"] == "transit":
+            if kind in planned and route["mode"] in ("transit", "walk"):
                 # Fresh from the planner: show what there is to choose from.
                 details.append(texts.way_choices(kind, itinerary.options.get(kind, []), route))
             else:
@@ -233,6 +286,8 @@ def advance(
             details=details,
             closing=question or texts.PLAN_DONE,
             problems=problems,
+            # Only fresh ways are a choice; a way the user just switched is the answer to one.
+            choices=choices_for(itinerary, [kind for kinds in _WAYS_OF.values() for kind in kinds if kind in planned]),
         )
     if ask:
         facts = {"origin": state.value("origin"), "destination": state.value("destination")}
@@ -290,7 +345,8 @@ def _plan(itinerary: Itinerary, kind: str, planner, problems: dict) -> bool:
         return False
     itinerary.set_route(
         kind,
-        local_route(kind, mode, route),
+        # The planner may answer with a walk although public transport was asked for.
+        local_route(kind, route.get("mode") or mode, route),
         [local_route(kind, option.get("mode") or mode, option) for option in options],
     )
     return True

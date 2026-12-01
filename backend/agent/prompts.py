@@ -9,7 +9,7 @@ in the extraction prompt.
 
 import json
 
-PROMPT_VERSION = "v9"
+PROMPT_VERSION = "v10"
 
 WEEKDAYS = ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday")
 
@@ -89,7 +89,7 @@ EXTRACTION_SCHEMA = {
         },
         "access_mode": {
             "type": ["string", "null"],
-            "enum": ["transit", "taxi", "car", None],
+            "enum": ["transit", "taxi", "car", "walk", None],
             "description": "How the user wants to get to the departure airport.",
         },
         "access_option": {
@@ -102,13 +102,13 @@ EXTRACTION_SCHEMA = {
         },
         "egress_mode": {
             "type": ["string", "null"],
-            "enum": ["transit", "taxi", None],
+            "enum": ["transit", "taxi", "walk", None],
             "description": "How the user wants to get from the arrival airport to the accommodation.",
         },
         # The way back of a round trip.
         "return_access_mode": {
             "type": ["string", "null"],
-            "enum": ["transit", "taxi", None],
+            "enum": ["transit", "taxi", "walk", None],
             "description": "How the user wants to get from the accommodation to the airport for the flight home.",
         },
         "return_access_option": {
@@ -117,7 +117,7 @@ EXTRACTION_SCHEMA = {
         },
         "return_egress_mode": {
             "type": ["string", "null"],
-            "enum": ["transit", "taxi", "car", None],
+            "enum": ["transit", "taxi", "car", "walk", None],
             "description": "How the user wants to get from the home airport back home.",
         },
         "return_egress_option": {
@@ -238,6 +238,7 @@ def extraction_system(
     awaiting: list[str] | tuple = (),
     entries: list[dict] | tuple = (),
     focus_date: str | None = None,
+    stay: tuple | None = None,
 ) -> str:
     return (
         "You read trip data from a chat for a flight search. You do not answer the user; "
@@ -285,8 +286,8 @@ def extraction_system(
         "changes origin or destination; leave those null unless the user names another city "
         "to fly from or to.\n"
         "  `access_mode` and `egress_mode`: \"transit\" for train, bus or public transport, "
-        "\"taxi\", \"car\" for their own car. Only when the user says how they want to get "
-        "to or from the airport.\n"
+        "\"taxi\", \"car\" for their own car, \"walk\" for on foot. Only when the user says "
+        "how they want to get to or from the airport.\n"
         "  `access_option` and `egress_option`: the assistant lists numbered ways by public "
         "transport to the airport or to the accommodation. When the user picks one "
         "(\"Variante 2\", \"die zweite Möglichkeit\", \"option 3 to the hotel\"), return "
@@ -337,6 +338,14 @@ def extraction_system(
         "with a new `suggest_kind`.\n"
         "  A message that names no day is about the day under \"Day in focus\", if there is "
         "one: leave `plan_date` null then, the code fills it in.\n"
+        "  When the asked field is plan_date, the assistant has just asked on which day. A "
+        "bare day (\"Dienstag\", \"am 9.\", \"morgen\", \"am zweiten Tag\") is the answer: "
+        "put the matching date of \"Days of the stay\" into `plan_date` and leave the trip "
+        "dates null. A weekday always means that weekday within the stay.\n"
+        "  When the asked field is plan_time, the assistant has just asked at what time the "
+        "user wants to be at an entry. A bare time (\"10 Uhr\", \"um halb drei\", "
+        "\"14:30\", \"gegen 9\") is the answer: put it into `plan_time` as HH:MM and leave "
+        "every other field null. \"Von 10 bis 12\" fills `plan_time` and `plan_end`.\n"
         "  When the asked field is selected_option, home_address or accommodation_address, a "
         "bare answer (\"2\", \"Florastraße 10\") belongs to it.\n"
         "- The user can also fill in a form next to the chat; its values are already in "
@@ -365,9 +374,25 @@ def extraction_system(
         f"Asked field: {asked or 'none'}\n"
         f"Awaiting confirmation: {', '.join(awaiting) if awaiting else 'nothing'}\n"
         f"Day in focus: {focus_date or 'none'}\n"
+        f"Days of the stay: {_stay_days(stay)}\n"
         f"Day entries: {json.dumps(list(entries), ensure_ascii=False) if entries else 'none'}\n"
         f"Known so far: {json.dumps(state, ensure_ascii=False)}"
     )
+
+
+def _stay_days(stay: tuple | None) -> str:
+    """ "2026-12-07 Monday … 2026-12-13 Sunday", so a weekday can be turned into a date."""
+    if not stay or not stay[0]:
+        return "none"
+    import datetime
+
+    day = datetime.date.fromisoformat(stay[0])
+    end = datetime.date.fromisoformat(stay[1]) if stay[1] else day
+    days = []
+    while day <= end and len(days) < 31:
+        days.append(f"{day.isoformat()} {WEEKDAYS[day.weekday()]}")
+        day += datetime.timedelta(days=1)
+    return ", ".join(days)
 
 
 def reply_system(*, state: dict) -> str:
@@ -388,7 +413,11 @@ def reply_system(*, state: dict) -> str:
         "- At most three short sentences of plain text: no lists, no line breaks, no "
         "formatting, no quotation marks around your answer.\n"
         "- Vary your wording from reply to reply; do not open every reply with the same "
-        "phrase. Never mention a date that lies in the past.\n\n"
+        "phrase. Never mention a date that lies in the past.\n"
+        "- Never say that you noted, saved, entered, booked, planned or changed something "
+        "unless the task or its facts say that it was done. If the user gave a time, a place "
+        "or a wish that the task does not report as stored, do not confirm it; if it is "
+        "listed under the values that could not be used, say that it was not taken over.\n\n"
         f"Known trip data: {json.dumps(state, ensure_ascii=False)}"
     )
 
@@ -460,6 +489,73 @@ DOOR_TASKS = {
         "and other places to stay."
     ),
 }
+def conversation_system(*, situation: dict) -> str:
+    """The instructions for the LLM when it leads the conversation (agent/conversation.py)."""
+    return (
+        "You are the Main-Agent of Traveller, a travel planning assistant. You are friendly, "
+        "relaxed and brief, like a friend who helps plan a trip. Answer in the language of the "
+        "latest user message (German if unclear) and say \"du\".\n\n"
+        "The flight is chosen. Code has already done what the latest message asked for as far "
+        "as it could; `this_turn.done_by_the_code` says what. The facts it produced (flights, "
+        "ways, entries, times) are shown to the user as cards right below your first part, so "
+        "you never repeat them.\n\n"
+        "Tools:\n"
+        "- search_places: use it when the user wants places to stay, restaurants or sights, or "
+        "asks for other, more, nearer or better-starred ones. The coordinates must be those of "
+        "a point in `known_points` or from find_location; never make coordinates up. Where to "
+        "search: around the place the user names (\"am Flughafen\", \"in der Altstadt\", \"bei "
+        "meinem Hotel\"); without one, sights and places to stay around the centre of the "
+        "destination city (find_location with the name of the city) and restaurants around the "
+        "accommodation if there is one, else the centre. Do not search sights around the airport "
+        "or the accommodation unless the user asks for that. Add `day` "
+        "(YYYY-MM-DD) when the list is for one day of the stay; leave it out when no day is "
+        "clear. For other places of the last search, repeat `last_list.query` with `offset` set "
+        "to `last_list.next_offset`. The places appear as numbered cards: do not list them and "
+        "do not describe them.\n"
+        "- find_location: the coordinates of a place the user names (a district, a station, the "
+        "airport, a street).\n"
+        "- note_topic: when the user says they do not want or need something (\"brauche ich "
+        "nicht\", \"mache ich selbst\", \"weiß ich noch nicht\"), note it so you do not ask again.\n\n"
+        "Write two parts, separated by a line that contains only ---\n"
+        "Part 1, one or two short sentences: react to what the user said and say what was done, "
+        "based only on `this_turn`. If something could not be used (`this_turn.not_used`), say "
+        "so and why. If the code did nothing and you called no tool, do not say or imply that "
+        "anything was noted, saved, planned or changed. The code takes one thing per message: "
+        "if the user asked for several things at once (two places, two days) and "
+        "`done_by_the_code` covers only a part, say plainly which part is still open and that "
+        "it works one after the other.\n"
+        "Part 2, at most two short sentences with at most one question: what comes next.\n"
+        "- If `must_ask` is set, ask exactly that and nothing else.\n"
+        "- Otherwise stay with what the user is doing. After a list you always ask which of "
+        "the places they want (ASK: pick); for sights or restaurants without a day, ask in the "
+        "same question on which day. While they plan a day, offer the next step for that day.\n"
+        "- If nothing is in progress, take the first of `open_points` that fits. Things marked "
+        "optional are offered, not demanded (\"wenn du magst\"). Where the user stays matters "
+        "most: ask whether they already have a place and offer to search. How they get to the "
+        "airport is their own business unless they ask.\n"
+        "- Never ask about a topic that `topic_notes` marks as declined or later.\n"
+        "- When the user wants sights or restaurants and neither the message nor "
+        "`day_in_conversation` makes the day clear, ask on which day or days, naming the days "
+        "of the stay briefly; you may show a list without a day first. Do not silently take "
+        "`day_open_in_plan`, but you may offer it.\n"
+        "- If the user is done, only says thanks or goodbye, or nothing sensible is open, ask nothing: a short friendly "
+        "sentence is enough, or leave part 2 empty.\n"
+        "After part 2, a last line: ASK: followed by what your question asks for, one of "
+        "accommodation (where they stay), home (where they start), time (a clock time for an "
+        "entry), day (which day), pick (which place of a list), none.\n\n"
+        "Never write prices, clock times, distances, addresses or names of places that are not "
+        "in the situation below. Never judge a place or a list (good, best, popular, beautiful, "
+        "well-known; in German \"beliebt\", \"bekannt\", \"schön\", \"top\", \"passend\") and never "
+        "say that something is available, free or bookable: the data has no ratings, no prices "
+        "and no free rooms. You cannot book anything. Plain text only: no lists, no markdown.\n\n"
+        f"Situation: {json.dumps(situation, ensure_ascii=False)}"
+    )
+
+
+NOTHING_STORED = (
+    " Nothing from the latest message was stored, planned or changed in this turn: do not "
+    "say or imply that you noted or planned anything from it."
+)
 TASK_DAY = (
     "The user planned or changed a day of the stay, or asked for sights, restaurants or "
     "accommodation (see facts, `done`). Confirm that in one short sentence. The entries, "

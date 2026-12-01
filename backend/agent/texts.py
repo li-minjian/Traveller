@@ -45,6 +45,8 @@ DOOR_LABELS = {
     "return_access_option": "Auswahl des Rückwegs zum Flughafen",
     "return_egress_option": "Auswahl des Rückwegs nach Hause",
     "edit_target": "Eintrag, der geändert werden soll",
+    "plan_time": "Uhrzeit",
+    "tools": "Suche",
     "appointment_place": "Ort des Termins",
     "day_ways": "Wege am Tag",
 }
@@ -238,6 +240,8 @@ DOOR_QUESTIONS = {
     ),
 }
 PROGRESS = "Alles klar, das habe ich eingetragen:"
+# What the agent says when the LLM leads but its sentence cannot be used.
+TALK_DRAFT = "Alles klar."
 PLAN_DONE = (
     "Damit steht deine Reise von Tür zu Tür. Du siehst sie in der Liste und auf der Karte. "
     "Für die Tage dort kannst du mich nach Sehenswürdigkeiten und Restaurants fragen."
@@ -247,7 +251,7 @@ PLAN_DONE_TALK = (
     "Deine Reise ist von Tür zu Tür geplant. Du kannst den Flug, eine Adresse oder "
     "das Verkehrsmittel jederzeit ändern."
 )
-MODE_LABELS = {"transit": "Bahn und Bus", "taxi": "Taxi", "car": "Auto", "flight": "Flug"}
+MODE_LABELS = {"transit": "Bahn und Bus", "taxi": "Taxi", "car": "Auto", "flight": "Flug", "walk": "Zu Fuß"}
 VEHICLE_LABELS = {
     "subway": "U-Bahn", "metro": "U-Bahn", "tram": "Tram", "bus": "Bus", "coach": "Fernbus",
     "suburban": "S-Bahn", "regional_rail": "Regionalzug", "regional_fast_rail": "Regionalzug",
@@ -263,29 +267,37 @@ def _airport(stop: dict) -> str:
     return f"{stop['name']} ({stop['code']})" if stop.get("code") else stop["name"]
 
 
-def _flight(route: dict) -> str:
+def _flight_card(label: str, route: dict, be_there: str | None) -> str:
+    """One flight as a card: the route as its heading, one fact per line below it.
+
+    The lines are "   Name: value"; the chat shows them as rows of a small table.
+    """
     legs = route["legs"]
     changes = len(legs) - 1
     via = "direkt" if changes == 0 else (
         f"{changes} Umstieg" + ("" if changes == 1 else "e")
         + " (" + ", ".join(leg["destination"]["name"] for leg in legs[:-1]) + ")"
     )
-    line = (
-        f"{_airport(legs[0]['origin'])} → {_airport(legs[-1]['destination'])} "
-        f"am {date(route['departure'])}, {clock(route['departure'])}–{clock(route['arrival'])} Uhr, {via}"
-    )
+    day = datetime.date.fromisoformat(route["departure"][:10])
+    rows = [
+        f"{label}: {_airport(legs[0]['origin'])} → {_airport(legs[-1]['destination'])}",
+        f"   Datum: {WEEKDAYS[day.weekday()]}, {date(route['departure'])}",
+        f"   Zeit: {clock(route['departure'])}–{clock(route['arrival'])} Uhr · {via}",
+    ]
     if route.get("price"):
-        line += f", {money(route['price'])}"
-        if route.get("is_price_estimate"):
-            line += " (Schätzpreis)"
-    return line
+        rows.append(
+            f"   Preis: {money(route['price'])}" + (" (Schätzpreis)" if route.get("is_price_estimate") else "")
+        )
+    if be_there:
+        rows.append(f"   Am Flughafen: spätestens {clock(be_there)} Uhr")
+    return "\n".join(rows)
 
 
-def chosen_flight(main: dict, back: dict | None, be_there: str) -> str:
-    """The chosen connection, with the time to be at the airport."""
-    text = f"Flug: {_flight(main)}. Sei spätestens um {clock(be_there)} Uhr am Flughafen."
+def chosen_flight(main: dict, back: dict | None, be_there: str, be_there_back: str | None = None) -> str:
+    """The chosen connection, with the time to be at the airport, for both directions."""
+    text = _flight_card("Flug", main, be_there)
     if back:
-        text += f"\nRückflug: {_flight(back)}."
+        text += "\n" + _flight_card("Rückflug", back, be_there_back)
     return text
 
 
@@ -354,7 +366,7 @@ def _option_line(route: dict) -> str:
         text = f"{MODE_LABELS[route['mode']]}: {span}"
         if route.get("price"):
             text += f" · etwa {money(route['price'])}"
-        return text + " (geschätzt)"
+        return text + (" (geschätzt)" if route["is_estimate"] else "")
     if route["is_estimate"]:
         return f"etwa {span} · ohne Fahrplan aus der Entfernung geschätzt"
     changes = route["transfers"]
@@ -403,11 +415,33 @@ def way_choices(kind: str, options: list[dict], chosen: dict) -> str:
     if advice:
         text += f"\n{advice}"
     example = f" oder zum Beispiel „Variante 2{words}“" if len(transit) > 1 else ""
-    taxi = f"„Taxi{words}“" if others else ""
-    planned = "Eingeplant ist Möglichkeit 1." if len(transit) > 1 else "Eingeplant ist die Fahrt mit Bahn und Bus."
+    taxi = f"„Taxi{words}“" if any(option["mode"] == "taxi" for option in others) else ""
+    if chosen["mode"] == "walk":
+        planned = "Eingeplant ist der Fußweg, weil er kurz ist."
+    elif len(transit) > 1:
+        planned = "Eingeplant ist Möglichkeit 1."
+    else:
+        planned = "Eingeplant ist die Fahrt mit Bahn und Bus."
     if taxi or example:
         planned += f" Sag {taxi}{example}, wenn du es anders möchtest."
     return f"{text}\n{planned}"
+
+
+def option_label(route: dict) -> str:
+    """One way as the text of a clickable answer: "09:59–10:56 Uhr · 57 min · ohne Umstieg · S85"."""
+    line = _option_line(route)
+    return line if route["mode"] == "transit" else line
+
+
+def choice_question(kind: str, route: dict) -> str:
+    """The question above the ways of one kind."""
+    questions = {
+        "access": "Wie möchtest du zum Flughafen kommen?",
+        "egress": "Wie möchtest du vom Flughafen zur Unterkunft kommen?",
+        "return_access": "Wie möchtest du am {day} zurück zum Flughafen kommen?",
+        "return_egress": "Wie möchtest du am {day} vom Flughafen nach Hause kommen?",
+    }
+    return questions[kind].format(day=date(route["departure"])[:6])
 
 
 # -- days of the stay ----------------------------------------------------------
@@ -425,7 +459,16 @@ DAY_EDIT_HINT = (
     "15 Uhr“ oder „mach den Tag leer“. Du kannst auch nach weiteren Orten fragen."
 )
 DAY_PROBLEM = "Sag es mir bitte noch einmal etwas genauer, zum Beispiel mit Tag und Uhrzeit."
-DAY_ASK_TIME = "Um wie viel Uhr möchtest du dort sein? Dann trage ich die Uhrzeit ein."
+
+
+def day_ask_time(title: str) -> str:
+    """The question after an entry without a time; the next message may answer with just "10 Uhr"."""
+    return (
+        f"Um wie viel Uhr möchtest du bei „{title}“ sein? Dann trage ich die Uhrzeit ein "
+        "und plane den Weg dorthin."
+    )
+
+
 PLACE_LIST_CLOSING = {
     "restaurants": (
         "Bewertungen gibt es in diesen Daten nicht; die Liste ist nach Entfernung sortiert. "
@@ -474,10 +517,22 @@ def place_row(number: int, place: dict) -> str:
     return f"{number}. " + " · ".join(parts)
 
 
-def place_list(kind: str, places: list[dict], date_iso: str, near: str) -> str:
+def place_list(kind: str, places: list[dict], date_iso: str | None, near: str) -> str:
+    """A list of sights or restaurants; without a day when none is clear yet."""
     title = "Restaurants" if kind == "restaurants" else "Sehenswürdigkeiten"
     rows = "\n".join(place_row(number, place) for number, place in enumerate(places, start=1))
-    return f"{title} am {weekday(date_iso)}, in der Nähe von {near}:\n{rows}"
+    when = f" am {weekday(date_iso)}," if date_iso else ""
+    return f"{title}{when} in der Nähe von {near}:\n{rows}"
+
+
+def heading(title: str) -> str:
+    """A small heading in the chat, before the next question: "— Unterkunft —"."""
+    return f"— {title} —"
+
+
+def day_ask_day(title: str) -> str:
+    """The question after a place was picked from a list that belongs to no day."""
+    return f"An welchem Tag möchtest du „{title}“ einplanen?"
 
 
 def _when(item: dict) -> str:
@@ -560,17 +615,17 @@ def day_ways(date_iso: str, ways: list[dict], left_out: list[dict], *, stay_know
                 f"   Achtung: Dafür müsstest du schon um {clock(way['departure'])} Uhr los, "
                 f"{way['conflict_minutes']} min bevor der Eintrag davor endet."
             )
+    # Without any way there is nothing to list; the question for the time says what is missing.
+    if not rows:
+        return None
     notes = []
     if left_out:
         names = ", ".join(item["title"] for item in left_out)
         notes.append(f"   Ohne Uhrzeit oder Ort plane ich keinen Weg: {names}.")
-    if not stay_known and ways:
+    if not stay_known:
         notes.append("   Deine Unterkunft kenne ich noch nicht, deshalb fehlen die Wege von dort und zurück.")
-    if not rows and not notes:
-        return None
     count = "1 Weg" if len(ways) == 1 else f"{len(ways)} Wege"
-    head = f"Wege am {weekday(date_iso)}: {count} geplant" if ways else f"Wege am {weekday(date_iso)}: noch keine"
-    return "\n".join([head, *rows, *notes])
+    return "\n".join([f"Wege am {weekday(date_iso)}: {count} geplant", *rows, *notes])
 
 
 def stay_row(number: int, place: dict) -> str:

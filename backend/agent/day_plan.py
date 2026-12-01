@@ -17,6 +17,10 @@ Once a connection is chosen, the user can fill the days at the destination:
         -> a list of accommodation; a pick becomes the accommodation of the trip
            (agent/door_to_door.py plans the ways from and to the airport)
 
+An entry without a time is asked about: "Um wie viel Uhr möchtest du bei … sein?"
+The next message may answer with just "10 Uhr". Which entry the question was
+about is kept for exactly that one turn (`Itinerary.awaiting_time`).
+
 The code decides what is searched, where and for which day, and writes every
 name, distance and opening hour into the answer. The LLM only reads what the
 user wants (`extras`) and writes one sentence around it. Places come from the
@@ -79,6 +83,8 @@ class DayStep:
     suggestions: dict | None = None
     #: The days whose entries changed or were shown: their ways are reported.
     dates: list[str] = field(default_factory=list)
+    #: A place picked from a list that belongs to no day: it waits for the day.
+    pending_pick: dict | None = None
 
     def touch(self, date: str) -> None:
         if date not in self.dates:
@@ -172,11 +178,16 @@ def advance(
     suggestions: dict | None = None,
     picked_id: str | None = None,
     focus_date: str | None = None,
+    awaiting: dict | None = None,
+    awaiting_pick: dict | None = None,
 ) -> DayStep | None:
     """Apply what the user said about the days. None if the message is about something else.
 
     `focus_date` is the day the user has open in the plan: a message that
-    names no day is about that one.
+    names no day is about that one. `awaiting` is the entry the agent asked
+    the time for with its last reply: a message that only names a time
+    answers that question. `awaiting_pick` is a place picked from a list
+    without a day: a message that only names a day puts it there.
     """
     # A pick from a list of accommodation is not an entry of a day (see `stay_pick`).
     picks = (suggestions or {}).get("kind") != STAYS
@@ -185,7 +196,11 @@ def advance(
     if "stay_type" in answers and "suggest_kind" not in answers and not picks:
         answers = {**answers, "suggest_kind": STAYS}
     wants = "appointment" in answers or "suggest_kind" in answers or "edit_action" in answers or picking
-    if not wants:
+    # Only a time, right after the question for one: the answer to that question.
+    timing = awaiting is not None and "plan_time" in answers and not wants
+    # Only a day, right after the question "on which day?": the answer to that question.
+    dating = awaiting_pick is not None and "plan_date" in answers and not wants and not timing
+    if not wants and not timing and not dating:
         return None
     step = DayStep()
     days = stay(itinerary)
@@ -195,6 +210,32 @@ def advance(
     if focus_date and (focus_date < days[0] or (days[1] and focus_date > days[1])):
         focus_date = None
     city = state.value("destination")
+
+    # 0. The answer to "at what time do you want to be there?".
+    asked_next = None
+    if timing:
+        asked_next = _set_time(itinerary, answers, awaiting, step)
+    if dating:
+        # The answer to "on which day?": the place that waited goes into that day.
+        date = _day(answers["plan_date"], days, step, required=True)
+        if date is None:
+            step.pending_pick = awaiting_pick
+        else:
+            place = awaiting_pick["place"]
+            start = answers.get("plan_time") or awaiting_pick.get("start")
+            end = answers.get("plan_end") or awaiting_pick.get("end") or (
+                _later(start, DEFAULT_MINUTES) if start else None
+            )
+            item = itinerary.add_item({
+                "date": date, "start": start, "end": end,
+                "kind": "restaurant" if place.get("kind") == "restaurant" else "sight",
+                "title": place["name"], "place": place,
+            })
+            step.done.append("place added to the day")
+            step.details.append(texts.day_item(item, _warning(itinerary, item)))
+            step.touch(date)
+            if not start:
+                asked_next = item
 
     # 1. Change what is already planned.
     if "edit_action" in answers:
@@ -215,6 +256,8 @@ def advance(
             step.done.append("appointment stored")
             step.details.append(texts.day_item(item, _warning(itinerary, item)))
             step.touch(date)
+            if not start:
+                asked_next = item
 
     # 3. A place picked from the last list.
     place = _picked(answers, suggestions, picked_id, step) if picking else None
@@ -222,6 +265,14 @@ def advance(
         date = _day(
             answers.get("plan_date") or suggestions.get("date") or focus_date, days, step, required=True
         )
+        if not date and not (answers.get("plan_date") or suggestions.get("date") or focus_date):
+            # The list belongs to no day and the message names none: keep the pick and ask.
+            start = answers.get("plan_time")
+            step.pending_pick = {
+                "place": place, "start": start,
+                "end": answers.get("plan_end") or (_later(start, DEFAULT_MINUTES) if start else None),
+            }
+            step.closing = texts.day_ask_day(place["name"])
         if date:
             start = answers.get("plan_time") or suggestions.get("time")
             end = answers.get("plan_end") or (_later(start, DEFAULT_MINUTES) if start else None)
@@ -234,7 +285,7 @@ def advance(
             step.details.append(texts.day_item(item, _warning(itinerary, item)))
             step.touch(date)
             if not start:
-                step.closing = texts.DAY_ASK_TIME
+                asked_next = item
 
     # 4. A list of sights, restaurants or accommodation.
     if answers.get("suggest_kind") == STAYS:
@@ -257,7 +308,36 @@ def advance(
                 step.done.append(f"list of {kind}")
                 step.details.append(texts.place_list(kind, places, date, center["label"]))
                 step.closing = texts.PLACE_LIST_CLOSING[kind]
+
+    # An entry without a time: ask for it, unless a list is shown, which has its own closing.
+    if asked_next is not None and step.closing is None:
+        step.closing = texts.day_ask_time(asked_next["title"])
+        itinerary.awaiting_time = {"date": asked_next["date"], "title": asked_next["title"]}
     return step
+
+
+def _set_time(itinerary: Itinerary, answers: dict, awaiting: dict, step: DayStep) -> dict | None:
+    """Give the entry the agent asked about its time. Returns the next entry of that day without one."""
+    item = next(
+        (entry for entry in itinerary.items
+         if entry["date"] == awaiting["date"] and entry["title"] == awaiting["title"] and not entry.get("start")),
+        None,
+    )
+    if item is None:
+        step.problems["plan_time"] = (
+            f"The entry {awaiting['title']!r} is no longer waiting for a time. Ask which entry the time is for."
+        )
+        return None
+    start = answers["plan_time"]
+    # A visit or a meal gets the usual length; an appointment of the user's own has no guessed end.
+    end = answers.get("plan_end") or (None if item["kind"] == "appointment" else _later(start, DEFAULT_MINUTES))
+    timed = {**item, "start": start, "end": end}
+    itinerary.remove_item(item)
+    itinerary.add_item(timed)
+    step.done.append("time set")
+    step.details.append(texts.day_item(timed, _warning(itinerary, timed)))
+    step.touch(timed["date"])
+    return next((entry for entry in itinerary.day_items(timed["date"]) if not entry.get("start")), None)
 
 
 def _search(planner, kind: str, center: dict, step: DayStep, *, cuisine=None, category=None) -> list[dict]:

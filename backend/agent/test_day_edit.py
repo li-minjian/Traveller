@@ -91,6 +91,8 @@ class EditConversationTests(Conversation):
         self.say("Nummer 1 um 19 Uhr")
         self.say("Welche Restaurants gibt es am 23.05.2027?")
         self.say("Nummer 2 um 20 Uhr")
+        # Something else in between: no day is being talked about any more.
+        self.say("Danke!")
         reply = self.say("Streich das Restaurant")
         self.assertIn("Eintrag, der geändert werden soll", reply["content"])
         self.assertEqual(len(self.items()), 2)
@@ -103,8 +105,19 @@ class EditConversationTests(Conversation):
         self.say("Nummer 1 um 19 Uhr")
         self.say("Welche Restaurants gibt es am 23.05.2027?")
         self.say("Nummer 2 um 20 Uhr")
+        self.say("Danke!")
         self.say("Streich das Restaurant", selected_day="2027-05-22")
         self.assertEqual(self.titles(), ["la vita e bella"])
+
+    def test_right_after_an_entry_the_one_of_that_day_is_meant(self):
+        self.say("Welche Restaurants gibt es am 22.05.2027?")
+        self.say("Nummer 1 um 19 Uhr")
+        self.say("Welche Restaurants gibt es am 23.05.2027?")
+        self.say("Nummer 2 um 20 Uhr")
+        # "Das Restaurant" right after adding one on the 23rd is that one, whatever day is open in the plan.
+        reply = self.say("Streich das Restaurant", selected_day="2027-05-22")
+        self.assertIn("Gestrichen: Sonntag, 23.05., 20:00–21:30 Uhr · la vita e bella", reply["content"])
+        self.assertEqual(self.titles(), ["Aqui há Peixe"])
 
     # -- move -----------------------------------------------------------------
 
@@ -184,6 +197,7 @@ class EditConversationTests(Conversation):
 
     def test_clearing_a_day_needs_a_day(self):
         self.day()
+        self.say("Danke!")
         reply = self.say("Mach alles leer")
         self.assertIn("Diese Angabe konnte ich nicht übernehmen: Tag.", reply["content"])
         self.assertEqual(len(self.items()), 3)
@@ -236,10 +250,14 @@ class EditConversationTests(Conversation):
     def test_an_appointment_without_a_day_goes_to_the_day_in_focus(self):
         reply = self.say("Ich habe von 10 bis 12 Uhr ein Treffen im Kongresszentrum", selected_day="2027-05-25")
         self.assertIn("Eingetragen: Dienstag, 25.05., 10:00–12:00 Uhr · Treffen (Kongresszentrum)", reply["content"])
-        # Without a day in focus the agent asks for the day.
-        reply = self.say("Ich habe von 14 bis 15 Uhr ein Treffen im Kongresszentrum")
+        # Right after that, another appointment without a day belongs to the same day.
+        reply = self.say("Ich habe von 14 bis 15 Uhr eine Besprechung im Kongresszentrum")
+        self.assertIn("Eingetragen: Dienstag, 25.05., 14:00–15:00 Uhr · Besprechung (Kongresszentrum)", reply["content"])
+        # Without a day in the message, in the conversation or in the plan, the agent asks for the day.
+        self.say("Danke!")
+        reply = self.say("Ich habe von 16 bis 17 Uhr einen Vortrag im Kongresszentrum")
         self.assertIn("Diese Angabe konnte ich nicht übernehmen: Tag.", reply["content"])
-        self.assertEqual(len(self.items()), 1)
+        self.assertEqual(len(self.items()), 2)
 
     def test_a_day_in_focus_outside_the_stay_is_ignored(self):
         reply = self.say("Welche Restaurants gibt es?", selected_day="2027-06-30")

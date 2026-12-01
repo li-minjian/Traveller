@@ -143,10 +143,13 @@ class ConversationTests(TestCase):
         reply = self.say("Ich nehme die erste")
         self.assertIsNone(reply["result"])
         self.assertEqual(len(self.planner.requests), 1)
+        # The flight as a card: the route, then one fact per line.
         self.assertIn(
-            "Flug: Flughafen Berlin Brandenburg (BER) → Aeroporto de Lisboa (LIS) am 20.05.2027, "
-            "06:00–13:20 Uhr, 2 Umstiege (Flughafen Zürich, Madrid-Barajas), 98,00 € pro Person. "
-            "Sei spätestens um 04:00 Uhr am Flughafen.",
+            "Flug: Flughafen Berlin Brandenburg (BER) → Aeroporto de Lisboa (LIS)\n"
+            "   Datum: Donnerstag, 20.05.2027\n"
+            "   Zeit: 06:00–13:20 Uhr · 2 Umstiege (Flughafen Zürich, Madrid-Barajas)\n"
+            "   Preis: 98,00 € pro Person\n"
+            "   Am Flughafen: spätestens 04:00 Uhr\n",
             reply["content"],
         )
         self.assertTrue(reply["content"].endswith(
@@ -238,7 +241,7 @@ class ConversationTests(TestCase):
         self.assertEqual(self.planner.geocodes, [("Florastraße 10", "Berlin"), ("Rua Augusta 10", "Lissabon")])
 
         reply = self.say(selected_journey=SECOND)
-        self.assertIn("07:05–10:45 Uhr, 1 Umstieg (Flughafen Frankfurt am Main)", reply["content"])
+        self.assertIn("Zeit: 07:05–10:45 Uhr · 1 Umstieg (Flughafen Frankfurt am Main)", reply["content"])
         self.assertIn("Zum Flughafen gibt es diese Möglichkeiten:", reply["content"])
         self.assertIn("Zur Unterkunft gibt es diese Möglichkeiten:", reply["content"])
         self.assertTrue(reply["content"].endswith(texts.PLAN_DONE))
@@ -405,8 +408,15 @@ class ConversationTests(TestCase):
         self.planner.answers = [example("response_round_trip.json")]
         self.say("Ich will am 20. Mai mit 2 Leuten von Berlin nach Lissabon und am 27. Mai zurück")
         reply = self.say("die erste")
-        self.assertIn("\nRückflug: Aeroporto de Lisboa (LIS) → Flughafen Berlin Brandenburg (BER) "
-                      "am 27.05.2027", reply["content"])
+        self.assertIn(
+            "\nRückflug: Aeroporto de Lisboa (LIS) → Flughafen Berlin Brandenburg (BER)\n"
+            "   Datum: Donnerstag, 27.05.2027\n"
+            "   Zeit: 05:45–15:35 Uhr · 2 Umstiege (Paris Charles de Gaulle, Flughafen Frankfurt am Main)\n",
+            reply["content"],
+        )
+        # Two hours before the flight home too, in the time of the place it leaves from.
+        self.assertIn("   Am Flughafen: spätestens 03:45 Uhr", reply["content"].split("Rückflug:")[1])
+        self.assertIn("   Am Flughafen: spätestens 04:00 Uhr", reply["content"].split("Rückflug:")[0])
         self.assertEqual(self.kinds(), ["main", "return"])
 
     @modify_settings(MIDDLEWARE={"append": "django.contrib.sessions.middleware.SessionMiddleware"})

@@ -159,7 +159,7 @@ class DayPlanConversationTests(TestCase):
         # A click on the card: no time yet, so the agent asks for one.
         reply = self.say(picked_place="osm-N3")
         self.assertIn("Eingetragen: Sonntag, 23.05. · Miradouro de Santa Luzia (noch ohne Uhrzeit)", reply["content"])
-        self.assertTrue(reply["content"].endswith(texts.DAY_ASK_TIME))
+        self.assertTrue(reply["content"].endswith(texts.day_ask_time("Miradouro de Santa Luzia")))
         [item] = self.items()
         self.assertEqual((item["kind"], item["start"], item["place"]["id"]), ("sight", None, "osm-N3"))
         # The same place again, now with a time: one entry, not two.
