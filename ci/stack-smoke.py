@@ -155,6 +155,53 @@ class StackSmokeTest(unittest.TestCase):
         # The flights and the four ways are untouched by all of that.
         self.assertEqual(len(trip["routes"]), 6)
 
+    def test_a_way_chosen_by_a_click(self):
+        """The ways come as answers to click; a click changes the stored way."""
+        session = api("planning-sessions/", 201, {"title": "CI way choices"})
+        messages = f"planning-sessions/{session['id']}/messages/"
+        year = datetime.date.today().year + 1
+        turn = api(messages, 201, {
+            "text": f"Ich will am 20.05.{year} alleine von Berlin nach Lissabon, nur Hinflug",
+        })
+        api(messages, 201, {"fields": {"selected_journey": turn["reply"]["result"]["journeys"][0]["id"]}})
+        turn = api(messages, 201, {"text": "Ich wohne in der Florastraße 10 in Pankow"})
+        (choice,) = turn["reply"]["choices"]
+        self.assertEqual(choice["kind"], "access")
+        planned = [option for option in choice["options"] if option["chosen"]]
+        self.assertEqual([option["mode"] for option in planned], ["transit"])
+        self.assertIn("mode:taxi", [option["key"] for option in choice["options"]])
+
+        turn = api(messages, 201, {"fields": {"way_choices": {"access": "mode:taxi"}}})
+        self.assertIsNone(turn["user_message"])
+        self.assertIn("Weg zum Flughafen (Taxi)", turn["reply"]["content"])
+        trip = api(f"planning-sessions/{session['id']}/itinerary/", 200)
+        self.assertEqual(trip["routes"][0]["mode"], "taxi")
+        self.assertEqual(trip["modes"]["access"], "taxi")
+
+    def test_the_tool_server_answers_the_backend(self):
+        """The MCP server, asked with the client the Main-Agent uses when the LLM leads."""
+        import os
+
+        from agent.toolbox import McpToolBox
+
+        box = McpToolBox(os.environ["MCP_SERVER_URL"], timeout_seconds=15)
+        self.assertEqual({tool.name for tool in box.tools()}, {"search_places", "find_location"})
+        found = box.call("search_places", {
+            "kind": "accommodation", "latitude": 38.7223, "longitude": -9.1393, "category": "hotel", "limit": 2,
+        })
+        self.assertEqual(found["status"], "ok")
+        self.assertTrue(found["places"])
+        self.assertTrue(all(place["category"] == "hotel" for place in found["places"]))
+        self.assertGreater(found["radius_km"], 0)
+        # The same search further down the list gives other places.
+        if found["has_more"]:
+            more = box.call("search_places", {**found["query"], "offset": len(found["places"])})
+            self.assertFalse({place["id"] for place in more["places"]} & {place["id"] for place in found["places"]})
+        # An address becomes a point through the Journey Planner.
+        place = box.call("find_location", {"query": "Rua Augusta 10, Lissabon"})
+        self.assertEqual(place["status"], "ok")
+        self.assertTrue(place["results"])
+
 
 if __name__ == "__main__":
     unittest.main()

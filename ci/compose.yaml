@@ -14,6 +14,9 @@ services:
       LOCAL_ROUTES: estimate
       PLACES_PROVIDER: places-service
     ports: !reset []
+  mcp-server:
+    image: ${COMPOSE_PROJECT_NAME}-mcp-server:ci
+    ports: !reset []
   # Invented places: the CI stack never calls OpenStreetMap or Wikipedia.
   places-service:
     image: ${COMPOSE_PROJECT_NAME}-places-service:ci
