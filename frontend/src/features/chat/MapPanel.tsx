@@ -109,12 +109,14 @@ function CostOverview({
 
   return (
     <section
-      className="mt-5 shrink-0 rounded-lg border border-[#e7ede9] bg-white px-3.5 py-3 shadow-[0_1px_2px_rgb(0_21_26/0.03)]"
+      className="mt-[15px] shrink-0 rounded-[9px] border border-[#e3e9e7] bg-white px-[11px] pt-[11px] pb-[10px]"
       aria-label="Cost overview"
     >
       <div className="flex items-baseline justify-between gap-3">
-        <h2 className="font-sans text-[12.5px] font-bold text-ink">Kosten</h2>
-        <p className="font-mono text-[9.5px] text-[#9aa9a4]">
+        <h2 className="font-ui text-[12px] font-semibold text-[#08252a]">
+          Kosten
+        </h2>
+        <p className="font-ui text-[9px] font-medium text-[#697579]">
           Budget {formatEuroWhole(budget)}
         </p>
       </div>
@@ -157,13 +159,13 @@ function CostOverview({
 
       <button
         type="button"
-        className="mt-3 flex h-10 w-full items-center justify-between rounded-md bg-teal px-3.5 text-white shadow-[0_1px_2px_rgb(0_21_26/0.08)] transition duration-150 hover:bg-[#0a938b] active:translate-y-px active:bg-[#066d68] active:shadow-inner focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-teal"
+        className="mt-3 flex h-[30px] w-full items-center justify-between rounded-[7px] bg-teal pr-[15px] pl-2.5 text-white transition duration-150 hover:bg-[#0a938b] active:translate-y-px active:bg-[#066d68] active:shadow-inner focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-teal"
         onClick={onContinue}
         aria-label={`Gesamt ${formatEuro(total)} – continue to the next step`}
         title="Continue to the next step"
       >
-        <span className="text-[12px] font-bold">Gesamt</span>
-        <span className="font-mono text-[13px] font-bold">
+        <span className="font-ui text-[11px] font-semibold">Gesamt</span>
+        <span className="font-ui text-[11px] font-semibold">
           {formatEuro(total)}
         </span>
       </button>
@@ -198,7 +200,7 @@ export function MapPanel({
   const steps = mappableSteps(itinerary);
 
   // Keep the newest itinerary available to the marker effects without making
-  // the map re-fit every time a heart is toggled.
+  // the map re-fit on every selection change.
   const stepsRef = useRef<LocatedStep[]>(steps);
   useEffect(() => {
     stepsRef.current = steps;
@@ -384,15 +386,15 @@ export function MapPanel({
 
   return (
     <aside
-      className={`flex min-h-0 min-w-0 flex-col bg-canvas px-6 pt-7 pb-6 max-[1000px]:h-[70dvh] max-[1000px]:min-h-[440px] ${
+      className={`flex min-h-0 min-w-0 flex-col bg-mist pt-[34px] pr-[26px] pb-6 pl-6 max-[1000px]:h-[70dvh] max-[1000px]:min-h-[440px] ${
         expanded
-          ? 'fixed inset-0 z-[80] h-dvh bg-canvas max-[1000px]:h-dvh'
+          ? 'fixed inset-0 z-[80] h-dvh bg-mist max-[1000px]:h-dvh'
           : 'h-full'
       }`}
       aria-label="Route and costs"
     >
       <div className="flex shrink-0 items-center justify-between gap-3 pb-4">
-        <p className="truncate font-mono text-[10px] font-bold tracking-[0.18em] text-[#4f9a93] uppercase">
+        <p className="truncate font-ui text-[10px] font-semibold tracking-[1.4px] text-teal uppercase">
           Route overview
         </p>
         <button

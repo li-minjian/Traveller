@@ -11,6 +11,9 @@
 
 @theme {
   --font-sans: 'Plus Jakarta Sans Variable', 'Segoe UI', sans-serif;
+  /* Penpot reference: Inter for the itinerary UI, Lora for stop titles. */
+  --font-ui: 'Inter Variable', 'Inter', 'Segoe UI', sans-serif;
+  --font-serif: 'Lora Variable', 'Lora', Georgia, serif;
   --font-display: 'EB Garamond Variable', Georgia, serif;
   --font-mono: 'JetBrains Mono Variable', ui-monospace, SFMono-Regular, Menlo,
     monospace;

@@ -83,22 +83,69 @@ describe('planning chat', () => {
   it('switches the itinerary list with the selected day and exposes the continue control', async () => {
     const { user } = await openChat();
 
+    expect(screen.getByRole('heading', { name: 'Day 1' })).toBeTruthy();
+    expect(screen.queryByText(/Day 1 ·/)).toBeNull();
     expect(screen.getByText('Barrio Gótico (Barri Gòtic)')).toBeTruthy();
     expect(screen.queryByText('Basílica de la Sagrada Família')).toBeNull();
 
-    const secondDay = screen.getByRole('button', { name: 'Day 2: Gaudí day' });
+    const secondDay = screen.getByRole('button', { name: 'Day 2: Gaudí' });
     expect(secondDay.getAttribute('aria-pressed')).toBe('false');
     await user.click(secondDay);
 
     await screen.findByText('Basílica de la Sagrada Família');
     expect(screen.queryByText('Barrio Gótico (Barri Gòtic)')).toBeNull();
     expect(secondDay.getAttribute('aria-pressed')).toBe('true');
+    expect(screen.getByRole('heading', { name: 'Day 2' })).toBeTruthy();
     expect(screen.getByText('176,65 €')).toBeTruthy();
 
     expect(
       screen.getByRole('button', { name: /Gesamt 619,50/ }),
     ).toBeTruthy();
     expect(screen.getByRole('region', { name: 'Trip map' })).toBeTruthy();
+  });
+
+  it('shows external reference cards and highlights the stop row', async () => {
+    const { user } = await openChat();
+
+    const reference = screen.getByRole('link', {
+      name: 'Open the website for Barrio Gótico (Barri Gòtic) in a new tab',
+    });
+    expect(reference.getAttribute('href')).toBe(
+      'https://www.barcelonaturisme.com/wv3/en/page/1201/barri-gotic.html',
+    );
+    expect(reference.getAttribute('target')).toBe('_blank');
+    expect(screen.getAllByTitle('Estimated visit time')).toHaveLength(4);
+    expect(screen.getAllByText('≈ 1h 30m')).toHaveLength(4);
+    expect(screen.queryByRole('button', { name: /Save Barrio/ })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'See on map ↗' })).toBeNull();
+
+    await user.click(screen.getByRole('button', { name: 'Day 3: Views' }));
+    const linkedStop = screen
+      .getByText('Montjuïc Castle')
+      .closest('article');
+    expect(linkedStop?.className).toContain('bg-tint');
+    expect(
+      screen.getByRole('link', {
+        name: 'Open the website for Montjuïc Castle in a new tab',
+      }).className,
+    ).not.toContain('bg-tint');
+
+    const unlinkedStop = screen
+      .getByText('Lluis Companys Olympic Stadium')
+      .closest('article');
+    expect(unlinkedStop?.querySelector('a')).toBeNull();
+  });
+
+  it('highlights an unlinked stop on the row itself', async () => {
+    const { user } = await openChat();
+    await user.click(screen.getByRole('button', { name: 'Day 3: Views' }));
+
+    await user.click(screen.getByText('Lluis Companys Olympic Stadium'));
+    const row = screen
+      .getByText('Lluis Companys Olympic Stadium')
+      .closest('article');
+    expect(row?.className).toContain('bg-tint');
+    expect(row?.querySelector('a')).toBeNull();
   });
 
   it('saves the trip and updates travelers through the API', async () => {

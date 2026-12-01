@@ -175,7 +175,7 @@ export function ChatPage() {
   const [error, setError] = useState<string | null>(null);
 
   /** Itinerary state – starts with demo data for visual design. */
-  const [itinerary, setItinerary] = useState<Itinerary>(demoItinerary);
+  const [itinerary] = useState<Itinerary>(demoItinerary);
   const [selectedDayNumber, setSelectedDayNumber] = useState(
     demoItinerary.days[0]?.dayNumber ?? 1,
   );
@@ -373,18 +373,6 @@ export function ChatPage() {
     setHoveredStepId(null);
     const day = daysRef.current.find((item) => item.dayNumber === dayNumber);
     setSelectedStepId(day?.steps[0]?.id ?? null);
-  }, []);
-
-  const handleToggleSaved = useCallback((stepId: string) => {
-    setItinerary((previous) => ({
-      ...previous,
-      days: previous.days.map((day) => ({
-        ...day,
-        steps: day.steps.map((step) =>
-          step.id === stepId ? { ...step, saved: !step.saved } : step,
-        ),
-      })),
-    }));
   }, []);
 
   const handleSaveTrip = useCallback(() => {
@@ -658,7 +646,6 @@ export function ChatPage() {
           onDaySelect={handleDaySelect}
           onStepHover={handleStepHover}
           onStepClick={handleStepClick}
-          onToggleSaved={handleToggleSaved}
           onOpenDetails={openDetails}
         />
 

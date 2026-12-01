@@ -3,6 +3,18 @@
  * builds while chatting. Each step is a place with metadata, grouped by day.
  */
 
+/** The external reference card shown below a stop's estimated time. */
+export type ItineraryReference = {
+  /** Short source/provider name shown in the card eyebrow. */
+  label: string;
+  /** Category and place, e.g. "Stay · Copenhagen". */
+  meta: string;
+  /** Visible link text, e.g. "Booking.com ↗". */
+  linkLabel: string;
+  /** External website; the card is only rendered when this is set. */
+  url: string;
+};
+
 /** A single itinerary step (place to visit). */
 export type ItineraryStep = {
   id: string;
@@ -11,20 +23,23 @@ export type ItineraryStep = {
   name: string;
   /** Short subtitle (neighbourhood, type of attraction). */
   subtitle: string | null;
-  /** Rating on a 5-point scale. */
-  rating: number | null;
-  /** Number of reviews. */
-  reviewCount: number | null;
+  /**
+   * Estimated visit duration in minutes. The backend does not provide this
+   * yet; the list falls back to a placeholder until it does.
+   */
+  estimatedMinutes: number | null;
+  /** Transport mode shown before the estimated time, e.g. "Flight". */
+  transport: string | null;
   /** Descriptive tags like "First-timers welcome", "Highly rated". */
   tags: string[];
   /** URL of a representative image. */
   imageUrl: string | null;
+  /** External reference card; only rendered when a URL is present. */
+  reference: ItineraryReference | null;
   /** Latitude for the map marker. */
   lat: number | null;
   /** Longitude for the map marker. */
   lng: number | null;
-  /** Whether the user has bookmarked / favourited this step. */
-  saved: boolean;
 };
 
 /** One day of the itinerary. */
@@ -114,7 +129,7 @@ export const demoItinerary: Itinerary = {
       area: 'Gothic Quarter, El Born, La Rambla',
       summary:
         'Start in the Gothic Quarter and let the alleys pull you toward the cathedral, then graze your way through La Boqueria and finish with tapas around Plaça Reial.',
-      tagline: 'Historic core',
+      tagline: 'Historic',
       estimatedCost: 176.65,
       steps: [
         {
@@ -122,52 +137,72 @@ export const demoItinerary: Itinerary = {
           index: 1,
           name: 'Barrio Gótico (Barri Gòtic)',
           subtitle: null,
-          rating: null,
-          reviewCount: null,
+          estimatedMinutes: null,
+          transport: null,
           tags: ['First-timers welcome', 'Highly rated'],
           imageUrl: commonsImage('Barri Gotic, Barcelona (P1170658).jpg'),
+          reference: {
+            label: 'TURISME BCN',
+            meta: 'Gòtic · BCN',
+            linkLabel: 'Website ↗',
+            url: 'https://www.barcelonaturisme.com/wv3/en/page/1201/barri-gotic.html',
+          },
           lat: 41.3826,
           lng: 2.1745,
-          saved: false,
         },
         {
           id: 'step-2',
           index: 2,
           name: 'Mercat de la Boqueria',
           subtitle: 'Shopping · Farmers Markets',
-          rating: 4.5,
-          reviewCount: 27331,
+          estimatedMinutes: null,
+          transport: null,
           tags: ['First-timers welcome', 'Highly rated'],
           imageUrl: commonsImage('La Boqueria.JPG'),
+          reference: {
+            label: 'LA BOQUERIA',
+            meta: 'Market · BCN',
+            linkLabel: 'Website ↗',
+            url: 'https://www.boqueria.barcelona/',
+          },
           lat: 41.3816,
           lng: 2.1719,
-          saved: false,
         },
         {
           id: 'step-3',
           index: 3,
           name: 'Catedral de Barcelona',
           subtitle: null,
-          rating: 4.4,
-          reviewCount: 10101,
+          estimatedMinutes: null,
+          transport: null,
           tags: [],
           imageUrl: commonsImage('Catedral de Barcelona - 50270508626.jpg'),
+          reference: {
+            label: 'CATEDRAL BCN',
+            meta: 'Cathedral · BCN',
+            linkLabel: 'Website ↗',
+            url: 'https://catedralbcn.org/',
+          },
           lat: 41.3839,
           lng: 2.1763,
-          saved: false,
         },
         {
           id: 'step-4',
           index: 4,
           name: 'Plaça Reial',
           subtitle: 'Historical landmark',
-          rating: 4.6,
-          reviewCount: 8923,
+          estimatedMinutes: null,
+          transport: null,
           tags: ['Highly rated'],
           imageUrl: commonsImage('Plaça Reial, Barcelona.jpg'),
+          reference: {
+            label: 'TURISME BCN',
+            meta: 'Plaça Reial · BCN',
+            linkLabel: 'Website ↗',
+            url: 'https://www.barcelonaturisme.com/wv3/en/page/1203/placa-reial.html',
+          },
           lat: 41.3799,
           lng: 2.1751,
-          saved: false,
         },
       ],
     },
@@ -177,7 +212,7 @@ export const demoItinerary: Itinerary = {
       area: 'Eixample, Park Güell',
       summary:
         'Give Gaudí a full day: the Sagrada Família in the morning, Casa Batlló on Passeig de Gràcia, and Park Güell for the late-afternoon light.',
-      tagline: 'Gaudí day',
+      tagline: 'Gaudí',
       estimatedCost: 318.2,
       steps: [
         {
@@ -185,41 +220,56 @@ export const demoItinerary: Itinerary = {
           index: 5,
           name: 'Basílica de la Sagrada Família',
           subtitle: 'Architectural landmark',
-          rating: 4.8,
-          reviewCount: 198543,
+          estimatedMinutes: null,
+          transport: null,
           tags: ['First-timers welcome', 'Highly rated'],
           imageUrl: commonsImage('Sagrada Familia 03.jpg'),
+          reference: {
+            label: 'SAGRADA FAMÍLIA',
+            meta: 'Basilica · BCN',
+            linkLabel: 'Website ↗',
+            url: 'https://sagradafamilia.org/',
+          },
           lat: 41.4036,
           lng: 2.1744,
-          saved: false,
         },
         {
           id: 'step-6',
           index: 6,
           name: 'Casa Batlló',
           subtitle: 'Architecture · Museum',
-          rating: 4.7,
-          reviewCount: 45287,
+          estimatedMinutes: null,
+          transport: null,
           tags: ['Highly rated'],
           imageUrl: commonsImage(
             'Casa Batllo Overview Barcelona Spain cut.jpg',
           ),
+          reference: {
+            label: 'CASA BATLLÓ',
+            meta: 'Museum · BCN',
+            linkLabel: 'Website ↗',
+            url: 'https://www.casabatllo.es/',
+          },
           lat: 41.3916,
           lng: 2.1649,
-          saved: false,
         },
         {
           id: 'step-7',
           index: 7,
           name: 'Park Güell',
           subtitle: 'Park · Gaudí',
-          rating: 4.5,
-          reviewCount: 95314,
+          estimatedMinutes: null,
+          transport: null,
           tags: ['First-timers welcome'],
           imageUrl: commonsImage('Park Güell 01.jpg'),
+          reference: {
+            label: 'PARK GÜELL',
+            meta: 'Park · BCN',
+            linkLabel: 'Website ↗',
+            url: 'https://parkguell.barcelona/',
+          },
           lat: 41.4145,
           lng: 2.1527,
-          saved: false,
         },
       ],
     },
@@ -229,7 +279,7 @@ export const demoItinerary: Itinerary = {
       area: 'Montjuïc, Barceloneta',
       summary:
         'Make Day 3 your "big views" day: go up Montjuïc, take your time with one major museum if you\'re in the mood, then aim for sunset viewpoints. This day feels different from the city-core days, which is exactly what you want on a weekend.',
-      tagline: 'Big views',
+      tagline: 'Views',
       estimatedCost: 124.65,
       steps: [
         {
@@ -237,73 +287,94 @@ export const demoItinerary: Itinerary = {
           index: 8,
           name: 'Montjuïc Castle',
           subtitle: 'Fortress · Viewpoint',
-          rating: 4.3,
-          reviewCount: 18764,
+          estimatedMinutes: null,
+          transport: null,
           tags: [],
           imageUrl: commonsImage(
             'Barcelona - Montjuïc - Castell de Montjuïc 1799 - Carretera de Montjuïc - Panorama View of the Castle 03.jpg',
           ),
+          reference: {
+            label: 'TURISME BCN',
+            meta: 'Montjuïc · BCN',
+            linkLabel: 'Website ↗',
+            url: 'https://www.barcelonaturisme.com/wv3/en/page/1213/montjuic-castle.html',
+          },
           lat: 41.3633,
           lng: 2.1661,
-          saved: false,
         },
         {
           id: 'step-9',
           index: 9,
           name: 'Barceloneta Beach',
           subtitle: 'Beach · Waterfront',
-          rating: 4.4,
-          reviewCount: 32156,
+          estimatedMinutes: null,
+          transport: null,
           tags: ['Beaches and waterfront'],
           imageUrl: commonsImage('Platja de la Barceloneta 02.jpg'),
+          reference: {
+            label: 'TURISME BCN',
+            meta: 'Barceloneta · BCN',
+            linkLabel: 'Website ↗',
+            url: 'https://www.barcelonaturisme.com/wv3/en/page/1210/barceloneta-beach.html',
+          },
           lat: 41.3785,
           lng: 2.192,
-          saved: false,
         },
         {
           id: 'step-10',
           index: 10,
           name: "Museu Nacional d'Art de Catalunya",
           subtitle: 'Art museum',
-          rating: 4.6,
-          reviewCount: 21489,
+          estimatedMinutes: null,
+          transport: null,
           tags: ['Museums and culture', 'Highly rated'],
           imageUrl: commonsImage(
             '(Barcelona) Palau Nacional - National Museum of Art of Catalunya.jpg',
           ),
+          reference: {
+            label: 'MNAC',
+            meta: 'Museum · BCN',
+            linkLabel: 'Website ↗',
+            url: 'https://www.museunacional.cat/en',
+          },
           lat: 41.3685,
           lng: 2.1535,
-          saved: false,
         },
         {
           id: 'step-11',
           index: 11,
           name: 'Lluis Companys Olympic Stadium',
           subtitle: 'Sports venue',
-          rating: 4.2,
-          reviewCount: 5678,
+          estimatedMinutes: null,
+          transport: null,
           tags: [],
           imageUrl: commonsImage(
             'Estadi Olímpic Lluís Companys Mai 2013.jpg',
           ),
+          // No dedicated official site; the reference card stays hidden.
+          reference: null,
           lat: 41.3647,
           lng: 2.1555,
-          saved: false,
         },
         {
           id: 'step-12',
           index: 12,
           name: 'Port Olímpic',
           subtitle: 'Marina · Dining',
-          rating: 4.3,
-          reviewCount: 11234,
+          estimatedMinutes: null,
+          transport: null,
           tags: ['Beaches and waterfront'],
           imageUrl: commonsImage(
             '22 01 21 Port Olímpic 0501 RalfR wp.jpg',
           ),
+          reference: {
+            label: 'PORT OLÍMPIC',
+            meta: 'Marina · BCN',
+            linkLabel: 'Website ↗',
+            url: 'https://www.portolimpic.barcelona/',
+          },
           lat: 41.3882,
           lng: 2.199,
-          saved: false,
         },
       ],
     },

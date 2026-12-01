@@ -1,9 +1,9 @@
-import { ArrowRight, Heart } from 'lucide-react';
+import { useId } from 'react';
 import type { Itinerary, ItineraryDay, ItineraryStep } from './itinerary';
 import {
-  dayCardLabel,
   dayTabLabel,
   formatBudgetChip,
+  formatEstimatedTime,
   formatEuro,
   formatTravellers,
 } from './format';
@@ -27,17 +27,16 @@ type Props = {
   onDaySelect: (dayNumber: number) => void;
   onStepHover: (stepId: string | null) => void;
   onStepClick: (stepId: string) => void;
-  onToggleSaved: (stepId: string) => void;
   onOpenDetails: () => void;
 };
 
-/** Formats a number like 27331 → "27,331". */
-function formatCount(n: number): string {
-  return n.toLocaleString('en-US');
-}
+const panelPadding =
+  'pl-9 pr-8 max-[1280px]:px-6 max-[700px]:px-4';
 
 const chipBase =
-  'inline-flex h-[30px] max-w-full items-center whitespace-nowrap rounded-full border px-3.5 text-[11px] font-semibold leading-none transition-colors';
+  'inline-flex h-[28px] max-w-full items-center whitespace-nowrap rounded-[18px] border px-3 font-ui text-[10px] font-medium leading-none transition-colors';
+
+const chipButton = `${chipBase} border-[#e3e9e7] bg-white text-[#08252a] hover:border-[#b7d5cb] hover:bg-tint`;
 
 function PreferenceChip({
   label,
@@ -53,7 +52,7 @@ function PreferenceChip({
   if (selected) {
     return (
       <span
-        className={`${chipBase} border-[#bfe3d8] bg-mint text-teal`}
+        className={`${chipBase} border-[#e3e9e7] bg-mint text-teal`}
         title={title}
         aria-label={`Selected travel style: ${label}`}
       >
@@ -65,7 +64,7 @@ function PreferenceChip({
   return (
     <button
       type="button"
-      className={`${chipBase} border-line bg-white text-[#263d37] shadow-[0_1px_1px_rgb(0_21_26/0.02)] hover:border-[#b7d5cb] hover:bg-tint`}
+      className={chipButton}
       onClick={onClick}
       title={title}
     >
@@ -77,118 +76,90 @@ function PreferenceChip({
 function StopCard({
   step,
   day,
-  dateLabel,
   isActive,
   isSelected,
   onHover,
   onClick,
-  onToggleSaved,
 }: {
   step: ItineraryStep;
   day: ItineraryDay;
-  dateLabel: string | null;
   isActive: boolean;
   isSelected: boolean;
   onHover: (id: string | null) => void;
   onClick: (id: string) => void;
-  onToggleSaved: (id: string) => void;
 }) {
+  const reference = step.reference;
+  const hasReference = reference !== null;
+  // The stop row carries the selection/hover state; the reference card stays
+  // a neutral external link.
+  const rowTone = isSelected
+    ? 'border-[#a7d9d1] bg-tint'
+    : isActive
+      ? 'border-[#cfe4dc] bg-[#f6fbf9]'
+      : 'border-[#e3e9e7] bg-white';
+
   return (
     <article
-      className={`group grid cursor-pointer grid-cols-[30px_minmax(0,1fr)_minmax(136px,172px)] items-start gap-x-4 gap-y-2 rounded-md border px-4 py-3.5 transition-colors duration-150 max-[700px]:grid-cols-[30px_minmax(0,1fr)] ${
-        isSelected
-          ? 'border-[#bfe3d8] bg-tint'
-          : isActive
-            ? 'border-[#cfe4dc] bg-[#f6fbf9]'
-            : 'border-[#e7ede9] bg-white hover:border-[#cfe4dc] hover:bg-[#fcfefd]'
-      }`}
+      className={`group grid cursor-pointer ${
+        hasReference
+          ? 'grid-cols-[30px_minmax(0,1fr)_113px]'
+          : 'grid-cols-[30px_minmax(0,1fr)_auto]'
+      } min-h-[110px] items-start gap-x-[14px] gap-y-2 rounded-[3px] border p-[13px] transition-colors duration-150 max-[700px]:grid-cols-[30px_minmax(0,1fr)] ${rowTone}`}
       data-step-id={step.id}
       onMouseEnter={() => onHover(step.id)}
       onMouseLeave={() => onHover(null)}
       onClick={() => onClick(step.id)}
     >
       <span
-        className={`mt-0.5 grid h-[30px] w-[30px] place-items-center rounded-full font-mono text-[10px] font-bold transition-colors ${
-          isSelected ? 'bg-teal text-white' : 'bg-mint text-teal'
-        }`}
+        className="grid h-[30px] w-[30px] place-items-center rounded-full bg-mint font-ui text-[10px] font-bold text-teal"
         aria-hidden="true"
       >
         {String(step.index).padStart(2, '0')}
       </span>
 
       <div className="min-w-0">
-        <p className="font-mono text-[9.5px] font-bold tracking-[0.1em] text-[#3e928a] uppercase">
-          Day {day.dayNumber}
-          {dateLabel ? ` · ${dateLabel}` : ''}
-        </p>
-        <h3 className="mt-1 truncate font-sans text-[1.22rem] leading-snug font-medium tracking-[-0.01em] text-[#0d2923]">
+        <h3 className="truncate font-serif text-[17px] leading-[1.2] font-normal tracking-normal text-[#08252a]">
           {step.name}
         </h3>
-        <p className="mt-0.5 truncate text-[11.5px] leading-snug text-[#60736d]">
+        <p className="mt-1 truncate font-ui text-[10px] leading-[1.2] font-medium text-[#697579]">
           {step.subtitle ?? day.area ?? 'Point of interest'}
         </p>
         {step.tags.length > 0 && (
-          <p className="mt-0.5 truncate text-[11px] leading-snug text-[#84958f]">
+          <p className="mt-1 truncate font-ui text-[10px] leading-[1.2] text-[#697579]">
             {step.tags.join(' · ')}
           </p>
         )}
       </div>
 
-      <div className="flex min-w-0 flex-col items-end gap-1.5 max-[700px]:col-start-2 max-[700px]:mt-1 max-[700px]:items-start">
-        <div className="flex w-full items-center justify-end gap-2 text-[9px] text-[#82938d] max-[700px]:justify-between">
-          <span className="font-mono whitespace-nowrap">
-            {step.rating !== null ? (
-              <>
-                ★ {step.rating.toFixed(1)}
-                {step.reviewCount !== null && (
-                  <span className="text-[#a1aea9]">
-                    {' '}
-                    ({formatCount(step.reviewCount)})
-                  </span>
-                )}
-              </>
-            ) : (
-              'ITINERARY'
-            )}
-          </span>
-          <button
-            type="button"
-            className={`grid h-7 w-7 shrink-0 place-items-center rounded-full transition hover:bg-white ${
-              step.saved ? 'text-[#b3261e]' : 'text-[#6b817a] hover:text-teal'
-            }`}
-            onClick={(event) => {
-              event.stopPropagation();
-              onToggleSaved(step.id);
-            }}
-            aria-label={
-              step.saved
-                ? `Remove ${step.name} from saved`
-                : `Save ${step.name}`
-            }
-            title={step.saved ? 'Remove from saved' : 'Save'}
-          >
-            <Heart size={14} fill={step.saved ? 'currentColor' : 'none'} />
-          </button>
-        </div>
+      <div className="flex min-w-0 flex-col items-end gap-[5px] max-[700px]:col-start-2 max-[700px]:mt-1 max-[700px]:items-start">
+        <span
+          className="text-right font-ui text-[9px] leading-[1.2] font-medium whitespace-nowrap text-[#08252a]"
+          title="Estimated visit time"
+        >
+          {formatEstimatedTime(step.estimatedMinutes, step.transport)}
+        </span>
 
-        <div className="w-full rounded-md border border-[#e2eae6] bg-white px-2.5 py-2 text-left transition-colors group-hover:border-[#cfe4dc]">
-          <p className="truncate font-mono text-[9px] font-bold tracking-[0.06em] text-teal uppercase">
-            {step.tags[0] ?? 'Itinerary stop'}
-          </p>
-          <p className="mt-0.5 truncate text-[10.5px] text-[#465c55]">
-            {step.subtitle ?? day.theme ?? 'Point of interest'}
-          </p>
-          <button
-            type="button"
-            className="mt-0.5 font-mono text-[9px] font-semibold text-teal underline decoration-[#087e78]/30 underline-offset-2 hover:decoration-teal"
-            onClick={(event) => {
-              event.stopPropagation();
-              onClick(step.id);
-            }}
+        {reference && (
+          <a
+            href={reference.url}
+            target="_blank"
+            rel="noreferrer"
+            className="flex w-full flex-col gap-[5px] rounded-[10px] border border-[#e3e9e7] bg-white px-[10px] py-[10px] text-left transition-colors hover:border-[#cfe4dc] hover:bg-[#f6fbf9]"
+            onClick={(event) => event.stopPropagation()}
+            aria-label={`Open the website for ${step.name} in a new tab`}
+            title={reference.url}
           >
-            See on map ↗
-          </button>
-        </div>
+            <span className="truncate font-ui text-[9px] font-semibold leading-[1.2] text-teal uppercase">
+              {reference.label}
+            </span>
+            <span className="truncate font-ui text-[10px] font-medium leading-[1.2] text-[#08252a]">
+              {reference.meta}
+            </span>
+            <span className="truncate font-ui text-[9px] font-normal leading-[1.2] text-[#697579]">
+              {reference.linkLabel}
+            </span>
+          </a>
+        )}
       </div>
     </article>
   );
@@ -205,49 +176,85 @@ function DayTimeline({
   departure: string | null;
   onSelect: (dayNumber: number) => void;
 }) {
+  const arrowId = `timeline-arrow-${useId().replace(/[^a-zA-Z0-9_-]/g, '')}`;
+
   return (
-    <footer className="shrink-0 px-8 pt-3 pb-6 max-[1280px]:px-6 max-[700px]:px-4">
-      <div className="relative flex items-stretch gap-2 overflow-x-auto pb-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-        <span
-          className="pointer-events-none absolute inset-x-0 top-1/2 h-px -translate-y-1/2 bg-[#c8d8d1]"
-          aria-hidden="true"
-        />
-        {days.map((day, index) => {
-          const selected = day.dayNumber === selectedDayNumber;
-          const label = departure
-            ? dayTabLabel(departure, index)
-            : `Day ${day.dayNumber}`;
-          return (
-            <button
-              key={day.dayNumber}
-              type="button"
-              className={`relative z-10 flex min-h-[62px] w-[80px] shrink-0 flex-col items-center justify-center rounded-md px-2 py-1.5 text-center transition-colors ${
-                selected
-                  ? 'bg-[#b2ebdf] ring-1 ring-teal/30'
-                  : 'bg-mint hover:bg-[#cff0e8]'
-              }`}
-              aria-pressed={selected}
-              aria-label={`Day ${day.dayNumber}: ${day.tagline}`}
-              onClick={() => onSelect(day.dayNumber)}
-            >
-              <span className="font-mono text-[10.5px] font-bold text-[#12352f]">
-                {label}
-              </span>
-              <span className="mt-0.5 max-w-full truncate text-[9px] text-[#78918b]">
-                {day.tagline}
-              </span>
-              <span className="mt-1 font-mono text-[9.5px] font-bold text-teal">
-                {formatEuro(day.estimatedCost)}
-              </span>
-            </button>
-          );
-        })}
-        <span
-          className="relative z-10 ml-auto flex items-center pl-1 text-[#b4c8c1]"
-          aria-hidden="true"
-        >
-          <ArrowRight size={18} strokeWidth={1.5} />
-        </span>
+    <footer className={`shrink-0 pt-3 pb-6 ${panelPadding}`}>
+      <div className="overflow-x-auto pb-2 [scrollbar-color:#b7cec6_transparent] [scrollbar-width:thin] [&::-webkit-scrollbar]:h-1.5 [&::-webkit-scrollbar-thumb]:rounded-full [&::-webkit-scrollbar-thumb]:bg-[#b7cec6] [&::-webkit-scrollbar-track]:rounded-full [&::-webkit-scrollbar-track]:bg-[#edf3f0]">
+        <div className="relative flex w-max min-w-full items-center gap-[10px] p-[5px]">
+          {/*
+            The grey line and its arrowhead are one SVG. The line ends at the
+            marker, so no separate line continues past the arrow tip.
+          */}
+          <svg
+            className="pointer-events-none absolute top-1/2 left-0 h-[18px] -translate-y-1/2 overflow-visible"
+            style={{ width: 'calc(100% - 10px)' }}
+            aria-hidden="true"
+          >
+            <defs>
+              <marker
+                id={arrowId}
+                viewBox="0 0 10 10"
+                refX="9"
+                refY="5"
+                markerWidth="10"
+                markerHeight="10"
+                markerUnits="userSpaceOnUse"
+                orient="auto"
+              >
+                <path
+                  d="M0 0 L10 5 L0 10"
+                  fill="none"
+                  stroke="#bcbcbc"
+                  strokeWidth="2"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                />
+              </marker>
+            </defs>
+            <line
+              x1="0"
+              y1="9"
+              x2="100%"
+              y2="9"
+              stroke="#bcbcbc"
+              strokeWidth="2"
+              strokeLinecap="round"
+              markerEnd={`url(#${arrowId})`}
+            />
+          </svg>
+
+          {days.map((day, index) => {
+            const selected = day.dayNumber === selectedDayNumber;
+            const label = departure
+              ? dayTabLabel(departure, index)
+              : `Day ${day.dayNumber}`;
+            return (
+              <button
+                key={day.dayNumber}
+                type="button"
+                className={`relative z-10 flex h-[78px] w-[77px] shrink-0 flex-col items-start justify-start gap-[3px] rounded-[13px] p-2.5 text-left transition-colors ${
+                  selected
+                    ? 'bg-[#b2ebdf]'
+                    : 'bg-mint hover:bg-[#cff0e8]'
+                }`}
+                aria-pressed={selected}
+                aria-label={`Day ${day.dayNumber}: ${day.tagline}`}
+                onClick={() => onSelect(day.dayNumber)}
+              >
+                <span className="font-ui text-[16px] leading-[1.2] font-bold whitespace-nowrap text-black">
+                  {label}
+                </span>
+                <span className="w-full truncate font-ui text-[13px] leading-[1.2] font-light text-[#8f9190]">
+                  {day.tagline}
+                </span>
+                <span className="font-ui text-[13px] leading-[1.2] font-semibold text-[#119761]">
+                  {formatEuro(day.estimatedCost)}
+                </span>
+              </button>
+            );
+          })}
+        </div>
       </div>
     </footer>
   );
@@ -272,19 +279,12 @@ export function ItineraryPanel({
   onDaySelect,
   onStepHover,
   onStepClick,
-  onToggleSaved,
   onOpenDetails,
 }: Props) {
   const selectedDay =
     itinerary.days.find((day) => day.dayNumber === selectedDayNumber) ??
     itinerary.days[0] ??
     null;
-  const selectedIndex = selectedDay
-    ? itinerary.days.findIndex((day) => day.dayNumber === selectedDay.dayNumber)
-    : 0;
-  const dateLabel = selectedDay
-    ? dayCardLabel(departure, Math.max(0, selectedIndex))
-    : null;
 
   const tripDestination =
     itinerary.destination || destination || 'Your trip';
@@ -306,14 +306,16 @@ export function ItineraryPanel({
     >
       <h2 className="sr-only">Results for “{itinerary.title}”</h2>
 
-      <header className="shrink-0 px-8 pt-7 pb-5 max-[1280px]:px-6 max-[700px]:px-4 max-[700px]:pt-5">
-        <p className="truncate font-mono text-[10px] font-bold tracking-[0.16em] text-[#4f9a93] uppercase">
+      <header
+        className={`shrink-0 pt-[34px] pb-4 max-[700px]:pt-5 ${panelPadding}`}
+      >
+        <p className="truncate font-ui text-[10px] font-semibold tracking-[1.5px] text-teal uppercase">
           {tripHeadline}
         </p>
         <div className="mt-4 flex flex-wrap items-center gap-2">
           <button
             type="button"
-            className={`${chipBase} border-line bg-white text-[#263d37] hover:border-[#b7d5cb] hover:bg-tint`}
+            className={chipButton}
             aria-label="Dates & travelers"
             onClick={onOpenDetails}
           >
@@ -321,7 +323,7 @@ export function ItineraryPanel({
           </button>
           <button
             type="button"
-            className={`${chipBase} border-line bg-white text-[#263d37] hover:border-[#b7d5cb] hover:bg-tint`}
+            className={chipButton}
             aria-label="Travelers and trip details"
             onClick={onOpenDetails}
           >
@@ -329,7 +331,7 @@ export function ItineraryPanel({
           </button>
           <button
             type="button"
-            className={`${chipBase} border-line bg-white text-[#263d37] hover:border-[#b7d5cb] hover:bg-tint`}
+            className={chipButton}
             aria-label="Budget and trip details"
             onClick={onOpenDetails}
           >
@@ -347,19 +349,25 @@ export function ItineraryPanel({
 
       {selectedDay ? (
         <>
-          <div className="min-h-0 flex-1 overflow-y-auto px-8 pb-5 [scrollbar-gutter:stable] max-[1280px]:px-6 max-[1000px]:overflow-visible max-[700px]:px-4">
-            <div className="flex flex-col gap-3">
+          <div className={`shrink-0 pb-4 ${panelPadding}`}>
+            <h3 className="font-ui text-[36px] leading-[1.2] font-extrabold tracking-normal text-[#08252a]">
+              Day {selectedDay.dayNumber}
+            </h3>
+          </div>
+
+          <div
+            className={`min-h-0 flex-1 overflow-y-auto pb-5 [scrollbar-gutter:stable] max-[1000px]:overflow-visible ${panelPadding}`}
+          >
+            <div className="flex flex-col gap-4">
               {selectedDay.steps.map((step) => (
                 <StopCard
                   key={step.id}
                   step={step}
                   day={selectedDay}
-                  dateLabel={dateLabel}
                   isActive={step.id === activeStepId}
                   isSelected={step.id === selectedStepId}
                   onHover={onStepHover}
                   onClick={onStepClick}
-                  onToggleSaved={onToggleSaved}
                 />
               ))}
             </div>
@@ -380,7 +388,7 @@ export function ItineraryPanel({
       ) : (
         <div className="flex min-h-0 flex-1 items-center justify-center px-8 pb-10">
           <div className="max-w-[340px] text-center text-[#667a73]">
-            <p className="font-mono text-[10px] font-bold tracking-[0.16em] text-[#4f9a93] uppercase">
+            <p className="font-ui text-[10px] font-semibold tracking-[1.5px] text-teal uppercase">
               Itinerary
             </p>
             <h3 className="mt-2 font-display text-[1.8rem] leading-tight text-[#0d2923]">

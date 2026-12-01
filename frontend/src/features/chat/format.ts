@@ -45,6 +45,36 @@ export function formatDuration(minutes: number) {
   return `${Math.floor(minutes / 60)} h ${minutes % 60} min`;
 }
 
+/**
+ * Placeholder duration for a stop until the backend supplies one. Kept in
+ * minutes so a real `estimatedMinutes` value can replace it without any
+ * formatting changes in the list.
+ */
+export const DEFAULT_STEP_DURATION_MINUTES = 90;
+
+/** 125 → "2h 05m", 90 → "1h 30m", 45 → "45m". */
+export function formatDurationShort(minutes: number): string {
+  const hours = Math.floor(minutes / 60);
+  const rest = minutes % 60;
+  if (hours === 0) return `${rest}m`;
+  if (rest === 0) return `${hours}h`;
+  return `${hours}h ${String(rest).padStart(2, '0')}m`;
+}
+
+/**
+ * "Flight · 2h 05m" or "≈ 1h 30m" – estimated time shown above a stop's
+ * reference card. The transport mode is optional until the backend sends one.
+ */
+export function formatEstimatedTime(
+  minutes: number | null,
+  transport: string | null = null,
+): string {
+  const duration = formatDurationShort(
+    minutes ?? DEFAULT_STEP_DURATION_MINUTES,
+  );
+  return transport ? `${transport} · ${duration}` : `≈ ${duration}`;
+}
+
 export function formatStops(stops: number) {
   if (stops === 0) return 'Direct';
   return `${stops} ${stops === 1 ? 'stop' : 'stops'}`;
@@ -108,8 +138,8 @@ export function tripBudgetTotal(state: TripState): number | null {
 }
 
 /**
- * "Thu 20." – weekday label for the bottom day timeline.
- * The day offset starts at 0 for the departure date.
+ * "Thu 20." – English weekday label for the bottom day timeline, matching the
+ * Penpot reference. The day offset starts at 0 for the departure date.
  */
 export function dayTabLabel(departure: string | null, offset: number): string {
   if (!departure) return `Day`;
@@ -120,21 +150,4 @@ export function dayTabLabel(departure: string | null, offset: number): string {
     weekday: 'short',
   }).format(date);
   return `${weekday} ${date.getDate()}.`;
-}
-
-/** "15 OCT" – small date label inside a timeline stop card. */
-export function dayCardLabel(
-  departure: string | null,
-  offset: number,
-): string | null {
-  if (!departure) return null;
-  const date = parseDay(departure);
-  if (Number.isNaN(date.getTime())) return null;
-  date.setDate(date.getDate() + offset);
-  return new Intl.DateTimeFormat('en-GB', {
-    day: '2-digit',
-    month: 'short',
-  })
-    .format(date)
-    .toUpperCase();
 }
