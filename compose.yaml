@@ -44,6 +44,8 @@ services:
       JOURNEY_PLANNER_URL: http://journey-planner:8001
       # The Flight Service may take up to 8 s per airport pair.
       JOURNEY_PLANNER_TIMEOUT_SECONDS: ${JOURNEY_PLANNER_TIMEOUT_SECONDS:-20}
+      # Where the Main-Agent finds its tools (MCP, streamable HTTP).
+      MCP_SERVER_URL: http://mcp-server:8000/mcp
     volumes:
       - ./backend:/app:z
       # Shared contract examples, used by the tests of agent and planner.
@@ -111,6 +113,27 @@ services:
   # stops; the planner then answers with its sample flights (FLIGHT_PROVIDER=auto).
   # Sights and restaurants around a point, from OpenStreetMap, Wikidata and
   # Wikipedia. Needs no key. PLACES_SOURCE=sample answers without network.
+  # Tools for the Main-Agent as an MCP server: place search and address search.
+  # The backend reads the list of tools from here and lets the LLM call them.
+  mcp-server:
+    build: ./mcp-server
+    image: traveller-mcp-server:dev
+    environment:
+      PLACES_SERVICE_URL: http://places-service:8000
+      JOURNEY_PLANNER_URL: http://journey-planner:8001
+    ports:
+      - "127.0.0.1:8103:8000"
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=3)
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+
   places-service:
     build: ./domain-services/services/places-service
     image: traveller-places-service:dev
