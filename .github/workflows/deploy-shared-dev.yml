@@ -1,0 +1,179 @@
+name: Deploy shared DEV
+
+on:
+  workflow_call:
+    inputs:
+      commit_sha:
+        type: string
+        required: true
+      deploy:
+        type: boolean
+        required: true
+  workflow_dispatch:
+    inputs:
+      commit_sha:
+        description: Full CI-verified SHA at the tip of feature/cloud-run-deployment
+        type: string
+        required: true
+      deploy:
+        description: Submit a Cloud Build after validating the identities
+        type: boolean
+        default: false
+
+permissions: {}
+
+concurrency:
+  group: traveller-shared-dev
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    name: Verify trusted release and CI
+    permissions:
+      actions: read
+      contents: read
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Verify successful CI for the exact push
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_SHA: ${{ inputs.commit_sha }}
+        run: bash ci/verify-dev-release.sh
+
+  lease:
+    name: Acquire Shared DEV build lease
+    needs: verify
+    if: inputs.deploy
+    environment: shared-dev
+    permissions:
+      contents: write
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Acquire lease only for enabled live deployment
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ENABLED: ${{ vars.DEV_DEPLOY_ENABLED }}
+        run: |
+          [[ "$ENABLED" == true ]] || { echo "Live deployment is disabled."; exit 1; }
+          set -euo pipefail
+          tip=$(gh api "repos/$GITHUB_REPOSITORY/branches/feature%2Fcloud-run-deployment" --jq '.commit.sha')
+          [[ "$tip" == "$GITHUB_SHA" ]] || { echo "A newer DEV commit is available."; exit 1; }
+          bash ci/dev-build-lease.sh acquire
+
+  deploy:
+    name: Authenticate and run the DEV pilot
+    needs: [verify, lease]
+    # GitHub checks the protected environment independently of the preflight script.
+    if: >-
+      !cancelled() && needs.verify.result == 'success' &&
+      ((inputs.deploy && needs.lease.result == 'success') ||
+       (!inputs.deploy && needs.lease.result == 'skipped')) &&
+      github.repository_id == '1418649544' &&
+      github.ref == 'refs/heads/feature/cloud-run-deployment' &&
+      github.ref_protected
+    environment: shared-dev
+    permissions:
+      contents: read
+      id-token: write
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Verify pilot configuration before authenticating
+        env:
+          DEPLOY_REQUESTED: ${{ inputs.deploy }}
+          ENABLED: ${{ vars.DEV_DEPLOY_ENABLED }}
+          WIF_PROVIDER: ${{ vars.DEV_WIF_PROVIDER }}
+          SUBMITTER: ${{ vars.DEV_SUBMITTER_ACCOUNT }}
+          SMOKE_ACCOUNT: ${{ vars.DEV_SMOKE_ACCOUNT }}
+          BACKEND_URL: ${{ vars.DEV_BACKEND_URL }}
+          BACKEND_AUDIENCE: ${{ vars.DEV_BACKEND_AUDIENCE }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          case "$DEPLOY_REQUESTED/$ENABLED" in
+            false/*|true/true) ;;
+            *) echo "Live deployment is disabled."; exit 1 ;;
+          esac
+          [[ -n "$WIF_PROVIDER" && -n "$SUBMITTER" && -n "$SMOKE_ACCOUNT" ]]
+          [[ "$BACKEND_URL" =~ ^https://shared-dev---[a-z0-9.-]+\.run\.app$ ]]
+          [[ "$BACKEND_AUDIENCE" =~ ^https://[a-z0-9.-]+\.run\.app$ ]]
+          [[ -s cloudbuild.yaml && -s deploy/cloud-run-dev.sh ]]
+          current_sha=$(gh api "repos/$GITHUB_REPOSITORY/branches/feature%2Fcloud-run-deployment" \
+            --jq '.commit.sha')
+          [[ "$current_sha" == "$GITHUB_SHA" ]]
+      - name: Authenticate the Cloud Build submitter
+        uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3
+        with:
+          workload_identity_provider: ${{ vars.DEV_WIF_PROVIDER }}
+          service_account: ${{ vars.DEV_SUBMITTER_ACCOUNT }}
+          token_format: access_token
+      - uses: google-github-actions/setup-gcloud@aa5489c8933f4cc7a4f7d45035b3b1440c9c10db # v3
+        if: inputs.deploy
+      - name: Submit and wait for the CI-verified DEV build
+        if: inputs.deploy
+        env:
+          PROJECT_ID: ${{ vars.DEV_PROJECT_ID }}
+          REGION: ${{ vars.DEV_REGION }}
+          SOURCE_LINK: ${{ vars.DEV_SOURCE_LINK }}
+          EXECUTION_ACCOUNT: ${{ vars.DEV_BUILD_EXECUTION_ACCOUNT }}
+          DB_HOST: ${{ vars.DEV_DB_HOST }}
+          MIGRATION_DB_HOST: ${{ vars.DEV_MIGRATION_DB_HOST }}
+          DB_USER: ${{ vars.DEV_DB_USER }}
+          DB_NAME: ${{ vars.DEV_DB_NAME }}
+          BACKEND_HOST: ${{ vars.DEV_BACKEND_HOST }}
+        run: bash ci/submit-dev-build.sh
+      - name: Mint a short-lived backend smoke token
+        id: smoke-auth
+        uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3
+        with:
+          workload_identity_provider: ${{ vars.DEV_WIF_PROVIDER }}
+          service_account: ${{ vars.DEV_SMOKE_ACCOUNT }}
+          create_credentials_file: false
+          export_environment_variables: false
+          token_format: id_token
+          id_token_include_email: true
+          id_token_audience: ${{ vars.DEV_BACKEND_AUDIENCE }}
+      - name: Smoke test tagged Django, PostgreSQL and Planner
+        env:
+          BACKEND_URL: ${{ vars.DEV_BACKEND_URL }}
+          ID_TOKEN: ${{ steps.smoke-auth.outputs.id_token }}
+        run: |
+          set -euo pipefail
+          health=$(curl --fail --silent --show-error --max-time 45 --retry 3 \
+            -H "Authorization: Bearer $ID_TOKEN" "$BACKEND_URL/api/v1/health/")
+          jq -e '.status == "ok" and .database == "ok"' <<< "$health"
+          places=$(curl --fail --silent --show-error --max-time 45 --retry 3 \
+            -H "Authorization: Bearer $ID_TOKEN" "$BACKEND_URL/api/v1/places/")
+          jq -e 'any(.results[]; .name == "Berlin")' <<< "$places"
+          echo "Authenticated health and planner smoke passed." >> "$GITHUB_STEP_SUMMARY"
+
+  release-lease:
+    name: Release Shared DEV build lease
+    needs: [lease, deploy]
+    if: needs.lease.result == 'success' && needs.deploy.result == 'success'
+    environment: shared-dev
+    permissions:
+      contents: write
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Remove verified deployment lease
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash ci/dev-build-lease.sh release

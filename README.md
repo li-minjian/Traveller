@@ -38,6 +38,7 @@ Im Chat fragt der Main-Agent die Reisedaten ab und zeigt dann Flugvarianten für
 | [API-Konventionen](docs/API_CONVENTIONS.md) | verbindliche Regeln: Pfade, Methoden, Statuscodes, Fehlerformat, Feldnamen, Datum, Geld, Listen |
 | [API-Referenz](docs/API.md) | alle vorhandenen Endpunkte mit Beispielen und Fehlerfällen |
 | [Neuen Endpunkt ergänzen](docs/EXTENDING.md) | Schritt für Schritt von Modell bis Frontend |
+| [Engineering-Leitfaden](docs/ENGINEERING.md) | Branches, Pull Requests, CI, Merge und Shared DEV |
 | [Definition of Done](docs/DEFINITION_OF_DONE.md) | gemeinsame Kriterien für jedes Ticket, Doku im selben Pull Request |
 | [Schnittstelle Journey Planner ↔ Domain Services](domain-services/contract/README.md) | einheitlicher Vertrag für Flug, Bahn und Taxi/Ride-Hailing in [`openapi.yaml`](domain-services/contract/openapi.yaml): Request/Response, Status- und Fehlerfälle, Beispiele |
 | [Domain Services](domain-services/README.md) | Vertrag unter `contract/` und eigenständige Transportservices unter `services/` (Neuimplementierung, im Aufbau) |
