@@ -77,6 +77,8 @@ services:
     volumes:
       - ./journey-planner:/app:z
       - ./docs/contracts:/docs/contracts:ro,z
+      # Contract and examples of the Domain Services, read by the planner's contract tests.
+      - ./domain-services/contract:/domain-services/contract:ro,z
     ports:
       - "127.0.0.1:8001:8001"
     healthcheck:
