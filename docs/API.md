@@ -487,6 +487,8 @@ Dazu gehören zwei Ergänzungen an `POST …/messages/`:
 
 Für die Tage am Ziel kommen dazu: die Felder `items` und `day_ways` in dieser Antwort, `places.accommodation.info` für eine Unterkunft aus der Liste, das Feld `suggestions` an jeder Antwort des Agenten sowie `fields.picked_place` und `fields.selected_day` beim Senden. Beschrieben in [DAY_PLAN.md](DAY_PLAN.md#schnittstellen).
 
+Für das Gespräch kommen dazu: das Feld `choices` an einer Antwort des Agenten (die Wege zum Anklicken, sonst `null`), `fields.way_choices` beim Senden (zum Beispiel `{"access": "mode:taxi"}`), die Verkehrsart `walk` und an `suggestions` die Felder `radius_km`, `query`, `offset`, `total` und `has_more`; `suggestions.date` kann auch bei Sehenswürdigkeiten und Restaurants `null` sein. Beschrieben in [CONVERSATION.md](CONVERSATION.md).
+
 Bei Hin- und Rückflug enthält `routes` bis zu sechs Einträge in Reisereihenfolge: `access`, `main`, `egress`, `return_access`, `return`, `return_egress`. `modes` und `options` haben einen Schlüssel je Weg. Siehe [DOOR_TO_DOOR.md](DOOR_TO_DOOR.md#rückreise).
 
 **Zwei Nachrichten gleichzeitig:** Schickt ein Client zwei Nachrichten derselben Sitzung zur selben Zeit, wartet die zweite, bis die erste gespeichert ist. Keine überschreibt, was die andere über die Reise gelernt hat.

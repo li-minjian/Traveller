@@ -64,6 +64,8 @@ Alle Werte stehen in der `.env` im Repo-Root. [`.env.example`](../.env.example) 
 | `GEOCODER` | nein | `dummy` (in Docker Compose `photon`) | Woher der Journey Planner Koordinaten zu einer Adresse bekommt: `dummy` (feste Punkte, kein Netz) oder `photon` (Suche auf OpenStreetMap-Daten, ohne Konto). Siehe [DOOR_TO_DOOR.md](DOOR_TO_DOOR.md#datenquellen). |
 | `LOCAL_ROUTES` | nein | `estimate` (in Docker Compose `transitous`) | Woher die Wege zum Flughafen und zur Unterkunft kommen: `estimate` (aus der Entfernung geschätzt, kein Netz) oder `transitous` (echte Fahrpläne für Bus und Bahn, ohne Konto). |
 | `HTTP_USER_AGENT` | nein | `traveller-prototype/0.1` | Name, mit dem sich der Planner bei Photon und Transitous meldet. Beide Dienste bitten um einen Namen und eine Kontaktmöglichkeit; wer sie regelmäßig nutzt, trägt hier beides ein. |
+| `MCP_SERVER_URL` | nein | leer (in Docker Compose `http://mcp-server:8000/mcp`) | Wo der Main-Agent seine Werkzeuge findet. Gesetzt und mit einem LLM, das Werkzeuge kann, führt das LLM das Gespräch nach der Flugwahl. Siehe [CONVERSATION.md](CONVERSATION.md). |
+| `AGENT_MODE` | nein | `auto` | `form` schaltet das vom LLM geführte Gespräch ab; es gelten die festen Fragen. |
 | `PLACES_PROVIDER` | nein | `dummy` (in Docker Compose `places-service`) | Woher der Journey Planner Sehenswürdigkeiten und Restaurants bekommt: `dummy` (erfundene Orte, kein Netz) oder `places-service` (der Places Service, ohne Konto). Siehe [DAY_PLAN.md](DAY_PLAN.md). |
 | `PLACES_SOURCE` | nein | `live` | Liest der Places Service: `live` (OpenStreetMap, Wikidata, Wikipedia) oder `sample` (erfundene Orte, kein Netz). |
 | `TRAVELPAYOUTS_API_TOKEN` | nur für den Flight Service | – | Token für Travelpayouts. Ohne Token startet der Container `flight-service` nicht; mit `FLIGHT_PROVIDER=auto` antwortet der Planner dann mit Beispielflügen. |
@@ -137,7 +139,7 @@ Tests: `backend/agent/test_robust.py`, `backend/llm/tests.py`.
 | alles starten | `docker compose up -d` |
 | nach Änderung an einer `requirements.txt` (`backend/`, `journey-planner/`) oder einem Dockerfile | `docker compose up --build -d` |
 | Status ansehen | `docker compose ps` |
-| Logs verfolgen | `docker compose logs -f backend`, ebenso für `frontend`, `journey-planner` und `db` |
+| Logs verfolgen | `docker compose logs -f backend`, ebenso für `frontend`, `journey-planner`, `flight-service`, `places-service`, `mcp-server` und `db` |
 | einen Service neu starten | `docker compose restart backend` |
 | Django-Befehl ausführen | `docker compose exec backend python manage.py <befehl>` |
 | Datenbank-Konsole | `docker compose exec db sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB"'` |
@@ -192,6 +194,7 @@ Imported 1225 cases (1225 new, 0 updated, 0 unchanged), rejected 0.
 | Backend-Tests | `docker compose exec backend python manage.py test` |
 | einzelne App oder Klasse | `docker compose exec backend python manage.py test reference_data` |
 | Tests des Journey Planners | `docker compose exec journey-planner python manage.py test` |
+| Tests des MCP-Servers | `python -m unittest discover -s mcp-server/tests -t mcp-server` |
 | Frontend-Typprüfung | `docker compose exec frontend npm run typecheck` |
 | Frontend-Lint | `docker compose exec frontend npm run lint` |
 | Frontend-Unit-Tests | `docker compose exec frontend npm test` |

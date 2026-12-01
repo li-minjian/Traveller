@@ -6,6 +6,8 @@ Bisher sucht Traveller Flüge zwischen zwei Städten. Dieser Stand führt die Re
 
 Wie es danach weitergeht, steht in [DAY_PLAN.md](DAY_PLAN.md): die Tage am Ziel mit Terminen, Sehenswürdigkeiten und Restaurants.
 
+Wer im Gespräch die nächste Frage stellt, wie die Wege als Fragen zum Anklicken kommen und wann zu Fuß statt Taxi geplant wird, steht in [CONVERSATION.md](CONVERSATION.md).
+
 **Was geht:** Flug wählen, Startadresse nennen, Unterkunft nennen oder aus einer Liste wählen. Daraus entstehen der Weg zum Flughafen und der Weg vom Flughafen zur Unterkunft, und bei Hin- und Rückflug dieselben Wege zurück.
 **Was noch nicht geht:** Bahn als Hauptstrecke, Preise für Bus und Bahn vor Ort.
 

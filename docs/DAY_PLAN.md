@@ -87,12 +87,24 @@ Im Plan gibt es keine Knöpfe zum Löschen oder Verschieben. Der User schreibt, 
 
 Wie der Eintrag gefunden wird: über seinen Namen oder einen Teil davon (auch ohne Akzente), über seine Art („das Restaurant“, „der Termin“) oder über seine Nummer am Tag. Passen mehrere, entscheidet der geöffnete Tag; sonst fragt der Agent nach. Passt keiner, sagt er das.
 
+## Nachfrage nach der Uhrzeit
+
+Wird ein Ort ohne Uhrzeit übernommen, fragt der Agent: „Um wie viel Uhr möchtest du bei ‚Residenz München‘ sein?“ Die nächste Nachricht darf nur aus der Uhrzeit bestehen („10 Uhr“, „um 14:30“, „von 10 bis 13 Uhr“).
+
+- **Welcher Eintrag gemeint ist**, merkt sich der Code für genau eine Nachricht (`PlanningSession.awaiting_time`). Dem LLM wird dafür `Asked field: plan_time` mitgegeben.
+- **Mehrere Einträge ohne Uhrzeit:** Die Antwort gilt dem Eintrag, nach dem gefragt wurde. Danach fragt der Agent nach dem nächsten.
+- **Eine Uhrzeit ohne offene Frage** wird nicht gespeichert. Der Agent sagt das und fragt, wofür sie gedacht ist.
+- **Keine falschen Bestätigungen:** Das LLM darf nur bestätigen, was der Code als erledigt meldet. Hat eine Nachricht nichts geändert, steht das ausdrücklich in seiner Anweisung.
+
+Tests: `backend/agent/test_day_time.py`. Jeder Test spielt Frage und Antwort.
+
 ## Welcher Tag gemeint ist
 
 1. Der Tag, den die Nachricht nennt („am 15.12.“).
 2. Bei einer Auswahl aus einer Liste: der Tag dieser Liste.
-3. Der Tag, der im Plan geöffnet ist. Das Frontend schickt ihn mit jeder Nachricht als `fields.selected_day`.
-4. Bei Listen ohne das alles: der Ankunftstag.
+3. Der Tag, um den es in der letzten Antwort ging (`PlanningSession.talk_day`). Er gilt für genau die nächste Nachricht. Zeigt der Agent den Montag und der User schreibt „streich Nummer 2“, ist der Montag gemeint, auch wenn im Plan der Dienstag offen ist.
+4. Der Tag, der im Plan geöffnet ist. Das Frontend schickt ihn mit jeder Nachricht als `fields.selected_day`.
+5. Bei Listen ohne das alles: der Ankunftstag.
 
 Der Agent nennt den Tag in der Antwort. Ein Tag außerhalb des Aufenthalts wird nicht übernommen.
 
@@ -159,6 +171,7 @@ Regeln gegen Verwechslungen:
   - `fields.picked_place`: ID eines Orts aus der letzten Liste; unbekannte ID → `400`.
   - `fields.selected_day`: der im Plan geöffnete Tag, `YYYY-MM-DD`; kein Datum → `400`. Kein Feld des Reise-States.
   - Die Antwort (`reply`) hat das Feld `suggestions` (sonst `null`).
+  - Führt das LLM das Gespräch, sucht es selbst über Werkzeuge; die Liste kann dann ohne Tag kommen (`date: null`) und nennt Suchradius und Fortsetzung. Siehe [CONVERSATION.md](CONVERSATION.md).
 - **`GET …/itinerary/`**
   - `items`: die Tageseinträge nach Tag und Uhrzeit.
   - `day_ways`: `{"2026-12-14": [Weg, …]}`; Tage ohne Wege fehlen.
