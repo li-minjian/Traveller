@@ -33,8 +33,11 @@ class LLMInvalidResponse(LLMError):
     """The provider answered, but not with usable content."""
 
 
-# Quota errors are not retried: a second call costs quota as well.
 _RETRYABLE = (LLMTimeout, LLMUnavailable, LLMInvalidResponse)
+# A rate limit is usually over after a moment: one more try after a short
+# wait, on top of the attempts above. Not more, because every call counts
+# against the quota that was just exceeded.
+RATE_LIMIT_RETRIES = 1
 
 
 @dataclass(frozen=True)
@@ -57,9 +60,17 @@ class LLMClient:
 
     model = "unknown"
 
-    def __init__(self, *, max_attempts: int = 2, retry_delay_seconds: float = 0.5):
+    def __init__(
+        self,
+        *,
+        max_attempts: int = 2,
+        retry_delay_seconds: float = 0.5,
+        rate_limit_wait_seconds: float = 2.0,
+    ):
         self.max_attempts = max(1, max_attempts)
         self.retry_delay_seconds = retry_delay_seconds
+        #: How long to wait before the one retry after a rate limit; 0 or less: no retry.
+        self.rate_limit_wait_seconds = rate_limit_wait_seconds
 
     def chat(
         self, messages: list[Message], *, system: str | None = None, fallback: str | None = None
@@ -90,20 +101,28 @@ class LLMClient:
 
     def _call(self, messages, system, *, schema, parse):
         kind = "structured" if schema is not None else "chat"
-        for attempt in range(1, self.max_attempts + 1):
+        attempt, failures, rate_limits = 0, 0, 0
+        while True:
+            attempt += 1
             started = time.monotonic()
             try:
                 generation = self._generate(messages, system, schema)
                 result = parse(generation.text)
+            except LLMQuotaExceeded as error:
+                self._log(kind, attempt, started, error=error)
+                rate_limits += 1
+                if rate_limits > RATE_LIMIT_RETRIES or self.rate_limit_wait_seconds <= 0:
+                    raise
+                time.sleep(self.rate_limit_wait_seconds)
             except LLMError as error:
                 self._log(kind, attempt, started, error=error)
-                if not isinstance(error, _RETRYABLE) or attempt == self.max_attempts:
+                failures += 1
+                if not isinstance(error, _RETRYABLE) or failures >= self.max_attempts:
                     raise
                 time.sleep(self.retry_delay_seconds)
             else:
                 self._log(kind, attempt, started, generation=generation)
                 return result
-        raise AssertionError("unreachable")
 
     def _log(self, kind, attempt, started, *, generation=None, error=None):
         # Never log prompts, answers or credentials: only metadata.

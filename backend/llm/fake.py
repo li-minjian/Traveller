@@ -15,8 +15,12 @@ class FakeLLM(LLMClient):
 
     model = "fake"
 
-    def __init__(self, responses=(), *, max_attempts: int = 2):
-        super().__init__(max_attempts=max_attempts, retry_delay_seconds=0)
+    def __init__(self, responses=(), *, max_attempts: int = 2, rate_limit_wait_seconds: float = 0):
+        # No retry after a rate limit unless a test asks for it: tests must not wait.
+        super().__init__(
+            max_attempts=max_attempts, retry_delay_seconds=0,
+            rate_limit_wait_seconds=rate_limit_wait_seconds,
+        )
         self._responses = list(responses)
         self.calls: list[dict] = []
         self._fallback = None

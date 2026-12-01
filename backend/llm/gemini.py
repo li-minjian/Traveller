@@ -37,8 +37,9 @@ class GeminiClient(LLMClient):
         endpoint: str,
         timeout_seconds: float,
         max_attempts: int = 2,
+        rate_limit_wait_seconds: float = 2.0,
     ):
-        super().__init__(max_attempts=max_attempts)
+        super().__init__(max_attempts=max_attempts, rate_limit_wait_seconds=rate_limit_wait_seconds)
         self.model = model
         self._api_key = api_key
         # `endpoint` is a URL with the placeholder {model}.

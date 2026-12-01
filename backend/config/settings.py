@@ -110,6 +110,10 @@ LLM_ENDPOINT = env(
 )
 LLM_TIMEOUT_SECONDS = float(env("LLM_TIMEOUT_SECONDS", "20"))
 LLM_MAX_ATTEMPTS = int(env("LLM_MAX_ATTEMPTS", "2"))
+# After a rate limit (HTTP 429) the call is repeated once after this many seconds; 0: never.
+LLM_RATE_LIMIT_WAIT_SECONDS = float(env("LLM_RATE_LIMIT_WAIT_SECONDS", "2"))
+# LLM_PROVIDER=openai-compatible only: "json_schema" or "json_object", see llm/openai_compatible.py.
+LLM_JSON_MODE = env("LLM_JSON_MODE", "json_schema").strip().lower()
 
 # Journey Planner (own service, see docs/SEARCH_CONTRACT.md).
 JOURNEY_PLANNER_USE_CLOUD_RUN_IAM = env_bool("JOURNEY_PLANNER_USE_CLOUD_RUN_IAM", default=False)
