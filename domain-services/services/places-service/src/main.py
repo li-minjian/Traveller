@@ -1,4 +1,4 @@
-"""Places Service: sights and restaurants around a point.
+"""Places Service: sights, restaurants and accommodation around a point.
 
     POST /api/v1/place-searches/   SearchRequest -> result with places
     GET  /health

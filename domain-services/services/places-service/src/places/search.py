@@ -3,9 +3,11 @@
 Sights:       Photon (what is near) -> OpenStreetMap (tags) -> Wikidata (how
               well known) -> Wikipedia (text and picture for the best ones)
 Restaurants:  Photon (what is near) -> OpenStreetMap (cuisine, hours, web site)
+Accommodation: Photon (what is near) -> OpenStreetMap (stars, web site, phone)
 
-Sights are ordered by how well known they are, restaurants by distance. There
-are no ratings in these sources, so the service never says "good" or "best".
+Sights are ordered by how well known they are, restaurants and accommodation
+by distance. There are no ratings and no room prices in these sources, so the
+service never says "good" or "best" and never names a price per night.
 
 Status of a result:
     success      places found, all sources answered
@@ -43,6 +45,18 @@ SIGHT_TAGS = (
     ("tourism:museum", "tourism:gallery"),
 )
 RESTAURANT_TAGS = (("amenity:restaurant",),)
+# Hotels in a request of their own: in a city centre they alone fill the 50 places.
+ACCOMMODATION_TAGS = (("tourism:hotel",), ("tourism:hostel", "tourism:guest_house", "tourism:apartment"))
+
+
+def stars(text: str | None) -> float | None:
+    """ "4", "4S", "3.5" -> 4.0, 4.0, 3.5; None if the tag is missing or not a number from 1 to 5."""
+    digits = "".join(char for char in (text or "").replace(",", ".") if char.isdigit() or char == ".")
+    try:
+        value = float(digits)
+    except ValueError:
+        return None
+    return value if 1 <= value <= 5 else None
 
 
 def distance_m(lat1: float, lon1: float, lat2: float, lon2: float) -> int:
@@ -96,7 +110,8 @@ class PlaceSearch:
         cached = self._cache.get(key)
         if cached and self._clock() - cached[0] < self._cache_seconds:
             return cached[1]
-        answer = await (self._sights(request) if request.kind == "sights" else self._restaurants(request))
+        steps = {"sights": self._sights, "restaurants": self._restaurants, "accommodation": self._accommodation}
+        answer = await steps[request.kind](request)
         # Only complete answers are kept; a failed source is asked again next time.
         if answer["status"] in ("success", "no_results"):
             self._cache[key] = (self._clock(), answer)
@@ -141,6 +156,8 @@ class PlaceSearch:
             "cuisine": [part.strip().replace("_", " ") for part in tags.get("cuisine", "").split(";") if part.strip()],
             # Sights only: number of Wikipedia language editions with an article.
             "popularity": None,
+            # Accommodation only: the stars someone wrote down (1 to 5), else None.
+            "stars": stars(tags.get("stars")) if kind == "accommodation" else None,
             "sources": ["openstreetmap"],
         }
 
@@ -230,6 +247,27 @@ class PlaceSearch:
                 entry for entry in places
                 if wanted in entry["name"].lower() or any(wanted in kind.lower() for kind in entry["cuisine"])
             ]
+        places.sort(key=lambda entry: entry["distance_m"])
+        return result(request, places[:request.limit], errors)
+
+    # -- accommodation -------------------------------------------------------
+
+    async def _accommodation(self, request: SearchRequest) -> dict:
+        """Hotels, hostels, guest houses and apartments, nearest first. No prices: none of the sources has them."""
+        errors: list[dict] = []
+        # One kind only: all 50 places of the request are of that kind.
+        groups = ((f"tourism:{request.category}",),) if request.category else ACCOMMODATION_TAGS
+        try:
+            nearby = await self._nearby(request, groups)
+        except SourceError as error:
+            logger.warning("Places: %s failed (%s)", error.source, error.code)
+            return result(request, [], [_error(error)], failed=True)
+        tags: dict = {}
+        try:
+            tags = await self.osm.tags([place.key for place in nearby])
+        except SourceError as error:
+            errors.append(_error(error))
+        places = [self._base(request, place, tags.get(place.key, {}), "accommodation") for place in nearby]
         places.sort(key=lambda entry: entry["distance_m"])
         return result(request, places[:request.limit], errors)
 

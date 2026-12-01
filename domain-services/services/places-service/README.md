@@ -24,6 +24,7 @@ Restaurants brauchen nur die ersten beiden Quellen. Eine Suche dauert mit allen 
 
 - **Sehenswürdigkeiten** sind nach Bekanntheit sortiert. „Bekannt“ heißt: in vielen Wikipedia-Sprachen beschrieben (`popularity`). Das Castelo de São Jorge hat 30, ein kleines Museum 4.
 - **Restaurants** sind nach Entfernung sortiert. **Bewertungen gibt es nicht.** Der Service sagt deshalb nie „gut“ oder „am besten“.
+- **Unterkünfte** (Hotels, Hostels, Pensionen, Apartments) sind nach Entfernung sortiert. **Zimmerpreise und freie Zimmer gibt es nicht.** `stars` ist bei etwa einem Fünftel eingetragen, eine Website bei gut der Hälfte.
 - **Öffnungszeiten** stehen in der Schreibweise von OpenStreetMap (`Tu-Su 10:00-18:00`) und fehlen bei etwa zwei Dritteln der Orte.
 - **Eintritt:** `fee` sagt, ob es etwas kostet, `charge` nennt den Betrag, wenn ihn jemand eingetragen hat. Beides fehlt oft.
 - Photon liefert die 50 nächsten Orte je Anfrage. In einer dichten Innenstadt ist das ein Umkreis von wenigen hundert Metern, kein Überblick über die ganze Stadt.
@@ -49,14 +50,15 @@ Mit `docker compose up` startet der Service zusammen mit allen anderen (Port 810
 
 | Feld | Pflicht | Bedeutung |
 | --- | --- | --- |
-| `kind` | ja | `sights` oder `restaurants` |
+| `kind` | ja | `sights`, `restaurants` oder `accommodation` |
 | `center` | ja | `{"latitude", "longitude"}` |
-| `radius_km` | nein | Standard 3 (Sehenswürdigkeiten) oder 1 (Restaurants), höchstens 20 |
+| `radius_km` | nein | Standard 3 (Sehenswürdigkeiten), 1 (Restaurants) oder 1,5 (Unterkünfte), höchstens 20 |
 | `limit` | nein | Standard 8, höchstens 20 |
 | `language` | nein | `de` (Standard) oder `en`; gibt es keinen Artikel in der Sprache, kommt der englische |
 | `cuisine` | nein | nur Restaurants, z. B. `italian`; passt auf Küche oder Namen |
+| `category` | nein | nur Unterkünfte: `hotel`, `hostel`, `guest_house` oder `apartment`; ohne Angabe alle Arten |
 
-Ein Ort in der Antwort hat `id`, `kind` (`sight` oder `restaurant`), `name`, `category`, `coordinates`, `distance_m`, `address`, `description`, `image_url`, `wikipedia_url`, `website`, `phone`, `opening_hours`, `fee`, `charge`, `cuisine`, `popularity` und `sources`. Alles außer `id`, `kind`, `name`, `coordinates` und `distance_m` kann `null` sein.
+Ein Ort in der Antwort hat `id`, `kind` (`sight`, `restaurant` oder `accommodation`), `name`, `category`, `coordinates`, `distance_m`, `address`, `description`, `image_url`, `wikipedia_url`, `website`, `phone`, `opening_hours`, `fee`, `charge`, `cuisine`, `popularity`, `stars` und `sources`. Alles außer `id`, `kind`, `name`, `coordinates` und `distance_m` kann `null` sein.
 
 | `status` | Bedeutung |
 | --- | --- |

@@ -40,7 +40,18 @@ PHOTON_RESTAURANTS = {"features": [
     feature("N", 202, "la vita e bella", 38.7110, -9.1380, "amenity", "restaurant"),
     feature("N", 203, "Aqui há Peixe", 38.7120, -9.1420, "amenity", "restaurant"),
 ]}
+PHOTON_HOTELS = {"features": [
+    feature("N", 301, "Hotel do Chiado", 38.7108, -9.1392, "tourism", "hotel", street="Rua Nova do Almada", housenumber="114"),
+    feature("W", 302, "Pestana Rua Augusta", 38.7102, -9.1370, "tourism", "hotel"),
+]}
+PHOTON_OTHER_STAYS = {"features": [
+    feature("N", 303, "Lisbon Lounge Hostel", 38.7105, -9.1375, "tourism", "hostel"),
+    feature("N", 304, "Artbeat Rooms", 38.7130, -9.1400, "tourism", "guest_house"),
+]}
 OSM_NODES = {"elements": [
+    {"type": "node", "id": 301, "tags": {"tourism": "hotel", "stars": "4", "phone": "+351 213 256 100"}},
+    {"type": "node", "id": 303, "tags": {"tourism": "hostel", "website": "https://example.org/lounge"}},
+    {"type": "node", "id": 304, "tags": {"tourism": "guest_house", "stars": "viele"}},
     {"type": "node", "id": 103, "tags": {"tourism": "viewpoint"}},
     {"type": "node", "id": 104, "tags": {"tourism": "museum", "wikidata": "Q3", "fee": "yes", "charge": "5 EUR",
                                          "opening_hours": "Tu-Su 10:00-18:00", "website": "https://www.museudofado.pt/"}},
@@ -52,6 +63,7 @@ OSM_NODES = {"elements": [
                                          "addr:housenumber": "18A", "addr:city": "Lisboa"}},
 ]}
 OSM_WAYS = {"elements": [
+    {"type": "way", "id": 302, "tags": {"tourism": "hotel", "stars": "4S", "website": "https://example.org/pestana"}},
     {"type": "way", "id": 101, "tags": {"tourism": "attraction", "wikidata": "Q1"}},
     {"type": "way", "id": 102, "tags": {"tourism": "attraction", "wikidata": "Q2", "fee": "yes",
                                         "opening_hours": "Mo-Su 09:00-21:00"}},
@@ -107,6 +119,12 @@ class FakeTransport:
             tags = query["osm_tag"]
             if "amenity:restaurant" in tags:
                 return PHOTON_RESTAURANTS
+            if "tourism:hotel" in tags:
+                return PHOTON_HOTELS
+            if "tourism:hostel" in tags:
+                return PHOTON_OTHER_STAYS
+            if "tourism:apartment" in tags:
+                return {"features": []}
             return PHOTON_MUSEUMS if "tourism:museum" in tags else PHOTON_ATTRACTIONS
         if "openstreetmap.org" in url:
             self._check("openstreetmap", url)

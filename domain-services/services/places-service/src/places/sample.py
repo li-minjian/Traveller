@@ -27,6 +27,16 @@ _RESTAURANTS = (
     ("Beispiel-Grill", "restaurant", 0.004, 0.003, {"cuisine": ["steak house"]}),
     ("Café Beispiel", "restaurant", -0.004, 0.004, {"cuisine": []}),
 )
+_ACCOMMODATION = (
+    ("Hotel Beispiel", "hotel", 0.001, -0.001, {"stars": 4.0, "phone": "+00 000 000 001"}),
+    ("Beispiel-Hostel", "hostel", -0.001, 0.002, {}),
+    ("Pension Beispiel", "guest_house", 0.003, 0.001, {"stars": 2.0}),
+    ("Beispiel-Apartments", "apartment", -0.003, -0.002, {}),
+    ("Grand Hotel Beispiel", "hotel", 0.005, 0.004, {"stars": 5.0}),
+    ("Hotel am Beispielplatz", "hotel", -0.005, 0.005, {"stars": 3.0}),
+)
+_SAMPLES = {"sights": _SIGHTS, "restaurants": _RESTAURANTS, "accommodation": _ACCOMMODATION}
+_KIND = {"sights": "sight", "restaurants": "restaurant", "accommodation": "accommodation"}
 
 
 class SampleSearch:
@@ -35,12 +45,12 @@ class SampleSearch:
     async def search(self, request: SearchRequest) -> dict:
         sights = request.kind == "sights"
         places = []
-        for index, (name, category, north, east, extras) in enumerate(_SIGHTS if sights else _RESTAURANTS, start=1):
+        for index, (name, category, north, east, extras) in enumerate(_SAMPLES[request.kind], start=1):
             latitude, longitude = round(request.latitude + north, 6), round(request.longitude + east, 6)
             slug = name.lower().replace(" ", "-")
             places.append({
                 "id": f"sample-{request.kind}-{index}",
-                "kind": "sight" if sights else "restaurant",
+                "kind": _KIND[request.kind],
                 "name": name,
                 "category": category,
                 "coordinates": {"latitude": latitude, "longitude": longitude},
@@ -56,6 +66,7 @@ class SampleSearch:
                 "charge": None,
                 "cuisine": [],
                 "popularity": None,
+                "stars": None,
                 "sources": ["sample"],
                 **extras,
             })
@@ -65,6 +76,8 @@ class SampleSearch:
                 entry for entry in places
                 if wanted in entry["name"].lower() or any(wanted in kind for kind in entry["cuisine"])
             ]
+        if request.category:
+            places = [entry for entry in places if entry["category"] == request.category]
         if sights:
             places.sort(key=lambda entry: (-(entry["popularity"] or 0), entry["distance_m"]))
         else:

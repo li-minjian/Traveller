@@ -128,6 +128,58 @@ class RestaurantTests(unittest.TestCase):
         self.assertEqual(run(make(FakeTransport()), kind="restaurants", cuisine="thai")["status"], "no_results")
 
 
+class AccommodationTests(unittest.TestCase):
+    def test_nearest_first_with_stars_and_contact_but_no_price(self):
+        transport = FakeTransport()
+        answer = run(make(transport), kind="accommodation")
+        self.assertEqual(answer["status"], "success")
+        self.assertEqual([place["name"] for place in answer["places"]],
+                         ["Pestana Rua Augusta", "Lisbon Lounge Hostel", "Hotel do Chiado", "Artbeat Rooms"])
+        pestana, hostel, chiado, rooms = answer["places"]
+        self.assertTrue(all(place["kind"] == "accommodation" for place in answer["places"]))
+        self.assertEqual([place["category"] for place in answer["places"]], ["hotel", "hostel", "hotel", "guest_house"])
+        # "4S" (superior) counts as four stars; a text that is no number is no star rating.
+        self.assertEqual((pestana["stars"], chiado["stars"], hostel["stars"], rooms["stars"]), (4.0, 4.0, None, None))
+        self.assertEqual((pestana["website"], chiado["phone"]), ("https://example.org/pestana", "+351 213 256 100"))
+        self.assertEqual(chiado["address"], "Rua Nova do Almada 114, Lisboa")
+        # No source knows room prices: the answer has no price field at all.
+        self.assertFalse(any("price" in key for place in answer["places"] for key in place))
+        # Hotels and the other kinds are two requests, because each is cut at 50 places.
+        self.assertEqual(transport.count("photon"), 2)
+        self.assertEqual((transport.count("wikidata"), transport.count("wikipedia")), (0, 0))
+
+    def test_one_kind_of_accommodation_is_one_request_for_that_kind(self):
+        transport = FakeTransport()
+        answer = run(make(transport), kind="accommodation", category="hotel")
+        self.assertEqual([place["name"] for place in answer["places"]], ["Pestana Rua Augusta", "Hotel do Chiado"])
+        photon = [query for url, query in transport.calls if "photon" in url]
+        self.assertEqual([query["osm_tag"] for query in photon], [["tourism:hotel"]])
+        # Asking for another kind is another answer, not the cached one.
+        search = make(transport)
+        self.assertEqual(len(run(search, kind="accommodation", category="hotel")["places"]), 2)
+        self.assertEqual(run(search, kind="accommodation", category="apartment")["status"], "no_results")
+        self.assertEqual(len(run(search, kind="accommodation")["places"]), 4)
+
+    def test_an_unknown_kind_of_accommodation_is_invalid(self):
+        with self.assertRaises(RequestInvalid) as raised:
+            parse_request({"kind": "accommodation", "center": LISBON, "category": "castle"})
+        self.assertEqual(list(raised.exception.fields), ["category"])
+        # For sights and restaurants the field means nothing and is dropped.
+        self.assertIsNone(parse_request({"kind": "sights", "center": LISBON, "category": "hotel"}).category)
+
+    def test_stars_are_only_given_for_accommodation(self):
+        self.assertTrue(all(place["stars"] is None for place in run(make(FakeTransport()), kind="restaurants")["places"]))
+
+    def test_without_photon_the_service_is_unavailable(self):
+        self.assertEqual(run(make(FakeTransport(down={"photon"})), kind="accommodation")["status"], "unavailable")
+
+    def test_without_the_tags_the_list_is_partial(self):
+        answer = run(make(FakeTransport(down={"openstreetmap"})), kind="accommodation")
+        self.assertEqual(answer["status"], "partial")
+        self.assertEqual(len(answer["places"]), 4)
+        self.assertTrue(all(place["stars"] is None and place["website"] is None for place in answer["places"]))
+
+
 class CacheTests(unittest.TestCase):
     def test_the_same_request_is_answered_from_memory(self):
         transport, now = FakeTransport(), [0.0]
@@ -159,6 +211,14 @@ class SampleTests(unittest.TestCase):
         self.assertTrue(all(place["sources"] == ["sample"] for place in first["places"]))
         restaurants = run(SampleSearch(), kind="restaurants", cuisine="italian")
         self.assertEqual([place["name"] for place in restaurants["places"]], ["Trattoria Beispiel"])
+        stays = run(SampleSearch(), kind="accommodation", limit=3)
+        self.assertEqual([(place["name"], place["category"], place["stars"]) for place in stays["places"]],
+                         [("Hotel Beispiel", "hotel", 4.0), ("Beispiel-Hostel", "hostel", None),
+                          ("Pension Beispiel", "guest_house", 2.0)])
+        self.assertTrue(all(place["kind"] == "accommodation" for place in stays["places"]))
+        hotels = run(SampleSearch(), kind="accommodation", category="hotel")
+        self.assertEqual([place["name"] for place in hotels["places"]],
+                         ["Hotel Beispiel", "Grand Hotel Beispiel", "Hotel am Beispielplatz"])
 
 
 class HandleSearchTests(unittest.TestCase):
