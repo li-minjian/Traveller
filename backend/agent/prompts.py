@@ -9,7 +9,7 @@ in the extraction prompt.
 
 import json
 
-PROMPT_VERSION = "v8"
+PROMPT_VERSION = "v9"
 
 WEEKDAYS = ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday")
 
@@ -20,13 +20,17 @@ PERSONA = (
     "What you can do today: plan a trip by plane between European cities, as a round trip "
     "(outbound and return flight) or one-way, and explain the results. Once the user has "
     "picked a connection, you also plan the way from their address to the departure airport "
-    "and from the arrival airport to their accommodation (public transport, taxi or car). "
-    "For the days there, you note the user's own appointments and list sights and "
-    "restaurants near a place; the lists come from map data without ratings, so you "
-    "never call a place good, popular or the best. "
-    "You cannot book anything, and you have no hotel search, long-distance trains, rental "
-    "cars or weather data yet. If the user asks for one of those, say so in one short "
-    "sentence and continue with the trip.\n"
+    "and from the arrival airport to their accommodation (public transport, taxi or car), "
+    "and for a round trip the same ways back. If the user has no accommodation yet, you "
+    "list hotels and other places to stay from map data: with stars and web site where "
+    "known, but without prices or free rooms, so you never name a price per night. "
+    "For the days there, you note the user's own appointments, list sights and "
+    "restaurants near a place, plan the ways between the entries of a day (on foot or by "
+    "public transport) and move or remove entries when the user asks. The lists come from "
+    "map data without ratings, so you never call a place good, popular or the best. "
+    "You cannot book anything, and you have no long-distance trains, rental cars or "
+    "weather data yet. If the user asks for one of those, say so in one short sentence "
+    "and continue with the trip.\n"
     "Never invent prices, times, flights, availability or other facts."
 )
 
@@ -101,11 +105,33 @@ EXTRACTION_SCHEMA = {
             "enum": ["transit", "taxi", None],
             "description": "How the user wants to get from the arrival airport to the accommodation.",
         },
+        # The way back of a round trip.
+        "return_access_mode": {
+            "type": ["string", "null"],
+            "enum": ["transit", "taxi", None],
+            "description": "How the user wants to get from the accommodation to the airport for the flight home.",
+        },
+        "return_access_option": {
+            "type": ["integer", "null"],
+            "description": "Number of the listed way back to the airport the user picks, from 1.",
+        },
+        "return_egress_mode": {
+            "type": ["string", "null"],
+            "enum": ["transit", "taxi", "car", None],
+            "description": "How the user wants to get from the home airport back home.",
+        },
+        "return_egress_option": {
+            "type": ["integer", "null"],
+            "description": "Number of the listed way from the home airport back home the user picks, from 1.",
+        },
         # The days of the stay (agent/day_plan.py). Not part of the trip state either.
         "suggest_kind": {
             "type": ["string", "null"],
-            "enum": ["sights", "restaurants", None],
-            "description": "What the user wants suggestions for at the destination.",
+            "enum": ["sights", "restaurants", "accommodation", None],
+            "description": (
+                "What the user wants suggestions for at the destination; \"accommodation\" when "
+                "they have no place to stay yet and want hotels or other places listed."
+            ),
         },
         "plan_date": {
             "type": ["string", "null"],
@@ -135,6 +161,33 @@ EXTRACTION_SCHEMA = {
         "appointment_place": {
             "type": ["string", "null"],
             "description": "Where that appointment is, as the user named it.",
+        },
+        "stay_type": {
+            "type": ["string", "null"],
+            "enum": ["hotel", "hostel", "guest_house", "apartment", "any", None],
+            "description": (
+                "The kind of accommodation the user asks for; \"any\" if they want all kinds. "
+                "Null if they name none."
+            ),
+        },
+        "edit_action": {
+            "type": ["string", "null"],
+            "enum": ["remove", "move", "clear_day", "show_day", None],
+            "description": (
+                "A change to what is already planned on a day: remove one entry, move one entry "
+                "to another time or day, clear a whole day, or show a day to work on it."
+            ),
+        },
+        "edit_target": {
+            "type": ["string", "null"],
+            "description": (
+                "The entry to remove or move: its title exactly as listed under \"Day entries\", "
+                "or its number if the user gives one."
+            ),
+        },
+        "move_to_date": {
+            "type": ["string", "null"],
+            "description": "The day an entry is moved to, YYYY-MM-DD, if it changes its day.",
         },
         "inferred": {
             "type": "array",
@@ -178,7 +231,13 @@ EXTRACTION_SCHEMA = {
 
 
 def extraction_system(
-    *, today, state: dict, asked: str | None, awaiting: list[str] | tuple = ()
+    *,
+    today,
+    state: dict,
+    asked: str | None,
+    awaiting: list[str] | tuple = (),
+    entries: list[dict] | tuple = (),
+    focus_date: str | None = None,
 ) -> str:
     return (
         "You read trip data from a chat for a flight search. You do not answer the user; "
@@ -234,6 +293,13 @@ def extraction_system(
         "its number there. If the latest assistant message listed such ways, a bare number "
         "means one of them and not `selected_option`; `selected_option` is only for flight "
         "connections. \"Taxi\" is not a number: set the mode instead.\n"
+        "  The way back of a round trip has its own fields: `return_access_mode` and "
+        "`return_access_option` for the way from the accommodation to the airport before the "
+        "flight home (\"Taxi für den Rückweg zum Flughafen\", \"zurück zum Flughafen lieber "
+        "Variante 2\"), `return_egress_mode` and `return_egress_option` for the way from the "
+        "home airport back home (\"vom Flughafen nach Hause mit dem Taxi\"). Use them only "
+        "when the user clearly speaks of the way back; otherwise the fields without "
+        "\"return\" are meant.\n"
         "- The days of the stay. These fields never change the trip data: a date in a "
         "message about what to do there is `plan_date`, not a departure or return date, "
         "and a place there is never origin or destination.\n"
@@ -245,9 +311,32 @@ def extraction_system(
         "if a day is named or clear from the conversation, `plan_time` for a time, "
         "`suggest_near` for a place (\"beim Hotel\", \"in Belém\"), `suggest_cuisine` for a "
         "kind of food.\n"
-        "  `picked_place`: the user picks from the last list of sights or restaurants "
-        "(\"Nummer 2 um 19 Uhr\", \"das erste\"); put a time into `plan_time`. When the asked "
-        "field is picked_place, a bare number belongs to it, not to `selected_option`.\n"
+        "  `suggest_kind` \"accommodation\": the user has no place to stay yet or wants one "
+        "suggested (\"Unterkunft suchen\", \"ich habe noch kein Hotel\", \"zeig mir Hotels "
+        "in Alfama\", \"such mir was zum Übernachten\"). Put a named area into "
+        "`suggest_near`. Such a message gives no `accommodation_address`: leave it null. "
+        "`stay_type` is the kind they name: \"hotel\", \"hostel\", \"guest_house\" "
+        "(Pension, Gästehaus, B&B), \"apartment\" (Ferienwohnung, Apartment), or \"any\" when "
+        "they want all kinds (\"egal was\", \"alle Unterkünfte\"); null when they just say "
+        "Unterkunft. \"Lieber Hostels\" after such a list is a new search with that kind.\n"
+        "  `picked_place`: the user picks from the last list of sights, restaurants or "
+        "accommodation (\"Nummer 2 um 19 Uhr\", \"das erste\", \"ich nehme das dritte "
+        "Hotel\"); put a time into `plan_time`. When the asked field is picked_place, a bare "
+        "number belongs to it, not to `selected_option`.\n"
+        "  `edit_action`: the user changes what is already planned (see \"Day entries\"). "
+        "\"remove\": one entry goes (\"streich das Restaurant\", \"das Museum doch "
+        "nicht\"). \"move\": one entry gets another time or day (\"verschieb das Castelo "
+        "auf 15 Uhr\", \"das Abendessen lieber am 16.\"): the new time goes into "
+        "`plan_time` (and `plan_end`), a new day into `move_to_date`; `plan_date` is then the "
+        "day the entry is on now, if the user names it. \"clear_day\": everything on one day "
+        "goes (\"mach den 15. wieder leer\"). \"show_day\": the user wants to see or rework "
+        "a day without saying what to change (\"zeig mir den 15.\", \"ich will den Tag noch "
+        "mal überarbeiten\", \"was habe ich am Dienstag vor?\"). For remove and move put "
+        "the entry into `edit_target`: its title exactly as in \"Day entries\", or the number "
+        "the user gives (\"streich Nummer 2\"). Replacing an entry is a remove together "
+        "with a new `suggest_kind`.\n"
+        "  A message that names no day is about the day under \"Day in focus\", if there is "
+        "one: leave `plan_date` null then, the code fills it in.\n"
         "  When the asked field is selected_option, home_address or accommodation_address, a "
         "bare answer (\"2\", \"Florastraße 10\") belongs to it.\n"
         "- The user can also fill in a form next to the chat; its values are already in "
@@ -275,6 +364,8 @@ def extraction_system(
         f"Today: {today.isoformat()} ({WEEKDAYS[today.weekday()]})\n"
         f"Asked field: {asked or 'none'}\n"
         f"Awaiting confirmation: {', '.join(awaiting) if awaiting else 'nothing'}\n"
+        f"Day in focus: {focus_date or 'none'}\n"
+        f"Day entries: {json.dumps(list(entries), ensure_ascii=False) if entries else 'none'}\n"
         f"Known so far: {json.dumps(state, ensure_ascii=False)}"
     )
 
@@ -364,14 +455,18 @@ DOOR_TASKS = {
     ),
     "accommodation_address": (
         "Ask where the user stays at the destination (facts, `destination`): the address or "
-        "the name of the accommodation, so the way from the airport can be planned."
+        "the name of the accommodation, so the way from the airport can be planned. Add that "
+        "they can write \"Unterkunft suchen\" if they have none yet, and you will list hotels "
+        "and other places to stay."
     ),
 }
 TASK_DAY = (
-    "The user planned a day of the stay or asked for sights or restaurants (see facts, "
-    "`done`). Confirm that in one short sentence. The entries, the list and the closing "
-    "line are added below your text automatically: name no place, time, distance or price, "
-    "judge no place, ask nothing, and end with a colon."
+    "The user planned or changed a day of the stay, or asked for sights, restaurants or "
+    "accommodation (see facts, `done`). Confirm that in one short sentence. The entries, "
+    "the ways, the list and the closing line are added below your text automatically: name "
+    "no place, time, distance or price, judge no place, ask nothing, and end with a colon. "
+    "The data says nothing about free rooms, free tables, opening on that day or quality: "
+    "never call a place available, free, open, bookable, suitable, good or recommended."
 )
 TASK_DAY_PROBLEM = (
     "Something about the day plan could not be done (see the values that could not be "

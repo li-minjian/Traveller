@@ -16,9 +16,15 @@ class PlanningSession(models.Model):
     # "transit", "taxi" or "car". Read and written via planning.itinerary.
     access_mode = models.CharField(max_length=10, default="transit")
     egress_mode = models.CharField(max_length=10, default="transit")
+    # The same for the way back: accommodation -> airport, airport -> home.
+    return_access_mode = models.CharField(max_length=10, default="transit")
+    return_egress_mode = models.CharField(max_length=10, default="transit")
     # The ways the user can choose from for the chosen flight and addresses:
-    # {"access": [route, …], "egress": [route, …]}, routes as in planning.itinerary.
+    # {"access": [route, …], "egress": [route, …], …}, routes as in planning.itinerary.
     way_options = models.JSONField(default=dict, blank=True)
+    # The ways between the entries of a day at the destination:
+    # {"2026-12-14": [way, …]}, see planning.itinerary.
+    day_ways = models.JSONField(default=dict, blank=True)
 
     class Meta:
         ordering = ["-created_at"]
@@ -45,6 +51,9 @@ class Place(models.Model):
     latitude = models.FloatField()
     longitude = models.FloatField()
     data_source = models.CharField(max_length=30, blank=True)
+    # An accommodation picked from a list: what the Places Service knows about
+    # it (name, kind, stars, web site, phone). Empty for a typed address.
+    info = models.JSONField(default=dict, blank=True)
 
     class Meta:
         constraints = [
@@ -56,9 +65,10 @@ class Place(models.Model):
 
 
 class Route(models.Model):
-    """One way of the trip: to the airport, the flight, on to the accommodation.
+    """One way of the trip: to the airport, the flight, on to the accommodation,
+    and the same back.
 
-    A route consists of legs. The ways to and from the airport depend on the
+    A route consists of legs. The ways to and from the airport depend on their
     flight; when the flight changes they are marked stale and planned again.
     """
 
@@ -66,14 +76,16 @@ class Route(models.Model):
         ACCESS = "access"  # home -> departure airport
         MAIN = "main"  # the chosen connection
         EGRESS = "egress"  # arrival airport -> accommodation
+        RETURN_ACCESS = "return_access"  # accommodation -> airport, for the flight back
         RETURN = "return"  # the flight back of a round trip
+        RETURN_EGRESS = "return_egress"  # home airport -> home
 
     class State(models.TextChoices):
         CHOSEN = "chosen"
         STALE = "stale"
 
     session = models.ForeignKey(PlanningSession, on_delete=models.CASCADE, related_name="routes")
-    kind = models.CharField(max_length=10, choices=Kind.choices)
+    kind = models.CharField(max_length=20, choices=Kind.choices)
     state = models.CharField(max_length=10, choices=State.choices, default=State.CHOSEN)
     depends_on = models.ForeignKey(
         "self", null=True, blank=True, on_delete=models.CASCADE, related_name="dependents"

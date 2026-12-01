@@ -6,6 +6,11 @@ further, one question at a time:
     which connection?  →  where do you start?  →  way to the airport
                        →  where do you stay?   →  way to the accommodation
 
+For a round trip the same two addresses also give the way back: from the
+accommodation to the airport in time for the flight home, and from the home
+airport back home. Instead of an address the user can pick an accommodation
+from a list the agent offered (agent/day_plan.py).
+
 The code decides which step is next and plans the ways; the LLM only reads
 the answers (`extras`) and writes one sentence around the result. Times,
 prices and addresses in the reply come from `texts`, i.e. straight from the
@@ -20,7 +25,20 @@ from dataclasses import dataclass, field
 
 from agent import local_info, prompts, texts
 from agent.planner_client import PlannerUnavailable
-from planning.itinerary import ACCESS, ACCOMMODATION, EGRESS, HOME, MAIN, MODES, RETURN, Itinerary, local_route
+from planning.itinerary import (
+    ACCESS,
+    ACCOMMODATION,
+    EGRESS,
+    HOME,
+    MAIN,
+    MODES,
+    RETURN,
+    RETURN_ACCESS,
+    RETURN_EGRESS,
+    WAYS,
+    Itinerary,
+    local_route,
+)
 
 # An address further away than this from its airport is a wrong match of the
 # address search (or a misunderstanding), not a way to plan.
@@ -30,9 +48,19 @@ SELECTED, HOME_ADDRESS, ACCOMMODATION_ADDRESS = (
     "selected_option", "home_address", "accommodation_address",
 )
 _ADDRESS_OF = {HOME: HOME_ADDRESS, ACCOMMODATION: ACCOMMODATION_ADDRESS}
-_ROLE_OF = {ACCESS: HOME, EGRESS: ACCOMMODATION}
-# Arriving by one's own car at the destination makes no sense.
-_ALLOWED_MODES = {ACCESS: MODES, EGRESS: ("transit", "taxi")}
+# One's own car is only at home, not at the destination.
+_ALLOWED_MODES = {
+    ACCESS: MODES, EGRESS: ("transit", "taxi"), RETURN_ACCESS: ("transit", "taxi"), RETURN_EGRESS: MODES,
+}
+# The ways each address gives, in the order they are reported.
+_WAYS_OF = {HOME: (ACCESS, RETURN_EGRESS), ACCOMMODATION: (EGRESS, RETURN_ACCESS)}
+# What is kept of an accommodation picked from a list.
+_STAY_INFO = ("id", "name", "category", "stars", "website", "phone", "address", "price_url")
+
+
+def city_of(kind: str, state) -> str | None:
+    """The city a way lies in: where a taxi for it would be ordered."""
+    return state.value("origin" if WAYS[kind][0] == HOME else "destination")
 
 
 @dataclass
@@ -62,7 +90,7 @@ def extras(data: dict) -> dict:
         value = data.get(name)
         if isinstance(value, str) and value.strip():
             found[name] = value.strip()[:200]
-    for kind in (ACCESS, EGRESS):
+    for kind in WAYS:
         if data.get(f"{kind}_mode") in _ALLOWED_MODES[kind]:
             found[f"{kind}_mode"] = data[f"{kind}_mode"]
         option = data.get(f"{kind}_option")
@@ -74,10 +102,9 @@ def extras(data: dict) -> dict:
 def describe(itinerary: Itinerary, state) -> dict:
     """The trip for the API, with what the agent knows about getting a taxi."""
     data = itinerary.to_dict(state.value("travelers"))
-    cities = {ACCESS: state.value("origin"), EGRESS: state.value("destination")}
     for route in data["routes"]:
         if route["mode"] == "taxi":
-            route["contacts"] = local_info.taxi_contacts(cities.get(route["kind"]))
+            route["contacts"] = local_info.taxi_contacts(city_of(route["kind"], state))
     return data
 
 
@@ -100,8 +127,12 @@ def advance(
     state,
     planner,
     selected_id: str | None = None,
+    chosen_stay: dict | None = None,
 ) -> Step | None:
     """Apply what the user said and plan what can be planned now.
+
+    `chosen_stay` is an accommodation the user picked from a list of the
+    agent: a place of the Places Service, taken with its coordinates.
 
     None if this turn has nothing to do with the way from door to door: no
     flight is chosen and the message chose none and gave no address.
@@ -120,7 +151,7 @@ def advance(
     # Another means of transport or another of the listed ways. Both use
     # what the planner already offered, if it did.
     switched = []
-    for kind in (ACCESS, EGRESS):
+    for kind in WAYS:
         if itinerary.set_mode(kind, answers.get(f"{kind}_mode")) and not itinerary.needs_planning(kind):
             if kind in itinerary.routes:
                 switched.append(kind)
@@ -137,9 +168,17 @@ def advance(
             )
 
     cities = {HOME: state.value("origin"), ACCOMMODATION: state.value("destination")}
+    if chosen_stay is not None:
+        label = ", ".join(part for part in (chosen_stay["name"], chosen_stay.get("address")) if part)
+        itinerary.set_place(
+            ACCOMMODATION, chosen_stay["name"],
+            {"label": label, **chosen_stay["coordinates"], "source": "places"},
+            info={name: chosen_stay.get(name) for name in _STAY_INFO if chosen_stay.get(name) is not None},
+        )
+        done.append(ACCOMMODATION)
     for role, name in _ADDRESS_OF.items():
         address = answers.get(name)
-        if not address:
+        if not address or (role == ACCOMMODATION and chosen_stay is not None):
             continue
         try:
             found = planner.geocode(address, cities[role])
@@ -153,10 +192,9 @@ def advance(
         done.append(role)
 
     planned = []
-    if MAIN in itinerary.routes:
-        for kind in (ACCESS, EGRESS):
-            if itinerary.needs_planning(kind) and _plan(itinerary, kind, planner, problems):
-                planned.append(kind)
+    for kind in WAYS:
+        if itinerary.needs_planning(kind) and _plan(itinerary, kind, planner, problems):
+            planned.append(kind)
 
     if not done and not planned and not switched and not problems and MAIN not in itinerary.routes:
         return None
@@ -166,19 +204,20 @@ def advance(
         details.append(
             texts.chosen_flight(main, itinerary.routes.get(RETURN), itinerary.deadline(ACCESS))
         )
-    for role, kind in ((HOME, ACCESS), (ACCOMMODATION, EGRESS)):
+    for role, kinds in _WAYS_OF.items():
         if role in done and role in itinerary.places:
             details.append(texts.place_line(role, itinerary.places[role]))
-        if kind not in planned and kind not in switched:
-            continue
-        route = itinerary.routes[kind]
-        if kind in planned and route["mode"] == "transit":
-            # Fresh from the planner: show what there is to choose from.
-            details.append(texts.way_choices(kind, itinerary.options.get(kind, []), route))
-        else:
-            details.append(texts.way(kind, route))
-        if route["mode"] == "taxi":
-            details.append(local_info.taxi_hint(cities[role]))
+        for kind in kinds:
+            if kind not in planned and kind not in switched:
+                continue
+            route = itinerary.routes[kind]
+            if kind in planned and route["mode"] == "transit":
+                # Fresh from the planner: show what there is to choose from.
+                details.append(texts.way_choices(kind, itinerary.options.get(kind, []), route))
+            else:
+                details.append(texts.way(kind, route))
+            if route["mode"] == "taxi":
+                details.append(local_info.taxi_hint(city_of(kind, state)))
 
     ask = pending(itinerary, journeys)
     question = None
@@ -220,8 +259,8 @@ def _selection(answers: dict, journeys: list[dict], selected_id, problems: dict)
 
 
 def _plan(itinerary: Itinerary, kind: str, planner, problems: dict) -> bool:
-    """Plan the way to (access) or from (egress) the airport; True if it worked."""
-    role = _ROLE_OF[kind]
+    """Plan a way to or from an airport; True if it worked."""
+    role, _, to_airport = WAYS[kind]
     place, hub = itinerary.places[role], itinerary.hub(kind)
     distance = _km(place, hub)
     if distance > MAX_KM_TO_AIRPORT:
@@ -238,7 +277,7 @@ def _plan(itinerary: Itinerary, kind: str, planner, problems: dict) -> bool:
     }
     mode = itinerary.modes[kind]
     try:
-        if kind == ACCESS:
+        if to_airport:
             route, options = planner.local_routes(
                 here, there, arrive_by=itinerary.deadline(kind), mode=mode
             )

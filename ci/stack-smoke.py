@@ -86,6 +86,75 @@ class StackSmokeTest(unittest.TestCase):
         [item] = api(itinerary, 200)["items"]
         self.assertEqual((item["kind"], item["title"]), ("restaurant", offered["places"][0]["name"]))
 
+    def test_round_trip_with_a_stay_from_a_list_and_a_day_changed_in_the_chat(self):
+        """The ways back, an accommodation picked from a list, the ways of a day, changes by chat."""
+        session = api("planning-sessions/", 201, {"title": "CI round trip"})
+        messages = f"planning-sessions/{session['id']}/messages/"
+        itinerary = f"planning-sessions/{session['id']}/itinerary/"
+        year = datetime.date.today().year + 1
+        turn = api(messages, 201, {
+            "text": f"Ich will am 20.05.{year} alleine von Berlin nach Lissabon und am 27.05.{year} zurück",
+        })
+        journey = turn["reply"]["result"]["journeys"][0]
+        api(messages, 201, {"fields": {"selected_journey": journey["id"]}})
+        api(messages, 201, {"text": "Ich wohne in der Florastraße 10 in Pankow"})
+
+        # No accommodation yet: hotels from the Places Service, without any price.
+        turn = api(messages, 201, {"text": "Unterkunft suchen"})
+        offered = turn["reply"]["suggestions"]
+        self.assertEqual((offered["kind"], offered["category"], offered["date"]), ("accommodation", "hotel", None))
+        self.assertTrue(offered["places"])
+        self.assertTrue(all(place["category"] == "hotel" for place in offered["places"]))
+        self.assertTrue(all(
+            place["price_url"].startswith("https://www.booking.com/searchresults.html?") for place in offered["places"]
+        ))
+        self.assertIn(f"checkin={year}-05-20", offered["places"][0]["price_url"])
+        self.assertNotIn("€", turn["reply"]["content"])
+        api(messages, 201, {"fields": {"picked_place": offered["places"][0]["id"]}})
+
+        trip = api(itinerary, 200)
+        self.assertEqual(
+            [route["kind"] for route in trip["routes"]],
+            ["access", "main", "egress", "return_access", "return", "return_egress"],
+        )
+        self.assertEqual(trip["places"]["accommodation"]["info"]["name"], offered["places"][0]["name"])
+        routes = {route["kind"]: route for route in trip["routes"]}
+        # In time for the flight home, and home after it lands.
+        self.assertLess(routes["return_access"]["arrival"], routes["return"]["departure"])
+        self.assertGreater(routes["return_egress"]["departure"], routes["return"]["arrival"])
+        self.assertTrue(all(route["state"] == "chosen" for route in trip["routes"]))
+
+        # A day there: an appointment, then a restaurant for the day open in the plan.
+        day = f"{year}-05-22"
+        focus = {"selected_day": day}
+        api(messages, 201, {"text": f"Am 22.05.{year} habe ich von 10 bis 18 Uhr eine Konferenz im Kongresszentrum"})
+        turn = api(messages, 201, {"text": "Welche Restaurants gibt es?", "fields": focus})
+        self.assertEqual(turn["reply"]["suggestions"]["date"], day)
+        api(messages, 201, {"text": "Nummer 1 um 19 Uhr", "fields": focus})
+        trip = api(itinerary, 200)
+        self.assertEqual([item["kind"] for item in trip["items"]], ["appointment", "restaurant"])
+        ways = trip["day_ways"][day]
+        # Accommodation -> conference -> restaurant -> accommodation.
+        self.assertEqual([way["position"] for way in ways], [0, 1, None])
+        self.assertEqual(ways[0]["from"], offered["places"][0]["name"])
+        self.assertTrue(all(leg["geometry"] for way in ways for leg in way["legs"]))
+        self.assertTrue(all(way["mode"] in ("walk", "transit") for way in ways))
+
+        # Changes go through the chat: move, remove, clear.
+        turn = api(messages, 201, {"text": "Verschieb das Restaurant auf 20 Uhr", "fields": focus})
+        self.assertIn("Verschoben:", turn["reply"]["content"])
+        self.assertEqual(api(itinerary, 200)["items"][1]["start"], "20:00")
+        turn = api(messages, 201, {"text": "Streich das Restaurant", "fields": focus})
+        self.assertIn("Gestrichen:", turn["reply"]["content"])
+        trip = api(itinerary, 200)
+        self.assertEqual([item["kind"] for item in trip["items"]], ["appointment"])
+        self.assertEqual(len(trip["day_ways"][day]), 2)
+        api(messages, 201, {"text": "Mach den Tag wieder leer", "fields": focus})
+        trip = api(itinerary, 200)
+        self.assertEqual((trip["items"], trip["day_ways"]), ([], {}))
+        # The flights and the four ways are untouched by all of that.
+        self.assertEqual(len(trip["routes"]), 6)
+
 
 if __name__ == "__main__":
     unittest.main()

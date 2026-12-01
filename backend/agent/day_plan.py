@@ -1,4 +1,5 @@
-"""Planning the days of the stay: own appointments, sights, restaurants.
+"""Planning the days of the stay: own appointments, sights, restaurants, and
+the search for an accommodation.
 
 Once a connection is chosen, the user can fill the days at the destination:
 
@@ -8,29 +9,59 @@ Once a connection is chosen, the user can fill the days at the destination:
         -> a list of restaurants near the last entry of the day
     "Nummer 2 um 19 Uhr"  (or a click on a card)
         -> that restaurant becomes an entry of the day
+    "Verschieb das Restaurant auf 20 Uhr" / "Streich das Castelo" / "Mach den 15. leer"
+        -> the entry is moved or removed; nothing is changed in the plan by hand
+    "Zeig mir den 15.12." / "Ich will den Tag noch einmal überarbeiten"
+        -> the entries of that day, numbered, and how to change them
+    "Ich habe noch keine Unterkunft, zeig mir Hotels in Alfama"
+        -> a list of accommodation; a pick becomes the accommodation of the trip
+           (agent/door_to_door.py plans the ways from and to the airport)
 
 The code decides what is searched, where and for which day, and writes every
 name, distance and opening hour into the answer. The LLM only reads what the
 user wants (`extras`) and writes one sentence around it. Places come from the
 Journey Planner (POST /place-search) and are never invented: there are no
-ratings in the data, so the agent never calls a place "good" or "the best".
+ratings and no room prices in the data, so the agent never calls a place
+"good" or "the best" and never names a price per night.
+
+The ways between the entries of a day are planned in agent/day_ways.py; this
+module only says which days changed (`DayStep.dates`).
 """
 
 import datetime
+import math
 import re
+import unicodedata
 from dataclasses import dataclass, field
 
-from agent import texts
+from agent import local_info, texts
 from agent.planner_client import PlannerUnavailable
-from planning.itinerary import ACCOMMODATION, MAIN, RETURN, Itinerary
+from planning.itinerary import ACCOMMODATION, EGRESS, MAIN, RETURN, RETURN_ACCESS, Itinerary, shift
 
-KINDS = ("sights", "restaurants")
+KINDS = ("sights", "restaurants", "accommodation")
+STAYS = "accommodation"
+EDITS = ("remove", "move", "clear_day", "show_day")
+#: Kinds of accommodation the user can ask for; "any" means all of them.
+STAY_TYPES = ("hotel", "hostel", "guest_house", "apartment", "any")
+#: Without a wish the list shows hotels: in a city centre the nearest places
+#: of all kinds are mostly hostels, which is rarely what "a place to stay" means.
+DEFAULT_STAY_TYPE = "hotel"
 #: How many places one list offers.
 LIST_LENGTH = 6
 #: A visit or a meal is planned for this long unless the user says otherwise.
 DEFAULT_MINUTES = 90
+#: A place for a day of the stay lies at most this far from the destination.
+#: Further away it is a wrong match of the address search: a café of the same
+#: name in another city would otherwise get a "way" of several hours by train.
+MAX_KM_FROM_DESTINATION = 80
 _TIME = re.compile(r"^([01]?\d|2[0-3]):([0-5]\d)$")
 _HOTEL = re.compile(r"\b(hotel|unterkunft|hostel|ferienwohnung|apartment|accommodation)\b", re.IGNORECASE)
+# Words that mean a kind of entry instead of a name: "streich das Restaurant".
+_KIND_WORDS = {
+    "restaurant": ("restaurant", "essen", "abendessen", "mittagessen", "dinner", "lunch"),
+    "appointment": ("termin", "appointment"),
+    "sight": ("sehenswürdigkeit", "sehenswuerdigkeit", "besichtigung", "sight"),
+}
 
 
 @dataclass
@@ -46,6 +77,12 @@ class DayStep:
     problems: dict[str, str] = field(default_factory=dict)
     #: A new list of places for the chat, or None.
     suggestions: dict | None = None
+    #: The days whose entries changed or were shown: their ways are reported.
+    dates: list[str] = field(default_factory=list)
+
+    def touch(self, date: str) -> None:
+        if date not in self.dates:
+            self.dates.append(date)
 
 
 def extras(data: dict) -> dict:
@@ -53,21 +90,28 @@ def extras(data: dict) -> dict:
     found: dict = {}
     if data.get("suggest_kind") in KINDS:
         found["suggest_kind"] = data["suggest_kind"]
-    try:
-        found["plan_date"] = datetime.date.fromisoformat(str(data.get("plan_date"))).isoformat()
-    except ValueError:
-        pass
+    for name in ("plan_date", "move_to_date"):
+        try:
+            found[name] = datetime.date.fromisoformat(str(data.get(name))).isoformat()
+        except ValueError:
+            pass
     for name in ("plan_time", "plan_end"):
         clock = _clock(data.get(name))
         if clock:
             found[name] = clock
-    for name in ("suggest_near", "suggest_cuisine", "appointment", "appointment_place"):
+    for name in ("suggest_near", "suggest_cuisine", "appointment", "appointment_place", "edit_target"):
         value = data.get(name)
+        if isinstance(value, int) and not isinstance(value, bool) and name == "edit_target":
+            value = str(value)
         if isinstance(value, str) and value.strip():
             found[name] = value.strip()[:120]
     number = data.get("picked_place")
     if isinstance(number, int) and not isinstance(number, bool):
         found["picked_place"] = number
+    if data.get("edit_action") in EDITS:
+        found["edit_action"] = data["edit_action"]
+    if data.get("stay_type") in STAY_TYPES:
+        found["stay_type"] = data["stay_type"]
     return found
 
 
@@ -81,13 +125,42 @@ def _later(clock: str, minutes: int) -> str:
     return (moment + datetime.timedelta(minutes=minutes)).strftime("%H:%M")
 
 
+def _minutes(start: str, end: str) -> int:
+    first = datetime.datetime.combine(datetime.date.min, datetime.time.fromisoformat(start))
+    second = datetime.datetime.combine(datetime.date.min, datetime.time.fromisoformat(end))
+    return round((second - first).total_seconds() / 60)
+
+
 def stay(itinerary: Itinerary) -> tuple[str, str | None] | None:
     """First and last day at the destination (the last is None for a one-way trip)."""
-    main = itinerary.routes.get(MAIN)
-    if main is None:
-        return None
-    back = itinerary.routes.get(RETURN)
-    return main["arrival"][:10], back["departure"][:10] if back else None
+    return itinerary.stay()
+
+
+def entries(itinerary: Itinerary) -> list[dict]:
+    """The entries of the days, short, for the LLM that reads a message about them."""
+    return [
+        {"date": item["date"], "start": item.get("start"), "title": item["title"], "kind": item["kind"]}
+        for item in itinerary.items
+    ]
+
+
+def stay_pick(answers: dict, suggestions: dict | None, picked_id: str | None) -> tuple[dict | None, str | None]:
+    """The accommodation the user picked from the last list, if that list offered accommodation.
+
+    Returns (place, None), or (None, reason) if the number is not in the list,
+    or (None, None) if this message picks no accommodation.
+    """
+    if (suggestions or {}).get("kind") != STAYS:
+        return None, None
+    places = suggestions.get("places") or []
+    if picked_id is not None:
+        return next((place for place in places if place.get("id") == picked_id), None), None
+    number = answers.get("picked_place")
+    if number is None:
+        return None, None
+    if not 1 <= number <= len(places):
+        return None, f"The list has {len(places)} places to stay; ask for a number from 1 to {len(places)}."
+    return places[number - 1], None
 
 
 def advance(
@@ -98,12 +171,20 @@ def advance(
     planner,
     suggestions: dict | None = None,
     picked_id: str | None = None,
+    focus_date: str | None = None,
 ) -> DayStep | None:
-    """Apply what the user said about the days. None if the message is about something else."""
-    wants = (
-        "appointment" in answers or "suggest_kind" in answers or "picked_place" in answers
-        or picked_id is not None
-    )
+    """Apply what the user said about the days. None if the message is about something else.
+
+    `focus_date` is the day the user has open in the plan: a message that
+    names no day is about that one.
+    """
+    # A pick from a list of accommodation is not an entry of a day (see `stay_pick`).
+    picks = (suggestions or {}).get("kind") != STAYS
+    picking = picks and ("picked_place" in answers or picked_id is not None)
+    # "Lieber Hostels" after a list of accommodation is a new list of that kind.
+    if "stay_type" in answers and "suggest_kind" not in answers and not picks:
+        answers = {**answers, "suggest_kind": STAYS}
+    wants = "appointment" in answers or "suggest_kind" in answers or "edit_action" in answers or picking
     if not wants:
         return None
     step = DayStep()
@@ -111,14 +192,20 @@ def advance(
     if days is None:
         step.problems["day_plan"] = "No connection is chosen yet. The days can be planned after that."
         return step
+    if focus_date and (focus_date < days[0] or (days[1] and focus_date > days[1])):
+        focus_date = None
     city = state.value("destination")
 
-    # 1. An appointment of the user's own.
+    # 1. Change what is already planned.
+    if "edit_action" in answers:
+        _edit(itinerary, answers, days, step, focus_date)
+
+    # 2. An appointment of the user's own.
     appointment_end = None
     if "appointment" in answers:
-        date = _day(answers.get("plan_date"), days, step, required=True)
+        date = _day(answers.get("plan_date") or focus_date, days, step, required=True)
         if date:
-            place = _appointment_place(answers.get("appointment_place"), city, planner)
+            place = _appointment_place(answers.get("appointment_place"), city, planner, itinerary, step)
             start, end = answers.get("plan_time"), answers.get("plan_end")
             item = itinerary.add_item({
                 "date": date, "start": start, "end": end, "kind": "appointment",
@@ -126,12 +213,15 @@ def advance(
             })
             appointment_end = end
             step.done.append("appointment stored")
-            step.details.append(texts.day_item(item))
+            step.details.append(texts.day_item(item, _warning(itinerary, item)))
+            step.touch(date)
 
-    # 2. A place picked from the last list.
-    place = _picked(answers, suggestions, picked_id, step)
+    # 3. A place picked from the last list.
+    place = _picked(answers, suggestions, picked_id, step) if picking else None
     if place is not None:
-        date = _day(answers.get("plan_date") or suggestions.get("date"), days, step, required=True)
+        date = _day(
+            answers.get("plan_date") or suggestions.get("date") or focus_date, days, step, required=True
+        )
         if date:
             start = answers.get("plan_time") or suggestions.get("time")
             end = answers.get("plan_end") or (_later(start, DEFAULT_MINUTES) if start else None)
@@ -141,34 +231,26 @@ def advance(
                 "title": place["name"], "place": place,
             })
             step.done.append("place added to the day")
-            step.details.append(texts.day_item(item))
+            step.details.append(texts.day_item(item, _warning(itinerary, item)))
+            step.touch(date)
             if not start:
                 step.closing = texts.DAY_ASK_TIME
 
-    # 3. A list of sights or restaurants.
-    if "suggest_kind" in answers:
+    # 4. A list of sights, restaurants or accommodation.
+    if answers.get("suggest_kind") == STAYS:
+        _stays(itinerary, answers, city, days, state, planner, step)
+    elif "suggest_kind" in answers:
         kind = answers["suggest_kind"]
         date = _day(
-            answers.get("plan_date") or (suggestions or {}).get("date") or days[0], days, step, required=False
+            answers.get("plan_date") or focus_date or (suggestions or {}).get("date") or days[0],
+            days, step, required=False,
         )
         # "Danach": after the appointment of the same message.
         time = appointment_end or answers.get("plan_time")
         center = _center(itinerary, answers, city, planner, date, time, step) if date else None
         if center:
-            try:
-                places = planner.place_search(
-                    kind, center, limit=LIST_LENGTH, cuisine=answers.get("suggest_cuisine")
-                )
-            except PlannerUnavailable:
-                places = None
-                step.problems["suggestions"] = (
-                    "The search for places cannot be reached right now. Ask to try again in a moment."
-                )
-            if places == []:
-                step.problems["suggestions"] = (
-                    f"Nothing was found near {center['label']}. Suggest another place or another kind of food."
-                )
-            elif places:
+            places = _search(planner, kind, center, step, cuisine=answers.get("suggest_cuisine"))
+            if places:
                 step.suggestions = {
                     "kind": kind, "date": date, "time": time, "near": center, "places": places,
                 }
@@ -176,6 +258,199 @@ def advance(
                 step.details.append(texts.place_list(kind, places, date, center["label"]))
                 step.closing = texts.PLACE_LIST_CLOSING[kind]
     return step
+
+
+def _search(planner, kind: str, center: dict, step: DayStep, *, cuisine=None, category=None) -> list[dict]:
+    """Places from the planner; an empty list with the reason in `step.problems` if there are none."""
+    try:
+        places = planner.place_search(kind, center, limit=LIST_LENGTH, cuisine=cuisine, category=category)
+    except PlannerUnavailable:
+        step.problems["suggestions"] = (
+            "The search for places cannot be reached right now. Ask to try again in a moment."
+        )
+        return []
+    if not places:
+        other = "another place or another kind of food"
+        if kind == STAYS:
+            other = "another place, or another kind of accommodation (hotel, hostel, guest house, apartment)"
+        step.problems["suggestions"] = f"Nothing was found near {center['label']}. Suggest {other}."
+    return places
+
+
+def _stays(itinerary: Itinerary, answers, city, days, state, planner, step: DayStep) -> None:
+    """A list of accommodation: near the place the user names, else in the middle of the city."""
+    near = answers.get("suggest_near")
+    named = bool(near) and not _HOTEL.search(near)
+    center = _geocoded(near if named else city, city if named else None, planner, step, itinerary)
+    if not center:
+        return
+    wanted = answers.get("stay_type") or DEFAULT_STAY_TYPE
+    category = None if wanted == "any" else wanted
+    places = _search(planner, STAYS, center, step, category=category)
+    if not places:
+        return
+    for place in places:
+        # Where the user can look up prices for exactly these nights.
+        place["price_url"] = local_info.price_check_url(
+            place["name"], city, check_in=days[0], check_out=days[1], travelers=state.value("travelers")
+        )
+    step.suggestions = {
+        "kind": STAYS, "date": None, "time": None, "near": center, "places": places, "category": category,
+    }
+    step.done.append("list of accommodation")
+    step.details.append(texts.stay_list(places, center["label"], category))
+    step.closing = texts.PLACE_LIST_CLOSING[STAYS]
+
+
+# -- changes ---------------------------------------------------------------
+
+
+def _edit(itinerary: Itinerary, answers: dict, days, step: DayStep, focus_date) -> None:
+    action = answers["edit_action"]
+    named = answers.get("plan_date")
+
+    if action == "show_day":
+        date = _day(named or focus_date or days[0], days, step, required=False)
+        if date:
+            step.done.append("day shown")
+            step.details.append(texts.day_overview(date, itinerary.day_items(date)))
+            step.closing = texts.DAY_EDIT_HINT
+            step.touch(date)
+        return
+
+    if action == "clear_day":
+        date = _day(named or focus_date, days, step, required=True)
+        if not date:
+            return
+        removed = itinerary.day_items(date)
+        if not removed:
+            step.problems["edit_target"] = f"Nothing is planned on {date} yet."
+            return
+        for item in removed:
+            itinerary.remove_item(item)
+        step.done.append("day cleared")
+        step.details.append(texts.day_cleared(date, removed))
+        step.touch(date)
+        return
+
+    if named and _day(named, days, step, required=False) is None:
+        return
+    item = _find(itinerary, answers.get("edit_target"), named, focus_date, step)
+    if item is None:
+        return
+    if action == "remove":
+        itinerary.remove_item(item)
+        step.done.append("entry removed")
+        step.details.append(texts.day_item_removed(item))
+        step.touch(item["date"])
+        return
+
+    # move: another day, another time, or both.
+    target = answers.get("move_to_date")
+    start, end = answers.get("plan_time"), answers.get("plan_end")
+    if not target and not start and not end:
+        step.problems["edit_target"] = (
+            f"It is not clear where to move {item['title']!r}. Ask for the new day or the new time."
+        )
+        return
+    date = _day(target, days, step, required=False) if target else item["date"]
+    if date is None:
+        return
+    new_start = start or item.get("start")
+    if end:
+        new_end = end
+    elif start and item.get("start") and item.get("end"):
+        # Another start: the entry keeps its length.
+        new_end = _later(start, max(0, _minutes(item["start"], item["end"])))
+    elif start and item["kind"] != "appointment":
+        new_end = _later(start, DEFAULT_MINUTES)
+    else:
+        new_end = item.get("end")
+    moved = {**item, "date": date, "start": new_start, "end": new_end}
+    itinerary.remove_item(item)
+    itinerary.add_item(moved)
+    step.done.append("entry moved")
+    step.details.append(texts.day_item_moved(item, moved, _warning(itinerary, moved)))
+    step.touch(item["date"])
+    step.touch(date)
+
+
+def _plain(text: str) -> str:
+    """Lower case without accents, so "Sao Jorge" finds "São Jorge"."""
+    decomposed = unicodedata.normalize("NFKD", text.lower())
+    return "".join(char for char in decomposed if not unicodedata.combining(char)).strip()
+
+
+def _find(itinerary: Itinerary, target, date, focus_date, step: DayStep) -> dict | None:
+    """The entry the user means; None with the reason in `step.problems`."""
+    pool = itinerary.day_items(date) if date else list(itinerary.items)
+    if not pool:
+        step.problems["edit_target"] = (
+            f"Nothing is planned on {date}." if date else "Nothing is planned on any day yet."
+        )
+        return None
+
+    def ask(matches: list[dict]) -> None:
+        listed = "; ".join(f"{item['title']} ({item['date']})" for item in matches[:6])
+        step.problems["edit_target"] = f"Several entries fit: {listed}. Ask which one is meant."
+
+    if not target:
+        if len(pool) == 1:
+            return pool[0]
+        ask(pool)
+        return None
+    if target.isdigit():
+        # A number counts within one day, as the overview of that day lists it.
+        day = itinerary.day_items(date or focus_date) if (date or focus_date) else []
+        if not 1 <= int(target) <= len(day):
+            step.problems["edit_target"] = (
+                f"That day has {len(day)} entries; ask for a number from 1 to {len(day)}." if day
+                else "A number needs a day. Ask which day is meant."
+            )
+            return None
+        return day[int(target) - 1]
+
+    wanted = _plain(target)
+    matches = [
+        item for item in pool
+        if wanted in _plain(item["title"]) or _plain(item["title"]) in wanted
+        or wanted in _plain((item.get("place") or {}).get("name") or "")
+    ]
+    if not matches:
+        kinds = [kind for kind, words in _KIND_WORDS.items() if any(_plain(word) in wanted for word in words)]
+        matches = [item for item in pool if item["kind"] in kinds]
+    if len(matches) > 1 and focus_date and not date:
+        # Several fit: the one on the day the user has open is meant.
+        on_focus = [item for item in matches if item["date"] == focus_date]
+        matches = on_focus or matches
+    if len(matches) == 1:
+        return matches[0]
+    if matches:
+        ask(matches)
+    else:
+        step.problems["edit_target"] = f"No entry fits {target!r}. Ask which entry is meant."
+    return None
+
+
+def _warning(itinerary: Itinerary, item: dict) -> str | None:
+    """Say when an entry cannot work out: before the arrival or after leaving for the flight home."""
+    if not item.get("start"):
+        return None
+    main, back = itinerary.routes.get(MAIN), itinerary.routes.get(RETURN)
+    if main and item["date"] == main["arrival"][:10]:
+        way = itinerary.routes.get(EGRESS)
+        there = way["arrival"] if way and way["state"] == "chosen" else shift(main["arrival"], 30)
+        if item["start"] < there[11:16]:
+            return texts.day_too_early(there[11:16], at_stay=bool(way))
+    if back and item["date"] == back["departure"][:10]:
+        way = itinerary.routes.get(RETURN_ACCESS)
+        leave = way["departure"] if way and way["state"] == "chosen" else itinerary.deadline(RETURN_ACCESS)
+        if (item.get("end") or item["start"]) > leave[11:16]:
+            return texts.day_too_late(leave[11:16], back["departure"][11:16], from_stay=bool(way))
+    return None
+
+
+# -- helpers -----------------------------------------------------------------
 
 
 def _day(value, days, step: DayStep, *, required: bool) -> str | None:
@@ -210,8 +485,34 @@ def _picked(answers: dict, suggestions, picked_id, step: DayStep) -> dict | None
     return places[number - 1]
 
 
-def _appointment_place(text, city, planner) -> dict:
-    """Where an appointment is; without coordinates if the place is not found."""
+def _reference(itinerary: Itinerary) -> dict | None:
+    """Where the stay is: the accommodation, else the airport the user arrives at."""
+    stay = itinerary.places.get(ACCOMMODATION)
+    if stay:
+        return stay
+    return itinerary.hub(EGRESS) if MAIN in itinerary.routes else None
+
+
+def _km(first: dict, second: dict) -> float:
+    lat1, lon1, lat2, lon2 = (
+        math.radians(value)
+        for value in (first["latitude"], first["longitude"], second["latitude"], second["longitude"])
+    )
+    a = math.sin((lat2 - lat1) / 2) ** 2 + math.cos(lat1) * math.cos(lat2) * math.sin((lon2 - lon1) / 2) ** 2
+    return 6371 * 2 * math.asin(math.sqrt(a))
+
+
+def _nearby(found: list[dict], itinerary: Itinerary) -> dict | None:
+    """The first match of the address search that lies at the destination."""
+    reference = _reference(itinerary)
+    for point in found:
+        if reference is None or _km(point, reference) <= MAX_KM_FROM_DESTINATION:
+            return point
+    return None
+
+
+def _appointment_place(text, city, planner, itinerary: Itinerary, step: DayStep) -> dict:
+    """Where an appointment is; without coordinates if the place is not found at the destination."""
     if not text:
         return {}
     place = {"name": text}
@@ -219,9 +520,15 @@ def _appointment_place(text, city, planner) -> dict:
         found = planner.geocode(text, city)
     except PlannerUnavailable:
         found = []
-    if found:
-        place["coordinates"] = {"latitude": found[0]["latitude"], "longitude": found[0]["longitude"]}
-        place["address"] = found[0].get("label")
+    point = _nearby(found, itinerary)
+    if point:
+        place["coordinates"] = {"latitude": point["latitude"], "longitude": point["longitude"]}
+        place["address"] = point.get("label")
+    elif found:
+        step.problems["appointment_place"] = (
+            f"The place {text!r} was only found far away from {city}, so the appointment is stored "
+            "without a place on the map. Ask for its address."
+        )
     return place
 
 
@@ -230,7 +537,12 @@ def _center(itinerary: Itinerary, answers, city, planner, date, time, step: DayS
     near = answers.get("suggest_near")
     hotel = itinerary.places.get(ACCOMMODATION)
     if near and not _HOTEL.search(near):
-        return _geocoded(near, city, planner, step)
+        # "In der Nähe vom Castelo": an entry of the plan is meant before a place of that name elsewhere.
+        entry = _entry_named(itinerary, near, date)
+        if entry is not None:
+            place = entry["place"]
+            return {"label": place.get("name") or entry["title"], **place["coordinates"]}
+        return _geocoded(near, city, planner, step, itinerary)
     if near and not hotel:
         step.problems["suggest_near"] = (
             "The accommodation is not known yet. Ask for its address or for another place."
@@ -248,17 +560,34 @@ def _center(itinerary: Itinerary, answers, city, planner, date, time, step: DayS
             return {"label": place.get("name") or entries[-1]["title"], **place["coordinates"]}
     if hotel:
         return {"label": hotel["label"], "latitude": hotel["latitude"], "longitude": hotel["longitude"]}
-    return _geocoded(city, None, planner, step)
+    return _geocoded(city, None, planner, step, itinerary)
 
 
-def _geocoded(text, city, planner, step: DayStep) -> dict | None:
+def _entry_named(itinerary: Itinerary, text: str, date: str | None) -> dict | None:
+    """The entry with a place on the map whose name the text names; one of that day first."""
+    wanted = _plain(text)
+    if len(wanted) < 3:
+        return None
+    found = [
+        item for item in itinerary.items
+        if (item.get("place") or {}).get("coordinates")
+        and any(wanted in name or name in wanted
+                for name in (_plain(item["title"]), _plain((item.get("place") or {}).get("name") or "")) if name)
+    ]
+    same_day = [item for item in found if item["date"] == date]
+    chosen = same_day or found
+    return chosen[0] if len(chosen) == 1 or same_day else None
+
+
+def _geocoded(text, city, planner, step: DayStep, itinerary: Itinerary) -> dict | None:
     try:
         found = planner.geocode(text, city)
     except PlannerUnavailable:
         step.problems["suggest_near"] = "The address search cannot be reached right now."
         return None
-    if not found:
-        step.problems["suggest_near"] = f"The place {text!r} was not found. Ask for it again, more exactly."
+    point = _nearby(found, itinerary)
+    if point is None:
+        where = f" near {city}" if found and city else ""
+        step.problems["suggest_near"] = f"The place {text!r} was not found{where}. Ask for it again, more exactly."
         return None
-    return {"label": found[0].get("label") or text, "latitude": found[0]["latitude"],
-            "longitude": found[0]["longitude"]}
+    return {"label": point.get("label") or text, "latitude": point["latitude"], "longitude": point["longitude"]}

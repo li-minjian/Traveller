@@ -6,8 +6,10 @@ it back. Nothing here talks to an LLM or to the Journey Planner.
 
     places   home, accommodation                      (model Place)
     items    what the user does on the days there     (model DayItem)
-    routes   access -> main -> egress, return         (model Route)
+    routes   access -> main -> egress                 (model Route)
+             return_access -> return -> return_egress
     legs     the sections of one route                (model Leg)
+    day_ways the ways between the entries of a day    (JSON on the session)
 
 A route in memory and in the API looks like this:
 
@@ -26,6 +28,12 @@ For the ways to and from the airport the Journey Planner offers several
 `options` (up to three by public transport, and a taxi). One of them is the
 route of the trip; the others are kept so the user can switch without a new
 request to the planner.
+
+A way of a day (`day_ways[date]`) is a route of the kind "day" with four more
+keys: `date`, `position` (the index of the entry of that day it leads to, or
+None for the way back to the accommodation), `from` and `to` (names), and
+`conflict_minutes` (how many minutes it would have to start before the entry
+before it ends; None if it fits).
 """
 
 import copy
@@ -38,10 +46,20 @@ from django.db import transaction
 from planning.models import DayItem, Leg, Place, PlanningSession, Route
 
 ACCESS, MAIN, EGRESS, RETURN = "access", "main", "egress", "return"
+RETURN_ACCESS, RETURN_EGRESS = "return_access", "return_egress"
+DAY = "day"
 # Order of a trip; also the order in the API.
-KINDS = (ACCESS, MAIN, EGRESS, RETURN)
+KINDS = (ACCESS, MAIN, EGRESS, RETURN_ACCESS, RETURN, RETURN_EGRESS)
 HOME, ACCOMMODATION = "home", "accommodation"
 MODES = ("transit", "taxi", "car")
+# The ways to and from an airport, in the order of the trip:
+# way -> (the place at its other end, the flight it hangs on, whether it leads to the airport).
+WAYS = {
+    ACCESS: (HOME, MAIN, True),
+    EGRESS: (ACCOMMODATION, MAIN, False),
+    RETURN_ACCESS: (ACCOMMODATION, RETURN, True),
+    RETURN_EGRESS: (HOME, RETURN, False),
+}
 
 # Be at the airport this long before the flight leaves.
 AIRPORT_BUFFER_MINUTES = 120
@@ -171,12 +189,14 @@ def local_route(kind: str, mode: str, answer: dict) -> dict:
 class Itinerary:
     places: dict[str, dict] = field(default_factory=dict)
     routes: dict[str, dict] = field(default_factory=dict)
-    modes: dict[str, str] = field(default_factory=lambda: {ACCESS: "transit", EGRESS: "transit"})
-    #: The ways to choose from, per kind (access, egress); the best by public transport first.
+    modes: dict[str, str] = field(default_factory=lambda: dict.fromkeys(WAYS, "transit"))
+    #: The ways to choose from, per way (access, egress, …); the best by public transport first.
     options: dict[str, list[dict]] = field(default_factory=dict)
     #: The entries of the days of the stay, ordered by day and time:
     #: {"date", "start", "end", "kind", "title", "place"}; times are "HH:MM" or None.
     items: list[dict] = field(default_factory=list)
+    #: The ways between the entries of a day, per date; see the module text.
+    day_ways: dict[str, list[dict]] = field(default_factory=dict)
 
     # -- changes ---------------------------------------------------------
 
@@ -196,15 +216,19 @@ class Itinerary:
             if back is not None:
                 self.routes[RETURN] = back
         self.mark_dependents_stale()
+        if RETURN not in self.routes:
+            # One way only: there is no way back to plan.
+            for kind in (RETURN_ACCESS, RETURN_EGRESS):
+                self.routes.pop(kind, None)
         return True
 
     def mark_dependents_stale(self) -> None:
-        for kind in (ACCESS, EGRESS):
+        for kind in WAYS:
             self.options.pop(kind, None)
             if kind in self.routes:
                 self.routes[kind]["state"] = "stale"
 
-    def set_place(self, role: str, address: str, point: dict) -> None:
+    def set_place(self, role: str, address: str, point: dict, info: dict | None = None) -> None:
         self.places[role] = {
             "role": role,
             "address": address,
@@ -212,17 +236,23 @@ class Itinerary:
             "latitude": point["latitude"],
             "longitude": point["longitude"],
             "source": point.get("source") or "",
+            "info": info or {},
         }
-        kind = ACCESS if role == HOME else EGRESS
-        self.options.pop(kind, None)
-        if kind in self.routes:
-            self.routes[kind]["state"] = "stale"
+        for kind in ways_of(role):
+            self.options.pop(kind, None)
+            if kind in self.routes:
+                self.routes[kind]["state"] = "stale"
+        if role == ACCOMMODATION:
+            # The days start and end at the accommodation.
+            self.day_ways.clear()
 
     def drop_place(self, role: str) -> None:
-        kind = ACCESS if role == HOME else EGRESS
         self.places.pop(role, None)
-        self.routes.pop(kind, None)
-        self.options.pop(kind, None)
+        for kind in ways_of(role):
+            self.routes.pop(kind, None)
+            self.options.pop(kind, None)
+        if role == ACCOMMODATION:
+            self.day_ways.clear()
 
     def set_route(self, kind: str, route: dict, options: list[dict]) -> None:
         """A freshly planned way, with the other ways the user could take instead."""
@@ -271,7 +301,17 @@ class Itinerary:
         self.items.append(item)
         # Entries without a time come last in their day.
         self.items.sort(key=lambda entry: (entry["date"], entry.get("start") or "99:99"))
+        self.day_ways.pop(item["date"], None)
         return item
+
+    def remove_item(self, item: dict) -> None:
+        """Take an entry out of its day; the ways of that day no longer fit."""
+        self.items = [other for other in self.items if other is not item]
+        self.day_ways.pop(item["date"], None)
+
+    def day_items(self, date: str) -> list[dict]:
+        """The entries of one day, in the order of the plan."""
+        return [item for item in self.items if item["date"] == date]
 
     def clear_routes(self) -> None:
         """A new search: the old choice no longer belongs to the results."""
@@ -282,25 +322,34 @@ class Itinerary:
 
     def needs_planning(self, kind: str) -> bool:
         """Whether the way to (or from) the airport can and must be planned now."""
-        role = HOME if kind == ACCESS else ACCOMMODATION
+        role, flight, _ = WAYS[kind]
         route = self.routes.get(kind)
         return (
-            MAIN in self.routes
+            flight in self.routes
             and role in self.places
             and (route is None or route["state"] == "stale")
         )
 
     def hub(self, kind: str) -> dict:
-        """The airport the way to (access) or from (egress) the flight ends at."""
-        legs = self.routes[MAIN]["legs"]
-        return legs[0]["origin"] if kind == ACCESS else legs[-1]["destination"]
+        """The airport a way leads to (access, return_access) or starts at (egress, return_egress)."""
+        _, flight, to_airport = WAYS[kind]
+        legs = self.routes[flight]["legs"]
+        return legs[0]["origin"] if to_airport else legs[-1]["destination"]
 
     def deadline(self, kind: str) -> str:
-        """Be at the airport by then (access), or leave it then at the earliest (egress)."""
-        main = self.routes[MAIN]
-        if kind == ACCESS:
-            return shift(main["departure"], -AIRPORT_BUFFER_MINUTES)
-        return shift(main["arrival"], ARRIVAL_BUFFER_MINUTES)
+        """Be at the airport by then (ways to it), or leave it then at the earliest (ways from it)."""
+        _, flight, to_airport = WAYS[kind]
+        if to_airport:
+            return shift(self.routes[flight]["departure"], -AIRPORT_BUFFER_MINUTES)
+        return shift(self.routes[flight]["arrival"], ARRIVAL_BUFFER_MINUTES)
+
+    def stay(self) -> tuple[str, str | None] | None:
+        """First and last day at the destination (the last is None for a one-way trip)."""
+        main = self.routes.get(MAIN)
+        if main is None:
+            return None
+        back = self.routes.get(RETURN)
+        return main["arrival"][:10], back["departure"][:10] if back else None
 
     # -- output ----------------------------------------------------------
 
@@ -317,11 +366,17 @@ class Itinerary:
             "places": {role: self.places.get(role) for role in (HOME, ACCOMMODATION)},
             "modes": dict(self.modes),
             "routes": routes,
-            "options": {kind: self.options.get(kind, []) for kind in (ACCESS, EGRESS)},
+            "options": {kind: self.options.get(kind, []) for kind in WAYS},
             "items": list(self.items),
+            "day_ways": {date: ways for date, ways in sorted(self.day_ways.items()) if ways},
             "airport_buffer_minutes": AIRPORT_BUFFER_MINUTES,
             "total_price": total_price(routes, travelers),
         }
+
+
+def ways_of(role: str) -> list[str]:
+    """The ways that start or end at this place (home or accommodation)."""
+    return [kind for kind, (place, _, _) in WAYS.items() if place == role]
 
 
 def total_price(routes: list[dict], travelers: int | None) -> dict | None:
@@ -364,12 +419,17 @@ def _iso(moment: datetime.datetime, offset: int) -> str:
 
 def load_itinerary(session: PlanningSession) -> Itinerary:
     itinerary = Itinerary()
-    for kind, mode in ((ACCESS, session.access_mode), (EGRESS, session.egress_mode)):
+    for kind in WAYS:
+        mode = getattr(session, f"{kind}_mode")
         if mode in MODES:
             itinerary.modes[kind] = mode
         offered = (session.way_options or {}).get(kind)
         if isinstance(offered, list) and offered:
             itinerary.options[kind] = offered
+    if isinstance(session.day_ways, dict):
+        itinerary.day_ways = {
+            date: ways for date, ways in session.day_ways.items() if isinstance(ways, list) and ways
+        }
     for place in session.places.all():
         itinerary.places[place.role] = {
             "role": place.role,
@@ -378,6 +438,7 @@ def load_itinerary(session: PlanningSession) -> Itinerary:
             "latitude": place.latitude,
             "longitude": place.longitude,
             "source": place.data_source,
+            "info": place.info or {},
         }
     for item in session.day_items.all():
         itinerary.items.append({
@@ -442,17 +503,18 @@ def load_itinerary(session: PlanningSession) -> Itinerary:
 @transaction.atomic
 def save_itinerary(session: PlanningSession, itinerary: Itinerary) -> None:
     """Write the trip back. It is small, so it is replaced as a whole."""
-    session.access_mode = itinerary.modes[ACCESS]
-    session.egress_mode = itinerary.modes[EGRESS]
+    for kind in WAYS:
+        setattr(session, f"{kind}_mode", itinerary.modes[kind])
     session.way_options = itinerary.options
-    session.save(update_fields=["access_mode", "egress_mode", "way_options"])
+    session.day_ways = itinerary.day_ways
+    session.save(update_fields=[*(f"{kind}_mode" for kind in WAYS), "way_options", "day_ways"])
 
     session.places.all().delete()
     Place.objects.bulk_create(
         Place(
             session=session, role=role, address=place["address"][:200], label=place["label"][:300],
             latitude=place["latitude"], longitude=place["longitude"],
-            data_source=place.get("source") or "",
+            data_source=place.get("source") or "", info=place.get("info") or {},
         )
         for role, place in itinerary.places.items()
     )
@@ -467,9 +529,9 @@ def save_itinerary(session: PlanningSession, itinerary: Itinerary) -> None:
     )
 
     session.routes.all().delete()
-    main_row = None
-    # The flight first, so the ways to and from the airport can point to it.
-    for kind in (MAIN, RETURN, ACCESS, EGRESS):
+    flights: dict[str, Route] = {}
+    # The flights first, so the ways to and from the airport can point to theirs.
+    for kind in (MAIN, RETURN, *WAYS):
         route = itinerary.routes.get(kind)
         if route is None:
             continue
@@ -478,7 +540,7 @@ def save_itinerary(session: PlanningSession, itinerary: Itinerary) -> None:
             session=session,
             kind=kind,
             state=route["state"],
-            depends_on=main_row if kind in (ACCESS, EGRESS) else None,
+            depends_on=flights.get(WAYS[kind][1]) if kind in WAYS else None,
             mode=route["mode"],
             journey_id=route.get("journey_id") or "",
             is_estimate=route["is_estimate"],
@@ -489,8 +551,8 @@ def save_itinerary(session: PlanningSession, itinerary: Itinerary) -> None:
             price_source=("estimate" if route["is_price_estimate"] else "service") if price else "",
             booking_url=route.get("booking_url") or "",
         )
-        if kind == MAIN:
-            main_row = row
+        if kind in (MAIN, RETURN):
+            flights[kind] = row
         legs = []
         for position, leg in enumerate(route["legs"]):
             departure, departure_offset = _moment(leg["departure"])

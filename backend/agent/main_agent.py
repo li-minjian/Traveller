@@ -7,7 +7,12 @@ when to search). The LLM reads free text and writes the replies.
                       →  or have an assumed value confirmed
                       →  or search and explain                (AG07)
                       →  or go on from door to door          (agent/door_to_door.py)
+                         and plan the days there              (agent/day_plan.py, day_ways.py)
                       →  or just answer, if nothing changed
+
+If the LLM fails while it only words a reply, the user still gets the answer
+the code wrote (the draft): the facts are all there, only the sentence around
+them is plainer. If it fails while reading the message, the turn fails.
 
 Everything the LLM reads from a message ends up in exactly one of three
 places: in the trip state, in `rejected` with a reason the user is told, or in
@@ -16,15 +21,18 @@ tests and test conversations.
 """
 
 import datetime
+import logging
 from dataclasses import dataclass, field
 
 from django.conf import settings
 
-from agent import day_plan, door_to_door, optimizer, places, prompts, texts
+from agent import day_plan, day_ways, door_to_door, optimizer, places, prompts, texts
 from agent.planner_client import PlannerUnavailable
-from llm import Message
+from llm import LLMError, Message
 from planning.itinerary import ACCOMMODATION, HOME, Itinerary
 from planning.trip_state import CONFIRMED, INFERRED, ONE_WAY, REQUIRED_FIELDS, ROUND_TRIP, TripState
+
+logger = logging.getLogger(__name__)
 
 # How many earlier messages the LLM sees.
 HISTORY_LENGTH = 8
@@ -47,8 +55,10 @@ class Turn:
     result: dict | None
     #: Fields whose new values were invalid and not taken over, with the reason.
     rejected: dict[str, str]
-    #: A list of sights or restaurants offered with this reply, or None.
+    #: A list of sights, restaurants or accommodation offered with this reply, or None.
     suggestions: dict | None = None
+    #: True if the LLM failed while wording the reply and the code's own text was sent.
+    used_draft: bool = False
 
 
 @dataclass
@@ -84,6 +94,7 @@ def handle_message(
     suggestions: dict | None = None,
     suggestions_fresh: bool = False,
     picked_place: str | None = None,
+    focus_date: str | None = None,
 ) -> Turn:
     """Process one user message. `state` is changed in place; saving is the caller's job.
 
@@ -96,9 +107,10 @@ def handle_message(
     from, `selected_journey` the ID of one they clicked. Without an itinerary
     the agent only searches.
 
-    `suggestions` is the last list of sights or restaurants the agent offered
-    (`suggestions_fresh`: with its latest reply), `picked_place` the ID of a
-    place of that list the user clicked.
+    `suggestions` is the last list of sights, restaurants or accommodation the
+    agent offered (`suggestions_fresh`: with its latest reply), `picked_place`
+    the ID of a place of that list the user clicked. `focus_date` is the day
+    the user has open in the plan; a message that names no day is about it.
     """
     today = today or datetime.date.today()
     before = previous_state if previous_state is not None else state.to_dict()
@@ -113,6 +125,8 @@ def handle_message(
         reading = read_message(
             state, text, history=history, llm=llm, today=today, catalog=places.catalog(planner),
             pending=_pending(itinerary, journeys, suggestions_fresh),
+            entries=day_plan.entries(itinerary) if itinerary is not None else (),
+            focus_date=focus_date,
         )
     after = state.to_dict()
     changed = after != before
@@ -140,25 +154,36 @@ def handle_message(
         )
         if reading.rejected:
             draft = texts.rejected(list(reading.rejected)) + draft
-        answer = llm.chat(
-            [*history[-HISTORY_LENGTH:], Message("user", instruction)],
-            system=prompts.reply_system(state=state.to_dict()),
-            fallback=draft,
-        )
+        try:
+            answer = llm.chat(
+                [*history[-HISTORY_LENGTH:], Message("user", instruction)],
+                system=prompts.reply_system(state=state.to_dict()),
+                fallback=draft,
+            )
+        except LLMError as error:
+            # The message is read and the work is done; only the wording failed.
+            logger.warning("LLM failed while wording the reply, the draft is sent: %s", type(error).__name__)
+            flags["used_draft"] = True
+            answer = draft
         return " ".join(answer.split())
+
+    flags = {"used_draft": False}
+
+    def turn(reply_text: str, result: dict | None, suggestions: dict | None = None) -> Turn:
+        return Turn(reply_text, result, reading.rejected, suggestions, flags["used_draft"])
 
     # 1. Something required is missing: ask for it, one field at a time.
     missing = state.missing_required_fields()
     if missing:
         task = prompts.TASK_ASK.format(label=texts.FIELD_LABELS_EN[missing[0]])
-        return Turn(reply(task, {}, texts.QUESTIONS[missing[0]]), None, reading.rejected)
+        return turn(reply(task, {}, texts.QUESTIONS[missing[0]]), None)
 
     # 2. A required value was only assumed: have it confirmed before searching.
     assumed = [name for name in REQUIRED_FIELDS if state.provenance(name) == INFERRED]
     if assumed:
         facts = {"assumed": {name: state.value(name) for name in assumed}}
         draft = texts.confirmation(state, assumed)
-        return Turn(reply(prompts.TASK_CONFIRM, facts, draft), None, reading.rejected)
+        return turn(reply(prompts.TASK_CONFIRM, facts, draft), None)
 
     search_request = build_search_request(state)
 
@@ -166,21 +191,48 @@ def handle_message(
     #    picks a connection, then gives the addresses; the ways are planned
     #    for the chosen connection only.
     if itinerary is not None and searched_before and not changed:
+        stay_before = itinerary.places.get(ACCOMMODATION)
+        # An accommodation picked from a list of the agent becomes the place to stay.
+        chosen_stay, stay_problem = day_plan.stay_pick(reading.extras, suggestions, picked_place)
         step = door_to_door.advance(
             itinerary, reading.extras, journeys=journeys, state=state, planner=planner,
-            selected_id=selected_journey,
+            selected_id=selected_journey, chosen_stay=chosen_stay,
         )
-        # The days of the stay: appointments, lists of places, picks from a list.
+        # The days of the stay: appointments, lists of places, picks, changes.
         days = day_plan.advance(
             itinerary, reading.extras, state=state, planner=planner,
-            suggestions=suggestions, picked_id=picked_place,
+            suggestions=suggestions, picked_id=picked_place, focus_date=focus_date,
         )
+        if stay_problem:
+            if days is None:
+                days = day_plan.DayStep()
+            days.problems["picked_place"] = stay_problem
+        # The ways between the entries of a day: planned for every day that
+        # changed, and for all days after another accommodation.
+        replanned = False
+        if itinerary.stay() is not None:
+            stale = bool(itinerary.items) and itinerary.places.get(ACCOMMODATION) != stay_before
+            failed = day_ways.plan_missing(itinerary, planner)
+            replanned = stale and not failed and bool(itinerary.day_ways)
+            if failed and days is not None and any(date in failed for date in days.dates):
+                days.problems["day_ways"] = (
+                    "The ways between the entries could not be planned right now. "
+                    "They are tried again with the next message."
+                )
         if days is not None:
             reading.rejected.update(days.problems)
             if step is not None:
                 reading.rejected.update(step.problems)
             # What door to door changed in the same message is reported first.
             details = [*(step.details if step is not None else []), *days.details]
+            for date in sorted(days.dates):
+                _, left_out = day_ways.chain(itinerary, date)
+                ways = texts.day_ways(
+                    date, itinerary.day_ways.get(date, []), left_out,
+                    stay_known=ACCOMMODATION in itinerary.places,
+                )
+                if ways and itinerary.day_items(date):
+                    details.append(ways)
             if details:
                 answer = reply(prompts.TASK_DAY, {"done": days.done}, texts.DAY_PROGRESS)
             else:
@@ -188,20 +240,22 @@ def handle_message(
             parts = [answer, *details]
             if days.closing:
                 parts.append(days.closing)
-            return Turn("\n".join(parts), None, reading.rejected, days.suggestions)
+            return turn("\n".join(parts), None, days.suggestions)
         if step is not None:
             reading.rejected.update(step.problems)
             parts = [reply(step.task, step.facts, step.draft), *step.details]
+            if replanned:
+                parts.append(texts.DAY_WAYS_REPLANNED)
             if step.closing:
                 parts.append(step.closing)
-            return Turn("\n".join(parts), None, reading.rejected)
+            return turn("\n".join(parts), None)
 
     # 4. Nothing new since the last search and the user is not giving trip
     #    data: answer without searching again.
     if text and searched_before and not changed and reading.intent != "trip_info":
         draft = texts.nothing_changed(search_request)
         facts = {"current_search": search_request}
-        return Turn(reply(prompts.TASK_TALK, facts, draft), None, reading.rejected)
+        return turn(reply(prompts.TASK_TALK, facts, draft), None)
 
     # 5. Search. The results are new, so an earlier choice no longer applies.
     try:
@@ -225,7 +279,7 @@ def handle_message(
         # Prices and times in the list never pass through the LLM: the code appends it.
         listing = texts.journey_list(answer["journeys"], review)
         result = _result("ok", journeys=answer["journeys"], review=review)
-        return Turn(f"{intro}\n{listing}{choose}", result, reading.rejected)
+        return turn(f"{intro}\n{listing}{choose}", result)
 
     details = answer["no_results"]
     draft = texts.no_results(search_request, details)
@@ -256,7 +310,7 @@ def handle_message(
         }
         listing = "\n" + texts.journey_list(alternative["journeys"], alternative["review"]) + choose
     result = _result("no_results", no_results=details, alternative=alternative)
-    return Turn(reply(prompts.TASK_NO_RESULTS, facts, draft) + listing, result, reading.rejected)
+    return turn(reply(prompts.TASK_NO_RESULTS, facts, draft) + listing, result)
 
 
 def _pending(itinerary, journeys, suggestions_fresh: bool) -> str | None:
@@ -279,6 +333,8 @@ def read_message(
     today: datetime.date,
     catalog: "places.Catalog | None" = None,
     pending: str | None = None,
+    entries: list[dict] | tuple = (),
+    focus_date: str | None = None,
 ) -> Reading:
     """AG05: let the LLM read the message, then validate every value in code."""
     missing = state.missing_required_fields()
@@ -289,7 +345,8 @@ def read_message(
         [*history[-HISTORY_LENGTH:], Message("user", text)],
         schema=prompts.EXTRACTION_SCHEMA,
         system=prompts.extraction_system(
-            today=today, state=state.to_dict(), asked=asked, awaiting=assumed_before
+            today=today, state=state.to_dict(), asked=asked, awaiting=assumed_before,
+            entries=entries, focus_date=focus_date,
         ),
     )
     changes = _changes(data)

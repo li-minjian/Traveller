@@ -54,8 +54,10 @@ class DayPlanner(DoorPlanner):
         self.geocodes.append((query, near))
         return [dict(point) for point in self.found.get(near or query, [])]
 
-    def place_search(self, kind, center, *, limit=6, cuisine=None):
-        self.place_searches.append({"kind": kind, "center": center, "limit": limit, "cuisine": cuisine})
+    def place_search(self, kind, center, *, limit=6, cuisine=None, category=None):
+        self.place_searches.append({
+            "kind": kind, "center": center, "limit": limit, "cuisine": cuisine, "category": category,
+        })
         if self.places_down:
             raise PlannerUnavailable("down")
         return [dict(place) for place in self.places[kind]]

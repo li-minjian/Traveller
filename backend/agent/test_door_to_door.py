@@ -42,6 +42,7 @@ class DoorPlanner(StubPlanner):
         self.geocodes, self.ways = [], []
         self.found = {"Berlin": [dict(BERLIN, source="dummy")], "Lissabon": [dict(LISBON, source="dummy")]}
         self.ways_down = False
+        self.walk_minutes = 12
 
     def geocode(self, query, near=None):
         self.geocodes.append((query, near))
@@ -84,6 +85,12 @@ class DoorPlanner(StubPlanner):
                 "is_estimate": taxi, "source": "estimate" if taxi else "transitous",
             }
 
+        if mode in ("walk", "auto"):
+            # A short way of a day: on foot, nothing to choose from.
+            walk = way("walk", self.walk_minutes, [None])
+            walk["legs"][0]["vehicle"] = None
+            walk["walk_minutes"] = self.walk_minutes
+            return walk, [walk]
         options = [way("transit", 45, ["S9"]), way("transit", 60, ["M4", "RE8"]), way("taxi", 30, [None])]
         route = next((option for option in options if option["mode"] == mode), None)
         return route or way(mode, 35, [None]), options
@@ -173,8 +180,11 @@ class ConversationTests(TestCase):
             reply["content"],
         )
         self.assertEqual(way["destination"]["code"], "BER")
-        self.assertTrue(reply["content"].endswith("Wo übernachtest du in Lissabon? Mit der Adresse "
-                                                  "plane ich den Weg vom Flughafen dorthin."))
+        self.assertTrue(reply["content"].endswith(
+            "Wo übernachtest du in Lissabon? Nenn mir die Adresse oder den Namen deiner Unterkunft, "
+            "dann plane ich den Weg vom Flughafen dorthin. Wenn du noch keine hast, schreib "
+            "„Unterkunft suchen“ und ich zeige dir Hotels und andere Unterkünfte."
+        ))
         self.assertEqual(self.kinds(), ["access", "main"])
 
         # 4. The accommodation: way from the airport, half an hour after landing.
@@ -276,7 +286,9 @@ class ConversationTests(TestCase):
         self.assertIn("Bestell das Taxi rechtzeitig vor. In Berlin: Taxi Berlin, Tel. 030 20 20 20 "
                       "(taxi-berlin.de).", reply["content"])
         plan = self.plan()
-        self.assertEqual(plan["modes"], {"access": "taxi", "egress": "transit"})
+        self.assertEqual(plan["modes"], {
+            "access": "taxi", "egress": "transit", "return_access": "transit", "return_egress": "transit",
+        })
         self.assertEqual(plan["routes"][0]["price"]["amount"], 61.0)
         self.assertTrue(plan["routes"][0]["is_price_estimate"])
         self.assertEqual(plan["total_price"]["amount"], 257.0)
@@ -409,9 +421,10 @@ class ConversationTests(TestCase):
     def test_an_empty_session_has_an_empty_trip(self):
         self.assertEqual(self.plan(), {
             "status": "empty", "title": None, "places": {"home": None, "accommodation": None},
-            "modes": {"access": "transit", "egress": "transit"}, "routes": [],
-            "options": {"access": [], "egress": []},
-            "items": [],
+            "modes": dict.fromkeys(("access", "egress", "return_access", "return_egress"), "transit"),
+            "routes": [],
+            "options": {"access": [], "egress": [], "return_access": [], "return_egress": []},
+            "items": [], "day_ways": {},
             "airport_buffer_minutes": 120, "total_price": None,
         })
 

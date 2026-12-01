@@ -1,3 +1,4 @@
+import datetime
 import logging
 import uuid
 
@@ -119,11 +120,18 @@ class MessageListCreateView(generics.ListAPIView):
         return session.messages.all()
 
     def post(self, request, pk):
-        session = get_object_or_404(browser_sessions(self.request), pk=pk)
         body = MessageInputSerializer(data=request.data)
         body.is_valid(raise_exception=True)
-        text = body.validated_data.get("text", "").strip()
-        fields = body.validated_data.get("fields") or {}
+        # One message of a session at a time: a second one sent meanwhile waits
+        # here until the first is stored, so neither overwrites what the other
+        # one learned about the trip.
+        with transaction.atomic():
+            session = get_object_or_404(browser_sessions(self.request).select_for_update(), pk=pk)
+            return self._turn(session, body.validated_data)
+
+    def _turn(self, session, data):
+        text = data.get("text", "").strip()
+        fields = data.get("fields") or {}
 
         state = load_trip_state(session)
         previous_state = state.to_dict()
@@ -150,6 +158,15 @@ class MessageListCreateView(generics.ListAPIView):
             raise serializers.ValidationError(
                 {"fields": {"picked_place": ["This place is not in the last list."]}}
             )
+        # The day the user has open in the plan: a message without a day is about it.
+        focus = fields.pop("selected_day", None)
+        if focus is not None:
+            try:
+                focus = datetime.date.fromisoformat(str(focus)).isoformat()
+            except ValueError:
+                raise serializers.ValidationError(
+                    {"fields": {"selected_day": ["Must be a date, YYYY-MM-DD."]}}
+                ) from None
         last = session.messages.last()
         itinerary = load_itinerary(session)
         catalog = places.catalog(planner)
@@ -180,27 +197,27 @@ class MessageListCreateView(generics.ListAPIView):
                 suggestions=suggestions,
                 suggestions_fresh=offered is not None and last is not None and offered.pk == last.pk,
                 picked_place=picked,
+                focus_date=focus,
             )
         except LLMError as error:
             # Nothing is saved; the client can send the same message again.
             logger.warning("Chat turn failed: %s", type(error).__name__)
             raise ServiceUnavailable("The language model is temporarily unavailable.") from None
 
-        with transaction.atomic():
-            save_trip_state(session, state)
-            save_itinerary(session, itinerary)
-            user_message = None
-            if text:
-                user_message = Message.objects.create(
-                    session=session, role=Message.Role.USER, content=text
-                )
-            reply = Message.objects.create(
-                session=session,
-                role=Message.Role.ASSISTANT,
-                content=turn.reply,
-                result=turn.result,
-                suggestions=turn.suggestions,
+        save_trip_state(session, state)
+        save_itinerary(session, itinerary)
+        user_message = None
+        if text:
+            user_message = Message.objects.create(
+                session=session, role=Message.Role.USER, content=text
             )
+        reply = Message.objects.create(
+            session=session,
+            role=Message.Role.ASSISTANT,
+            content=turn.reply,
+            result=turn.result,
+            suggestions=turn.suggestions,
+        )
         return Response(
             {
                 "user_message": MessageSerializer(user_message).data if user_message else None,
