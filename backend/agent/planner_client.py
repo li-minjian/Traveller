@@ -92,6 +92,18 @@ class PlannerClient:
             raise PlannerUnavailable("Planner answer does not follow the contract.")
         return results
 
+    def place_search(self, kind: str, center: dict, *, limit: int = 6, cuisine: str | None = None) -> list[dict]:
+        """POST /place-search: sights or restaurants around a point; an empty list if none."""
+        places = self._post("/place-search", {
+            "kind": kind,
+            "center": {"latitude": center["latitude"], "longitude": center["longitude"]},
+            "limit": limit,
+            "cuisine": cuisine,
+        }).get("places")
+        if not isinstance(places, list):
+            raise PlannerUnavailable("Planner answer does not follow the contract.")
+        return [place for place in places if isinstance(place, dict) and place.get("name")]
+
     def local_routes(
         self,
         origin: dict,

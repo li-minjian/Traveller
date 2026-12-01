@@ -9,7 +9,7 @@ in the extraction prompt.
 
 import json
 
-PROMPT_VERSION = "v7"
+PROMPT_VERSION = "v8"
 
 WEEKDAYS = ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday")
 
@@ -21,6 +21,9 @@ PERSONA = (
     "(outbound and return flight) or one-way, and explain the results. Once the user has "
     "picked a connection, you also plan the way from their address to the departure airport "
     "and from the arrival airport to their accommodation (public transport, taxi or car). "
+    "For the days there, you note the user's own appointments and list sights and "
+    "restaurants near a place; the lists come from map data without ratings, so you "
+    "never call a place good, popular or the best. "
     "You cannot book anything, and you have no hotel search, long-distance trains, rental "
     "cars or weather data yet. If the user asks for one of those, say so in one short "
     "sentence and continue with the trip.\n"
@@ -97,6 +100,41 @@ EXTRACTION_SCHEMA = {
             "type": ["string", "null"],
             "enum": ["transit", "taxi", None],
             "description": "How the user wants to get from the arrival airport to the accommodation.",
+        },
+        # The days of the stay (agent/day_plan.py). Not part of the trip state either.
+        "suggest_kind": {
+            "type": ["string", "null"],
+            "enum": ["sights", "restaurants", None],
+            "description": "What the user wants suggestions for at the destination.",
+        },
+        "plan_date": {
+            "type": ["string", "null"],
+            "description": "Day of the stay the message is about, YYYY-MM-DD.",
+        },
+        "plan_time": {
+            "type": ["string", "null"],
+            "description": "Start time on that day, HH:MM (24 hours).",
+        },
+        "plan_end": {"type": ["string", "null"], "description": "End time on that day, HH:MM."},
+        "suggest_near": {
+            "type": ["string", "null"],
+            "description": "Place the suggestions should be near, as the user named it.",
+        },
+        "suggest_cuisine": {
+            "type": ["string", "null"],
+            "description": "Kind of food as one English word, e.g. italian, seafood, sushi, vegetarian.",
+        },
+        "picked_place": {
+            "type": ["integer", "null"],
+            "description": "Number of the place in the last list of sights or restaurants the user picks.",
+        },
+        "appointment": {
+            "type": ["string", "null"],
+            "description": "Short title of a fixed plan of the user's own on a day of the stay.",
+        },
+        "appointment_place": {
+            "type": ["string", "null"],
+            "description": "Where that appointment is, as the user named it.",
         },
         "inferred": {
             "type": "array",
@@ -196,6 +234,20 @@ def extraction_system(
         "its number there. If the latest assistant message listed such ways, a bare number "
         "means one of them and not `selected_option`; `selected_option` is only for flight "
         "connections. \"Taxi\" is not a number: set the mode instead.\n"
+        "- The days of the stay. These fields never change the trip data: a date in a "
+        "message about what to do there is `plan_date`, not a departure or return date, "
+        "and a place there is never origin or destination.\n"
+        "  `appointment`: a fixed plan of the user's own (\"am 14. habe ich von 10 bis 18 Uhr "
+        "eine Konferenz im Kongresszentrum\"): the title (\"Konferenz\"), with `plan_date`, "
+        "`plan_time` and `plan_end` for the times and `appointment_place` for where.\n"
+        "  `suggest_kind`: the user asks what there is (\"welche Restaurants gibt es "
+        "danach\", \"was kann ich mir ansehen\", \"a museum for Tuesday\"). Set `plan_date` "
+        "if a day is named or clear from the conversation, `plan_time` for a time, "
+        "`suggest_near` for a place (\"beim Hotel\", \"in Belém\"), `suggest_cuisine` for a "
+        "kind of food.\n"
+        "  `picked_place`: the user picks from the last list of sights or restaurants "
+        "(\"Nummer 2 um 19 Uhr\", \"das erste\"); put a time into `plan_time`. When the asked "
+        "field is picked_place, a bare number belongs to it, not to `selected_option`.\n"
         "  When the asked field is selected_option, home_address or accommodation_address, a "
         "bare answer (\"2\", \"Florastraße 10\") belongs to it.\n"
         "- The user can also fill in a form next to the chat; its values are already in "
@@ -315,6 +367,16 @@ DOOR_TASKS = {
         "the name of the accommodation, so the way from the airport can be planned."
     ),
 }
+TASK_DAY = (
+    "The user planned a day of the stay or asked for sights or restaurants (see facts, "
+    "`done`). Confirm that in one short sentence. The entries, the list and the closing "
+    "line are added below your text automatically: name no place, time, distance or price, "
+    "judge no place, ask nothing, and end with a colon."
+)
+TASK_DAY_PROBLEM = (
+    "Something about the day plan could not be done (see the values that could not be "
+    "used). Say in one sentence what is missing and ask for exactly that."
+)
 TASK_PLAN_DONE = (
     "The trip is planned from door to door and shown in the list and on the map. Answer the "
     "user briefly and mention that they can change the flight, an address or the means of "

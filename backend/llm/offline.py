@@ -101,7 +101,9 @@ def extract(text: str, *, today: datetime.date | None = None, asked: str | None 
          "return_earliest", "return_latest", "one_way",
          "travelers", "budget_amount", "budget_basis", "max_stops",
          "selected_option", "home_address", "accommodation_address",
-         "access_mode", "egress_mode", "access_option", "egress_option")
+         "access_mode", "egress_mode", "access_option", "egress_option",
+         "suggest_kind", "plan_date", "plan_time", "plan_end", "suggest_near",
+         "suggest_cuisine", "picked_place", "appointment", "appointment_place")
     )
     result["cleared"] = []
     result["inferred"] = []
@@ -194,6 +196,7 @@ def extract(text: str, *, today: datetime.date | None = None, asked: str | None 
         if bare.lower() in _NUMBER_WORDS or bare.isdigit():
             result["travelers"] = _number(bare.lower())
     _door_to_door(result, text, lower, bare, asked)
+    _day_plan(result, text, lower, bare, asked)
     # A message without any trip data is small talk, not a search request.
     said_something = result["confirmed"] or any(
         result[name] is not None
@@ -246,7 +249,9 @@ def _door_to_door(result: dict, text: str, lower: str, bare: str, asked: str | N
         mode = "transit"
     # "mit dem Taxi" alone is an answer about the means of transport, not an address.
     only_mode = mode is not None and not _STREET.search(bare)
-    if asked in _ADDRESS_FIELDS and result[asked] is None and not trip_data and len(bare) > 2:
+    # A question ("Welche Restaurants gibt es?") or a pick ("Nummer 2") is no address either.
+    other = "?" in bare or re.match(r"(nummer|nr\.?|option|variante|möglichkeit)\s*\d", bare.lower())
+    if asked in _ADDRESS_FIELDS and result[asked] is None and not trip_data and len(bare) > 2 and not other:
         if not result["confirmed"] and not only_mode and bare.lower() not in _NOT_A_PLACE:
             result[asked] = _address(bare)
     if mode:
@@ -261,6 +266,84 @@ def _door_to_door(result: dict, text: str, lower: str, bare: str, asked: str | N
             result["egress_mode"] = mode
         elif not to_stay:
             result["access_mode"] = mode
+
+
+# The days of the stay: appointments, sights, restaurants.
+_CUISINES = {
+    "italienisch": "italian", "italiener": "italian", "pizza": "pizza", "sushi": "sushi",
+    "japanisch": "japanese", "fisch": "seafood", "portugiesisch": "portuguese",
+    "vegetarisch": "vegetarian", "vegan": "vegan", "indisch": "indian", "chinesisch": "chinese",
+    "burger": "burger", "tapas": "tapas",
+}
+_RANGE = re.compile(r"\bvon\s+(\d{1,2})(?:[:.](\d{2}))?\s*(?:uhr\s*)?bis\s+(\d{1,2})(?:[:.](\d{2}))?\s*uhr")
+_AT = re.compile(r"\b(?:um|ab|gegen|at)\s+(\d{1,2})(?:[:.](\d{2}))?\s*uhr")
+_APPOINTMENT = re.compile(
+    r"\bbis\s+\d{1,2}(?:[:.]\d{2})?\s*uhr\s+(?:eine[nrm]?\s+|ein\s+|das\s+|die\s+|den\s+)?([^,.;?!]+?)"
+    r"(?:\s+(?:in der|in dem|im|in|am|bei|an der)\s+([^,.;?!]+))?(?=[,.;?!]|$)", re.IGNORECASE,
+)
+_NEAR = re.compile(r"in der nähe (?:von |vom |des |der )?([^,.?!]+)", re.IGNORECASE)
+
+
+def _hhmm(hour: str, minute: str | None) -> str | None:
+    return f"{int(hour):02d}:{minute or '00'}" if int(hour) < 24 else None
+
+
+def _day_plan(result: dict, text: str, lower: str, bare: str, asked: str | None) -> None:
+    """Appointments, wishes for sights or restaurants, and picks from a list of places."""
+    food = re.search(r"\b(restaurants?|essen gehen|abendessen|mittagessen|etwas essen)\b", lower)
+    sights = re.search(
+        r"\b(sehenswürdigkeit\w*|sightseeing|museum|museen|ansehen|anschauen|besichtigen|unternehmen)\b", lower
+    )
+    span = _RANGE.search(lower)
+    appointment = _APPOINTMENT.search(text) if span else None
+
+    number = None
+    if asked == "picked_place":
+        numbered = re.search(r"\b(?:nummer|nr\.?|option|platz)\s*(\d+)\b", lower)
+        ordinal = re.search(r"\b(" + "|".join(_ORDINALS) + r"|erstes|zweites|drittes)\b", lower)
+        leading = re.match(r"\s*(\d+)\b(?!\s*(?:uhr|:|\.))", lower)
+        if result["selected_option"] is not None:
+            number = result["selected_option"]
+        elif numbered:
+            number = int(numbered.group(1))
+        elif ordinal:
+            number = _ORDINALS.get(ordinal.group(1)) or {"erstes": 1, "zweites": 2, "drittes": 3}[ordinal.group(1)]
+        elif leading:
+            number = int(leading.group(1))
+    if not (food or sights or appointment or number is not None):
+        return
+
+    # A date in such a message is a day of the stay, not a new travel date.
+    result["plan_date"] = result["departure_earliest"] or result["return_earliest"]
+    for name in ("departure_earliest", "departure_latest", "return_earliest", "return_latest"):
+        result[name] = None
+    at = _AT.search(lower)
+    if span:
+        result["plan_time"] = _hhmm(span.group(1), span.group(2))
+        result["plan_end"] = _hhmm(span.group(3), span.group(4))
+    elif at:
+        result["plan_time"] = _hhmm(at.group(1), at.group(2))
+    if appointment:
+        result["appointment"] = appointment.group(1).strip()
+        result["appointment_place"] = (appointment.group(2) or "").strip() or None
+    if number is not None:
+        # The number picks a place, not a flight.
+        result["picked_place"] = number
+        result["selected_option"] = None
+    if food:
+        result["suggest_kind"] = "restaurants"
+        result["suggest_cuisine"] = next(
+            (kind for word, kind in _CUISINES.items() if re.search(r"\b" + word, lower)), None
+        )
+    elif sights and not appointment:
+        result["suggest_kind"] = "sights"
+    near = _NEAR.search(text)
+    if near and result["suggest_kind"]:
+        result["suggest_near"] = near.group(1).strip()
+        # "in der Nähe von Belém" names a place there, not the city to fly from.
+        for name in ("origin", "destination"):
+            if result[name] and result[name] in result["suggest_near"]:
+                result[name] = None
 
 
 def _address(text: str) -> str:

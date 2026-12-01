@@ -34,6 +34,11 @@ DOOR_LABELS = {
     "access": "Weg zum Flughafen",
     "egress": "Weg zur Unterkunft",
     "access_option": "Auswahl des Wegs zum Flughafen",
+    "day_plan": "Tagesplanung",
+    "plan_date": "Tag",
+    "picked_place": "Auswahl aus der Liste",
+    "suggestions": "Vorschläge",
+    "suggest_near": "Ort für die Suche",
     "egress_option": "Auswahl des Wegs zur Unterkunft",
 }
 
@@ -374,3 +379,70 @@ def way_choices(kind: str, options: list[dict], chosen: dict) -> str:
     if taxi or example:
         planned += f" Sag {taxi}{example}, wenn du es anders möchtest."
     return f"{text}\n{planned}"
+
+
+# -- days of the stay ----------------------------------------------------------
+
+WEEKDAYS = ("Montag", "Dienstag", "Mittwoch", "Donnerstag", "Freitag", "Samstag", "Sonntag")
+CATEGORY_LABELS = {
+    "attraction": "Sehenswürdigkeit", "museum": "Museum", "gallery": "Galerie", "viewpoint": "Aussichtspunkt",
+    "castle": "Burg oder Schloss", "monument": "Denkmal", "restaurant": "Restaurant",
+}
+DAY_PROGRESS = "Gern, hier ist das für deinen Tag:"
+DAY_PROBLEM = "Sag es mir bitte noch einmal etwas genauer, zum Beispiel mit Tag und Uhrzeit."
+DAY_ASK_TIME = "Um wie viel Uhr möchtest du dort sein? Dann trage ich die Uhrzeit ein."
+PLACE_LIST_CLOSING = {
+    "restaurants": (
+        "Bewertungen gibt es in diesen Daten nicht; die Liste ist nach Entfernung sortiert. "
+        "Sag zum Beispiel „Nummer 2 um 19 Uhr“ oder klick auf „In den Tag übernehmen“."
+    ),
+    "sights": (
+        "Die Liste ist nach Bekanntheit sortiert. "
+        "Sag zum Beispiel „Nummer 1 um 10 Uhr“ oder klick auf „In den Tag übernehmen“."
+    ),
+}
+
+
+def weekday(iso: str) -> str:
+    """ "2026-12-14" -> "Montag, 14.12." """
+    day = datetime.date.fromisoformat(iso[:10])
+    return f"{WEEKDAYS[day.weekday()]}, {day.strftime('%d.%m.')}"
+
+
+def _metres(distance) -> str | None:
+    if distance is None:
+        return None
+    return f"{distance} m" if distance < 1000 else f"{distance / 1000:.1f} km".replace(".", ",")
+
+
+def place_row(number: int, place: dict) -> str:
+    """One place of a list: name, what it is, how far, when it is open, what it costs."""
+    if place.get("kind") == "restaurant":
+        what = ", ".join(place.get("cuisine") or []) or "Restaurant"
+    else:
+        what = CATEGORY_LABELS.get(place.get("category"), "Sehenswürdigkeit")
+    parts = [place["name"], what]
+    for part in (_metres(place.get("distance_m")), place.get("opening_hours")):
+        if part:
+            parts.append(part)
+    if place.get("charge"):
+        parts.append(f"Eintritt {place['charge']}")
+    elif place.get("fee") is False:
+        parts.append("Eintritt frei")
+    return f"{number}. " + " · ".join(parts)
+
+
+def place_list(kind: str, places: list[dict], date_iso: str, near: str) -> str:
+    title = "Restaurants" if kind == "restaurants" else "Sehenswürdigkeiten"
+    rows = "\n".join(place_row(number, place) for number, place in enumerate(places, start=1))
+    return f"{title} am {weekday(date_iso)}, in der Nähe von {near}:\n{rows}"
+
+
+def day_item(item: dict) -> str:
+    """ "Eingetragen: Montag, 14.12., 19:00–20:30 Uhr · Aqui há Peixe" """
+    when = weekday(item["date"])
+    if item.get("start"):
+        when += f", {item['start']}" + (f"–{item['end']}" if item.get("end") else "") + " Uhr"
+    where = (item.get("place") or {}).get("name")
+    title = item["title"] + (f" ({where})" if where and where != item["title"] else "")
+    return f"Eingetragen: {when} · {title}" + ("" if item.get("start") else " (noch ohne Uhrzeit)")

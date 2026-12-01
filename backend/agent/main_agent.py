@@ -20,7 +20,7 @@ from dataclasses import dataclass, field
 
 from django.conf import settings
 
-from agent import door_to_door, optimizer, places, prompts, texts
+from agent import day_plan, door_to_door, optimizer, places, prompts, texts
 from agent.planner_client import PlannerUnavailable
 from llm import Message
 from planning.itinerary import ACCOMMODATION, HOME, Itinerary
@@ -47,6 +47,8 @@ class Turn:
     result: dict | None
     #: Fields whose new values were invalid and not taken over, with the reason.
     rejected: dict[str, str]
+    #: A list of sights or restaurants offered with this reply, or None.
+    suggestions: dict | None = None
 
 
 @dataclass
@@ -79,6 +81,9 @@ def handle_message(
     itinerary: Itinerary | None = None,
     journeys: list[dict] | tuple = (),
     selected_journey: str | None = None,
+    suggestions: dict | None = None,
+    suggestions_fresh: bool = False,
+    picked_place: str | None = None,
 ) -> Turn:
     """Process one user message. `state` is changed in place; saving is the caller's job.
 
@@ -90,6 +95,10 @@ def handle_message(
     caller), `journeys` the connections of the last search the user can pick
     from, `selected_journey` the ID of one they clicked. Without an itinerary
     the agent only searches.
+
+    `suggestions` is the last list of sights or restaurants the agent offered
+    (`suggestions_fresh`: with its latest reply), `picked_place` the ID of a
+    place of that list the user clicked.
     """
     today = today or datetime.date.today()
     before = previous_state if previous_state is not None else state.to_dict()
@@ -103,7 +112,7 @@ def handle_message(
     if text:
         reading = read_message(
             state, text, history=history, llm=llm, today=today, catalog=places.catalog(planner),
-            pending=door_to_door.pending(itinerary, journeys) if itinerary is not None else None,
+            pending=_pending(itinerary, journeys, suggestions_fresh),
         )
     after = state.to_dict()
     changed = after != before
@@ -112,6 +121,9 @@ def handle_message(
         for name, role in (("origin", HOME), ("destination", ACCOMMODATION)):
             if after[name]["value"] != (before.get(name) or {}).get("value"):
                 itinerary.drop_place(role)
+                if role == ACCOMMODATION:
+                    # Another destination: the plans for the days there are gone too.
+                    itinerary.items.clear()
     if form_changes:
         # Tell the reply step what the user set in the form, so it confirms it.
         form_note = (
@@ -158,6 +170,25 @@ def handle_message(
             itinerary, reading.extras, journeys=journeys, state=state, planner=planner,
             selected_id=selected_journey,
         )
+        # The days of the stay: appointments, lists of places, picks from a list.
+        days = day_plan.advance(
+            itinerary, reading.extras, state=state, planner=planner,
+            suggestions=suggestions, picked_id=picked_place,
+        )
+        if days is not None:
+            reading.rejected.update(days.problems)
+            if step is not None:
+                reading.rejected.update(step.problems)
+            # What door to door changed in the same message is reported first.
+            details = [*(step.details if step is not None else []), *days.details]
+            if details:
+                answer = reply(prompts.TASK_DAY, {"done": days.done}, texts.DAY_PROGRESS)
+            else:
+                answer = reply(prompts.TASK_DAY_PROBLEM, {}, texts.DAY_PROBLEM)
+            parts = [answer, *details]
+            if days.closing:
+                parts.append(days.closing)
+            return Turn("\n".join(parts), None, reading.rejected, days.suggestions)
         if step is not None:
             reading.rejected.update(step.problems)
             parts = [reply(step.task, step.facts, step.draft), *step.details]
@@ -228,6 +259,17 @@ def handle_message(
     return Turn(reply(prompts.TASK_NO_RESULTS, facts, draft) + listing, result, reading.rejected)
 
 
+def _pending(itinerary, journeys, suggestions_fresh: bool) -> str | None:
+    """The open question after the search, so a bare answer can be read against it."""
+    if itinerary is None:
+        return None
+    pending = door_to_door.pending(itinerary, journeys)
+    # A list of places was just shown: a bare number picks from it.
+    if suggestions_fresh and pending != door_to_door.SELECTED:
+        return "picked_place"
+    return pending
+
+
 def read_message(
     state: TripState,
     text: str,
@@ -290,7 +332,7 @@ def read_message(
         intent=intent if intent in ("trip_info", "question", "smalltalk", "other") else "other",
         note=note,
         changes=changes,
-        extras=door_to_door.extras(data),
+        extras={**door_to_door.extras(data), **day_plan.extras(data)},
         dropped=[
             name
             for name, value in changes.items()

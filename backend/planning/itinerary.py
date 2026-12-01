@@ -5,6 +5,7 @@ state: `load_itinerary` reads it, the agent changes it, `save_itinerary` writes
 it back. Nothing here talks to an LLM or to the Journey Planner.
 
     places   home, accommodation                      (model Place)
+    items    what the user does on the days there     (model DayItem)
     routes   access -> main -> egress, return         (model Route)
     legs     the sections of one route                (model Leg)
 
@@ -34,7 +35,7 @@ from decimal import Decimal
 
 from django.db import transaction
 
-from planning.models import Leg, Place, PlanningSession, Route
+from planning.models import DayItem, Leg, Place, PlanningSession, Route
 
 ACCESS, MAIN, EGRESS, RETURN = "access", "main", "egress", "return"
 # Order of a trip; also the order in the API.
@@ -173,6 +174,9 @@ class Itinerary:
     modes: dict[str, str] = field(default_factory=lambda: {ACCESS: "transit", EGRESS: "transit"})
     #: The ways to choose from, per kind (access, egress); the best by public transport first.
     options: dict[str, list[dict]] = field(default_factory=dict)
+    #: The entries of the days of the stay, ordered by day and time:
+    #: {"date", "start", "end", "kind", "title", "place"}; times are "HH:MM" or None.
+    items: list[dict] = field(default_factory=list)
 
     # -- changes ---------------------------------------------------------
 
@@ -254,6 +258,21 @@ class Itinerary:
         self.modes[kind] = "transit"
         return True
 
+    def add_item(self, item: dict) -> dict:
+        """Put an entry into its day. The same place on the same day is replaced, not doubled."""
+        place_id = (item.get("place") or {}).get("id")
+        self.items = [
+            other for other in self.items
+            if not (other["date"] == item["date"] and (
+                (place_id and (other.get("place") or {}).get("id") == place_id)
+                or (not place_id and other["kind"] == item["kind"] and other["title"] == item["title"])
+            ))
+        ]
+        self.items.append(item)
+        # Entries without a time come last in their day.
+        self.items.sort(key=lambda entry: (entry["date"], entry.get("start") or "99:99"))
+        return item
+
     def clear_routes(self) -> None:
         """A new search: the old choice no longer belongs to the results."""
         self.routes.clear()
@@ -299,6 +318,7 @@ class Itinerary:
             "modes": dict(self.modes),
             "routes": routes,
             "options": {kind: self.options.get(kind, []) for kind in (ACCESS, EGRESS)},
+            "items": list(self.items),
             "airport_buffer_minutes": AIRPORT_BUFFER_MINUTES,
             "total_price": total_price(routes, travelers),
         }
@@ -359,6 +379,16 @@ def load_itinerary(session: PlanningSession) -> Itinerary:
             "longitude": place.longitude,
             "source": place.data_source,
         }
+    for item in session.day_items.all():
+        itinerary.items.append({
+            "date": item.date.isoformat(),
+            "start": item.start.strftime("%H:%M") if item.start else None,
+            "end": item.end.strftime("%H:%M") if item.end else None,
+            "kind": item.kind,
+            "title": item.title,
+            "place": item.place,
+        })
+    itinerary.items.sort(key=lambda entry: (entry["date"], entry.get("start") or "99:99"))
     for route in session.routes.prefetch_related("legs"):
         legs = [
             {
@@ -425,6 +455,15 @@ def save_itinerary(session: PlanningSession, itinerary: Itinerary) -> None:
             data_source=place.get("source") or "",
         )
         for role, place in itinerary.places.items()
+    )
+
+    session.day_items.all().delete()
+    DayItem.objects.bulk_create(
+        DayItem(
+            session=session, date=item["date"], start=item.get("start"), end=item.get("end"),
+            kind=item["kind"], title=item["title"][:200], place=item.get("place") or {},
+        )
+        for item in itinerary.items
     )
 
     session.routes.all().delete()

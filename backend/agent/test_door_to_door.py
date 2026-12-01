@@ -411,6 +411,7 @@ class ConversationTests(TestCase):
             "status": "empty", "title": None, "places": {"home": None, "accommodation": None},
             "modes": {"access": "transit", "egress": "transit"}, "routes": [],
             "options": {"access": [], "egress": []},
+            "items": [],
             "airport_buffer_minutes": 120, "total_price": None,
         })
 

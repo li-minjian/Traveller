@@ -140,6 +140,17 @@ class MessageListCreateView(generics.ListAPIView):
             raise serializers.ValidationError(
                 {"fields": {"selected_journey": ["This connection is not in the last search result."]}}
             )
+        # A click on "add to the day" in a list of places: not a trip-state field either.
+        picked = fields.pop("picked_place", None)
+        offered = session.messages.filter(suggestions__isnull=False).last()
+        suggestions = offered.suggestions if offered else None
+        if picked is not None and not any(
+            place.get("id") == picked for place in (suggestions or {}).get("places", [])
+        ):
+            raise serializers.ValidationError(
+                {"fields": {"picked_place": ["This place is not in the last list."]}}
+            )
+        last = session.messages.last()
         itinerary = load_itinerary(session)
         catalog = places.catalog(planner)
         rejected = catalog.check(fields) if catalog else {}
@@ -166,6 +177,9 @@ class MessageListCreateView(generics.ListAPIView):
                 itinerary=itinerary,
                 journeys=journeys,
                 selected_journey=selected,
+                suggestions=suggestions,
+                suggestions_fresh=offered is not None and last is not None and offered.pk == last.pk,
+                picked_place=picked,
             )
         except LLMError as error:
             # Nothing is saved; the client can send the same message again.
@@ -185,6 +199,7 @@ class MessageListCreateView(generics.ListAPIView):
                 role=Message.Role.ASSISTANT,
                 content=turn.reply,
                 result=turn.result,
+                suggestions=turn.suggestions,
             )
         return Response(
             {

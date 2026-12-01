@@ -75,6 +75,17 @@ class StackSmokeTest(unittest.TestCase):
         self.assertTrue(trip["places"]["home"] and trip["places"]["accommodation"])
         self.assertTrue(all(leg["geometry"] for leg in access["legs"] + egress["legs"]))
 
+        # The days there: a list of restaurants from the Places Service, one of them into the day.
+        day = f"20.05.{year}"
+        turn = api(messages, 201, {"text": f"Welche Restaurants gibt es am {day}?"})
+        offered = turn["reply"]["suggestions"]
+        self.assertEqual((offered["kind"], offered["date"]), ("restaurants", f"{year}-05-20"))
+        self.assertTrue(offered["places"])
+        self.assertTrue(all(place["sources"] == ["sample"] for place in offered["places"]))
+        api(messages, 201, {"fields": {"picked_place": offered["places"][0]["id"]}})
+        [item] = api(itinerary, 200)["items"]
+        self.assertEqual((item["kind"], item["title"]), ("restaurant", offered["places"][0]["name"]))
+
 
 if __name__ == "__main__":
     unittest.main()

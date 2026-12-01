@@ -158,6 +158,9 @@ class Message(models.Model):
     content = models.TextField()
     # Search result attached to an answer of the agent, otherwise null.
     result = models.JSONField(null=True, blank=True)
+    # A list of sights or restaurants the agent offered with this answer:
+    # {"kind", "date", "time", "near", "places"}; otherwise null.
+    suggestions = models.JSONField(null=True, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:
@@ -165,3 +168,30 @@ class Message(models.Model):
 
     def __str__(self) -> str:
         return f"{self.role}: {self.content[:50]}"
+
+
+class DayItem(models.Model):
+    """An entry in a day of the stay: an appointment of the user, a sight, a restaurant."""
+
+    class Kind(models.TextChoices):
+        APPOINTMENT = "appointment"
+        SIGHT = "sight"
+        RESTAURANT = "restaurant"
+
+    session = models.ForeignKey(PlanningSession, on_delete=models.CASCADE, related_name="day_items")
+    date = models.DateField()
+    # Local time at the destination; both empty if the user gave no time.
+    start = models.TimeField(null=True, blank=True)
+    end = models.TimeField(null=True, blank=True)
+    kind = models.CharField(max_length=12, choices=Kind.choices)
+    title = models.CharField(max_length=200)
+    # The place as the Places Service delivered it (name, coordinates,
+    # description, picture, opening hours …); for an appointment the place the
+    # user named, or empty.
+    place = models.JSONField(default=dict, blank=True)
+
+    class Meta:
+        ordering = ["date", "start", "id"]
+
+    def __str__(self) -> str:
+        return f"{self.date} {self.title}"
