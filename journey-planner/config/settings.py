@@ -60,6 +60,12 @@ LOCAL_ROUTES = env("LOCAL_ROUTES", "estimate").strip().lower()
 # name and a contact; set it in .env, the default names no person.
 HTTP_USER_AGENT = env("HTTP_USER_AGENT", "traveller-prototype/0.1").strip()
 
+# Sights and restaurants: "dummy" (invented places, no network) or
+# "places-service" (domain-services/services/places-service).
+PLACES_PROVIDER = env("PLACES_PROVIDER", "dummy").strip().lower()
+PLACES_SERVICE_URL = env("PLACES_SERVICE_URL", "http://localhost:8102")
+PLACES_SERVICE_TIMEOUT_SECONDS = float(env("PLACES_SERVICE_TIMEOUT_SECONDS", "12"))
+
 LOGGING = {
     "version": 1,
     "disable_existing_loggers": False,

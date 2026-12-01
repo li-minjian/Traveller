@@ -12,6 +12,13 @@ services:
       FLIGHT_PROVIDER: dummy
       GEOCODER: dummy
       LOCAL_ROUTES: estimate
+      PLACES_PROVIDER: places-service
+    ports: !reset []
+  # Invented places: the CI stack never calls OpenStreetMap or Wikipedia.
+  places-service:
+    image: ${COMPOSE_PROJECT_NAME}-places-service:ci
+    environment:
+      PLACES_SOURCE: sample
     ports: !reset []
   # The CI stack never calls Travelpayouts: the planner uses the sample flights,
   # and the placeholder token only lets the service start.

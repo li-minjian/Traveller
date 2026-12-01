@@ -93,3 +93,15 @@ class LocalRouteRequestSerializer(serializers.Serializer):
             if moment is not None and moment.tzinfo is None:
                 raise serializers.ValidationError({name: ["Needs a UTC offset."]})
         return attrs
+
+
+class PlaceSearchRequestSerializer(serializers.Serializer):
+    """POST /place-search: sights or restaurants around a point."""
+
+    kind = serializers.ChoiceField(choices=("sights", "restaurants"))
+    center = PointSerializer()
+    limit = serializers.IntegerField(min_value=1, max_value=20, default=6)
+    radius_km = serializers.FloatField(min_value=0.1, max_value=20, required=False, allow_null=True)
+    #: Restaurants only, e.g. "italian".
+    cuisine = serializers.CharField(max_length=40, required=False, allow_null=True, allow_blank=True)
+    language = serializers.ChoiceField(choices=("de", "en"), default="de")

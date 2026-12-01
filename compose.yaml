@@ -84,6 +84,9 @@ services:
       GEOCODER: ${GEOCODER:-photon}
       LOCAL_ROUTES: ${LOCAL_ROUTES:-transitous}
       HTTP_USER_AGENT: ${HTTP_USER_AGENT:-traveller-prototype/0.1}
+      # Sights and restaurants: places-service (the container below) or dummy.
+      PLACES_PROVIDER: ${PLACES_PROVIDER:-places-service}
+      PLACES_SERVICE_URL: http://places-service:8000
     volumes:
       - ./journey-planner:/app:z
       - ./docs/contracts:/docs/contracts:ro,z
@@ -106,6 +109,27 @@ services:
   # from Travelpayouts over the Domain Service contract. It needs
   # TRAVELPAYOUTS_API_TOKEN in .env. Without the token only this service
   # stops; the planner then answers with its sample flights (FLIGHT_PROVIDER=auto).
+  # Sights and restaurants around a point, from OpenStreetMap, Wikidata and
+  # Wikipedia. Needs no key. PLACES_SOURCE=sample answers without network.
+  places-service:
+    build: ./domain-services/services/places-service
+    image: traveller-places-service:dev
+    environment:
+      PLACES_SOURCE: ${PLACES_SOURCE:-live}
+      PLACES_USER_AGENT: ${HTTP_USER_AGENT:-traveller-prototype/0.1}
+    ports:
+      - "127.0.0.1:8102:8000"
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=3)
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+
   flight-service:
     build: ./domain-services/services/flight-service
     image: traveller-flight-service:dev

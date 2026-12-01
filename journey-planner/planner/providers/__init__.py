@@ -8,8 +8,12 @@ from planner.providers.dummy_flights import DummyFlightProvider
 from planner.providers.flight_service import FallbackFlightProvider, FlightServiceProvider
 from planner.providers.geocoding import DummyGeocoder, PhotonGeocoder
 from planner.providers.local_routes import EstimateRoutes, TransitousRoutes
+from planner.providers.place_search import DummyPlaces, PlacesServiceClient
 
-__all__ = ["ProviderError", "TransportProvider", "get_geocoder", "get_local_routes", "get_providers"]
+__all__ = [
+    "ProviderError", "TransportProvider", "get_geocoder", "get_local_routes", "get_places",
+    "get_providers",
+]
 
 
 def get_providers() -> list[TransportProvider]:
@@ -47,3 +51,13 @@ def get_local_routes():
     if choice == "transitous":
         return TransitousRoutes(settings.HTTP_USER_AGENT)
     raise ImproperlyConfigured(f"Unknown LOCAL_ROUTES {choice!r}; use 'estimate' or 'transitous'.")
+
+
+def get_places():
+    """Who knows sights and restaurants around a point."""
+    choice = settings.PLACES_PROVIDER
+    if choice == "dummy":
+        return DummyPlaces()
+    if choice == "places-service":
+        return PlacesServiceClient(settings.PLACES_SERVICE_URL, settings.PLACES_SERVICE_TIMEOUT_SECONDS)
+    raise ImproperlyConfigured(f"Unknown PLACES_PROVIDER {choice!r}; use 'dummy' or 'places-service'.")

@@ -11,6 +11,7 @@ class NoDatabaseTestRunner(DiscoverRunner):
         settings.FLIGHT_PROVIDER = "dummy"
         settings.GEOCODER = "dummy"
         settings.LOCAL_ROUTES = "estimate"
+        settings.PLACES_PROVIDER = "dummy"
 
     def setup_databases(self, **kwargs):
         return None

@@ -1,0 +1,130 @@
+"""Sights and restaurants around a point.
+
+Two sources behind one interface:
+
+* `DummyPlaces`: no network. A few invented places at fixed offsets from the
+  centre, so tests and the CI stack always get the same answer.
+* `PlacesServiceClient`: the Places Service
+  (domain-services/services/places-service), asked over HTTP like the Flight
+  Service. It answers with places from OpenStreetMap, ranked and described
+  with Wikidata and Wikipedia.
+
+A place is a dict as the Places Service delivers it: `id`, `kind` ("sight" or
+"restaurant"), `name`, `category`, `coordinates`, `distance_m`, `address`,
+`description`, `image_url`, `wikipedia_url`, `website`, `phone`,
+`opening_hours`, `fee`, `charge`, `cuisine`, `popularity`, `sources`.
+"""
+
+import json
+import logging
+import math
+import urllib.error
+import urllib.request
+
+from planner.providers.base import ProviderError
+
+logger = logging.getLogger(__name__)
+
+KINDS = ("sights", "restaurants")
+SEARCH_PATH = "/api/v1/place-searches/"
+
+# (name, category, offset north, offset east, extras)
+_DUMMY = {
+    "sights": (
+        ("Beispiel-Burg", "attraction", 0.004, 0.002,
+         {"popularity": 31, "opening_hours": "Mo-Su 09:00-18:00", "fee": True, "charge": "15 EUR",
+          "description": "Die Beispiel-Burg ist ein erfundener Ort für Tests."}),
+        ("Beispiel-Museum", "museum", -0.003, 0.004,
+         {"popularity": 26, "opening_hours": "Tu-Su 10:00-18:00", "fee": True, "charge": "10 EUR",
+          "description": "Das Beispiel-Museum ist ein erfundener Ort für Tests."}),
+        ("Beispiel-Aussichtspunkt", "viewpoint", 0.006, -0.003, {"popularity": 18, "fee": False}),
+    ),
+    "restaurants": (
+        ("Beispiel-Fischrestaurant", "restaurant", 0.001, 0.001,
+         {"cuisine": ["seafood", "portuguese"], "opening_hours": "Tu-Sa 12:00-22:30"}),
+        ("Trattoria Beispiel", "restaurant", -0.002, 0.001,
+         {"cuisine": ["italian", "pizza"], "opening_hours": "Mo-Su 12:00-23:00"}),
+        ("Beispiel-Bistro", "restaurant", 0.002, -0.002, {"cuisine": ["regional"]}),
+    ),
+}
+
+
+def _metres(lat1: float, lon1: float, lat2: float, lon2: float) -> int:
+    phi1, phi2 = math.radians(lat1), math.radians(lat2)
+    a = (math.sin((phi2 - phi1) / 2) ** 2
+         + math.cos(phi1) * math.cos(phi2) * math.sin(math.radians(lon2 - lon1) / 2) ** 2)
+    return round(6371000 * 2 * math.asin(math.sqrt(a)))
+
+
+class DummyPlaces:
+    name = "dummy"
+
+    def search(self, kind: str, center: dict, *, limit: int = 6, radius_km=None, cuisine=None,
+               language: str = "de") -> list[dict]:
+        places = []
+        for index, (name, category, north, east, extras) in enumerate(_DUMMY[kind], start=1):
+            latitude = round(center["latitude"] + north, 6)
+            longitude = round(center["longitude"] + east, 6)
+            places.append({
+                "id": f"dummy-{kind}-{index}",
+                "kind": "sight" if kind == "sights" else "restaurant",
+                "name": name,
+                "category": category,
+                "coordinates": {"latitude": latitude, "longitude": longitude},
+                "distance_m": _metres(center["latitude"], center["longitude"], latitude, longitude),
+                "address": f"Beispielstraße {index}",
+                "description": None, "image_url": None, "wikipedia_url": None,
+                "website": f"https://example.org/{kind}/{index}", "phone": None,
+                "opening_hours": None, "fee": None, "charge": None, "cuisine": [],
+                "popularity": None, "sources": [self.name],
+                **extras,
+            })
+        if cuisine:
+            wanted = cuisine.lower()
+            places = [
+                place for place in places
+                if wanted in place["name"].lower() or any(wanted in item for item in place["cuisine"])
+            ]
+        return places[:limit]
+
+
+class PlacesServiceClient:
+    name = "places-service"
+
+    def __init__(self, base_url: str, timeout_seconds: float = 12.0, opener=None):
+        self._url = base_url.rstrip("/") + SEARCH_PATH
+        self._timeout = timeout_seconds
+        # `opener(url, body, timeout) -> (status code or None, parsed JSON)`; tests pass a fake.
+        self._post = opener or _post_json
+
+    def search(self, kind: str, center: dict, *, limit: int = 6, radius_km=None, cuisine=None,
+               language: str = "de") -> list[dict]:
+        body = {
+            "kind": kind,
+            "center": {"latitude": center["latitude"], "longitude": center["longitude"]},
+            "limit": limit, "language": language, "cuisine": cuisine or None,
+        }
+        if radius_km is not None:
+            body["radius_km"] = radius_km
+        status, answer = self._post(self._url, body, self._timeout)
+        if status != 200 or not isinstance(answer, dict) or not isinstance(answer.get("places"), list):
+            logger.warning("Places Service: no usable answer (HTTP %s)", status)
+            raise ProviderError("Places Service: no usable answer.")
+        if answer.get("status") == "unavailable":
+            raise ProviderError("Places Service: sources unavailable.")
+        # "partial": the places are there, some details are missing. Good enough to show.
+        return [place for place in answer["places"] if isinstance(place, dict) and place.get("name")]
+
+
+def _post_json(url: str, body: dict, timeout: float) -> tuple[int | None, object]:
+    request = urllib.request.Request(
+        url, data=json.dumps(body).encode("utf-8"),
+        headers={"Content-Type": "application/json", "Accept": "application/json"}, method="POST",
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=timeout) as response:
+            return response.status, json.loads(response.read().decode("utf-8"))
+    except urllib.error.HTTPError as error:
+        return error.code, None
+    except (OSError, ValueError):
+        return None, None

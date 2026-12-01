@@ -8,6 +8,7 @@ urlpatterns = [
     path("places", views.places, name="places"),
     path("geocode", views.GeocodeView.as_view(), name="geocode"),
     path("local-route", views.LocalRouteView.as_view(), name="local-route"),
+    path("place-search", views.PlaceSearchView.as_view(), name="place-search"),
     re_path(r"^", views.not_found),
 ]
 

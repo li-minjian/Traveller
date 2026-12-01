@@ -7,10 +7,17 @@ from rest_framework.views import APIView
 from planner.contract import (
     GeocodeRequestSerializer,
     LocalRouteRequestSerializer,
+    PlaceSearchRequestSerializer,
     SearchRequestSerializer,
 )
 from planner.errors import error_body
-from planner.providers import ProviderError, get_geocoder, get_local_routes, get_providers
+from planner.providers import (
+    ProviderError,
+    get_geocoder,
+    get_local_routes,
+    get_places,
+    get_providers,
+)
 from planner.providers.hubs import TERMINALS
 from planner.service import plan
 
@@ -60,6 +67,25 @@ class GeocodeView(APIView):
             return Response({"status": "error", "results": [], "error": _UNAVAILABLE})
         status = "ok" if results else "no_results"
         return Response({"status": status, "results": results, "error": None})
+
+
+class PlaceSearchView(APIView):
+    """POST /place-search – sights or restaurants around a point."""
+
+    def post(self, request):
+        serializer = PlaceSearchRequestSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+        try:
+            places = get_places().search(
+                data["kind"], dict(data["center"]), limit=data["limit"],
+                radius_km=data.get("radius_km"), cuisine=data.get("cuisine") or None,
+                language=data["language"],
+            )
+        except ProviderError:
+            return Response({"status": "error", "places": [], "error": _UNAVAILABLE})
+        status = "ok" if places else "no_results"
+        return Response({"status": status, "places": places, "error": None})
 
 
 class LocalRouteView(APIView):
