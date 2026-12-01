@@ -180,6 +180,70 @@ class AccommodationTests(unittest.TestCase):
         self.assertTrue(all(place["stars"] is None and place["website"] is None for place in answer["places"]))
 
 
+class ContinuedSearchTests(unittest.TestCase):
+    """ "Show me others": the same search, further down the list."""
+
+    def test_offset_gives_the_places_after_those_already_shown(self):
+        search = make(FakeTransport())
+        first = run(search, kind="restaurants", limit=2)
+        self.assertEqual([place["name"] for place in first["places"]], ["O Cadete", "la vita e bella"])
+        self.assertEqual((first["total"], first["offset"], first["has_more"]), (3, 0, True))
+        # The answer says how far around the centre it looked, also when nobody asked for a radius.
+        self.assertEqual(first["radius_km"], 1.0)
+        rest = run(search, kind="restaurants", limit=2, offset=2)
+        self.assertEqual([place["name"] for place in rest["places"]], ["Aqui há Peixe"])
+        self.assertEqual((rest["total"], rest["offset"], rest["has_more"]), (3, 2, False))
+        # Past the end there is nothing, and that is not an error.
+        self.assertEqual(run(search, kind="restaurants", limit=2, offset=4)["status"], "no_results")
+
+    def test_the_next_page_does_not_ask_the_sources_again(self):
+        transport = FakeTransport()
+        search = make(transport)
+        run(search, kind="accommodation", limit=2)
+        asked = len(transport.calls)
+        run(search, kind="accommodation", limit=2, offset=2)
+        run(search, kind="accommodation", limit=2, exclude_ids=["osm-W302"])
+        self.assertEqual(len(transport.calls), asked)
+        # Another place or another kind is a new question to the sources.
+        run(search, kind="accommodation", limit=2, category="hotel")
+        self.assertGreater(len(transport.calls), asked)
+
+    def test_excluded_places_do_not_come_back(self):
+        answer = run(make(FakeTransport()), kind="accommodation", exclude_ids=["osm-W302", "osm-N303"])
+        self.assertEqual([place["name"] for place in answer["places"]], ["Hotel do Chiado", "Artbeat Rooms"])
+        self.assertEqual(answer["total"], 2)
+
+    def test_a_minimum_of_stars_drops_places_without_stars_on_record(self):
+        answer = run(make(FakeTransport()), kind="accommodation", min_stars=4)
+        self.assertEqual([place["name"] for place in answer["places"]], ["Pestana Rua Augusta", "Hotel do Chiado"])
+        self.assertEqual(run(make(FakeTransport()), kind="accommodation", min_stars=5)["status"], "no_results")
+        # For sights and restaurants stars mean nothing: the wish is dropped, not an error.
+        self.assertEqual(len(run(make(FakeTransport()), kind="restaurants", min_stars=4)["places"]), 3)
+
+    def test_sights_get_their_text_for_the_page_that_is_shown(self):
+        transport = FakeTransport()
+        search = make(transport)
+        first = run(search, kind="sights", limit=1)
+        self.assertEqual([place["name"] for place in first["places"]], ["Castelo de São Jorge"])
+        second = run(search, kind="sights", limit=1, offset=1)
+        self.assertEqual([place["name"] for place in second["places"]], ["Arco da Rua Augusta"])
+        self.assertEqual(second["places"][0]["description"], "Der Arco da Rua Augusta ist ein Triumphbogen.")
+        self.assertEqual((second["total"], second["has_more"]), (4, True))
+
+    def test_wrong_values_are_named(self):
+        with self.assertRaises(RequestInvalid) as raised:
+            parse_request({"kind": "accommodation", "center": LISBON, "offset": -1, "exclude_ids": "osm-N1",
+                           "min_stars": 9})
+        self.assertEqual(sorted(raised.exception.fields), ["exclude_ids", "min_stars", "offset"])
+
+    def test_sample_places_can_be_paged_too(self):
+        page = run(SampleSearch(), kind="accommodation", limit=2, offset=2)
+        self.assertEqual([place["name"] for place in page["places"]], ["Pension Beispiel", "Beispiel-Apartments"])
+        self.assertEqual((page["total"], page["has_more"]), (6, True))
+        starred = run(SampleSearch(), kind="accommodation", min_stars=4)
+        self.assertEqual([place["name"] for place in starred["places"]], ["Hotel Beispiel", "Grand Hotel Beispiel"])
+
+
 class CacheTests(unittest.TestCase):
     def test_the_same_request_is_answered_from_memory(self):
         transport, now = FakeTransport(), [0.0]

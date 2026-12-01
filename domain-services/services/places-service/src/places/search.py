@@ -70,7 +70,23 @@ def _error(error: SourceError) -> dict[str, str]:
     return {"code": error.code, "message": error.message, "source": error.source}
 
 
-def result(request: SearchRequest, places: list[dict], errors: list[dict], *, failed: bool = False) -> dict:
+def window(request: SearchRequest, places: list[dict]) -> tuple[list[dict], int]:
+    """The part of the ordered matches this request asks for, and how many matches there are.
+
+    Places the caller excludes and, for accommodation, places below the wanted
+    stars drop out first; then `offset` places are skipped and `limit` taken.
+    """
+    matches = [entry for entry in places if entry["id"] not in request.exclude_ids]
+    if request.min_stars is not None:
+        matches = [entry for entry in matches if (entry.get("stars") or 0) >= request.min_stars]
+    return matches[request.offset:request.offset + request.limit], len(matches)
+
+
+def result(
+    request: SearchRequest, places: list[dict], errors: list[dict], *, failed: bool = False,
+    total: int | None = None,
+) -> dict:
+    total = len(places) if total is None else total
     if failed:
         status = "unavailable"
     elif errors:
@@ -81,7 +97,13 @@ def result(request: SearchRequest, places: list[dict], errors: list[dict], *, fa
         "status": status,
         "kind": request.kind,
         "center": {"latitude": request.latitude, "longitude": request.longitude},
+        # How far around the centre was searched: the default of the kind if none was asked for.
+        "radius_km": request.radius_km,
         "places": places,
+        # How many places match in all, and whether there are more after these.
+        "total": total,
+        "offset": request.offset,
+        "has_more": request.offset + len(places) < total,
         "errors": errors,
         "attribution": ATTRIBUTION,
     }
@@ -102,6 +124,9 @@ class PlaceSearch:
     ):
         self.photon, self.osm, self.wikidata, self.wikipedia = photon, osm, wikidata, wikipedia
         self._cache: dict[tuple, tuple[float, dict]] = {}
+        # What Photon and OpenStreetMap said about an area, so that "show me
+        # others" does not ask them again: {source key: (time, nearby, tags)}.
+        self._areas: dict[tuple, tuple[float, list, dict]] = {}
         self._cache_seconds = cache_seconds
         self._clock = clock
 
@@ -118,6 +143,26 @@ class PlaceSearch:
         return answer
 
     # -- shared steps ------------------------------------------------------
+
+    async def _area(self, request: SearchRequest, tag_groups) -> tuple[list[Nearby], dict, list[dict]]:
+        """The places of an area with their tags; (places, tags, errors of the tag source).
+
+        Raises SourceError if the list of places itself cannot be loaded.
+        """
+        key = request.source_key()
+        known = self._areas.get(key)
+        if known and self._clock() - known[0] < self._cache_seconds:
+            return known[1], known[2], []
+        nearby = await self._nearby(request, tag_groups)
+        errors: list[dict] = []
+        tags: dict = {}
+        try:
+            tags = await self.osm.tags([place.key for place in nearby])
+        except SourceError as error:
+            errors.append(_error(error))
+        if not errors:
+            self._areas[key] = (self._clock(), nearby, tags)
+        return nearby, tags, errors
 
     async def _nearby(self, request: SearchRequest, tag_groups) -> list[Nearby]:
         groups = await asyncio.gather(*(
@@ -164,18 +209,11 @@ class PlaceSearch:
     # -- sights --------------------------------------------------------------
 
     async def _sights(self, request: SearchRequest) -> dict:
-        errors: list[dict] = []
         try:
-            nearby = await self._nearby(request, SIGHT_TAGS)
+            nearby, tags, errors = await self._area(request, SIGHT_TAGS)
         except SourceError as error:
             logger.warning("Places: %s failed (%s)", error.source, error.code)
             return result(request, [], [_error(error)], failed=True)
-
-        tags: dict = {}
-        try:
-            tags = await self.osm.tags([place.key for place in nearby])
-        except SourceError as error:
-            errors.append(_error(error))
 
         places, ids = [], {}
         for place in nearby:
@@ -202,7 +240,7 @@ class PlaceSearch:
 
         # The best known first; places nobody wrote about come last, nearest first.
         places.sort(key=lambda entry: (-(entry["popularity"] or 0), entry["distance_m"]))
-        places = places[:request.limit]
+        places, total = window(request, places)
 
         # Text and picture only for the places that are shown.
         wanted: dict[str, dict[str, dict]] = {}
@@ -223,22 +261,16 @@ class PlaceSearch:
                     entry["image_url"] = summary.image_url
                     entry["wikipedia_url"] = summary.url
                     entry["sources"].append("wikipedia")
-        return result(request, places, errors)
+        return result(request, places, errors, total=total)
 
     # -- restaurants ---------------------------------------------------------
 
     async def _restaurants(self, request: SearchRequest) -> dict:
-        errors: list[dict] = []
         try:
-            nearby = await self._nearby(request, RESTAURANT_TAGS)
+            nearby, tags, errors = await self._area(request, RESTAURANT_TAGS)
         except SourceError as error:
             logger.warning("Places: %s failed (%s)", error.source, error.code)
             return result(request, [], [_error(error)], failed=True)
-        tags: dict = {}
-        try:
-            tags = await self.osm.tags([place.key for place in nearby])
-        except SourceError as error:
-            errors.append(_error(error))
 
         places = [self._base(request, place, tags.get(place.key, {}), "restaurant") for place in nearby]
         if request.cuisine:
@@ -248,28 +280,24 @@ class PlaceSearch:
                 if wanted in entry["name"].lower() or any(wanted in kind.lower() for kind in entry["cuisine"])
             ]
         places.sort(key=lambda entry: entry["distance_m"])
-        return result(request, places[:request.limit], errors)
+        places, total = window(request, places)
+        return result(request, places, errors, total=total)
 
     # -- accommodation -------------------------------------------------------
 
     async def _accommodation(self, request: SearchRequest) -> dict:
         """Hotels, hostels, guest houses and apartments, nearest first. No prices: none of the sources has them."""
-        errors: list[dict] = []
         # One kind only: all 50 places of the request are of that kind.
         groups = ((f"tourism:{request.category}",),) if request.category else ACCOMMODATION_TAGS
         try:
-            nearby = await self._nearby(request, groups)
+            nearby, tags, errors = await self._area(request, groups)
         except SourceError as error:
             logger.warning("Places: %s failed (%s)", error.source, error.code)
             return result(request, [], [_error(error)], failed=True)
-        tags: dict = {}
-        try:
-            tags = await self.osm.tags([place.key for place in nearby])
-        except SourceError as error:
-            errors.append(_error(error))
         places = [self._base(request, place, tags.get(place.key, {}), "accommodation") for place in nearby]
         places.sort(key=lambda entry: entry["distance_m"])
-        return result(request, places[:request.limit], errors)
+        places, total = window(request, places)
+        return result(request, places, errors, total=total)
 
 
 async def handle_search(body: bytes, search) -> tuple[int, dict[str, Any]]:

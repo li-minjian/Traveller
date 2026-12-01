@@ -8,7 +8,7 @@ test can rely on names, order and distances. They are marked with the source
 from __future__ import annotations
 
 from .request import SearchRequest
-from .search import distance_m, result
+from .search import distance_m, result, window
 
 # (name, category, offset north in degrees, offset east in degrees, extras)
 _SIGHTS = (
@@ -82,6 +82,7 @@ class SampleSearch:
             places.sort(key=lambda entry: (-(entry["popularity"] or 0), entry["distance_m"]))
         else:
             places.sort(key=lambda entry: entry["distance_m"])
-        answer = result(request, places[:request.limit], [])
+        shown, total = window(request, places)
+        answer = result(request, shown, [], total=total)
         answer["attribution"] = "Invented sample places."
         return answer
