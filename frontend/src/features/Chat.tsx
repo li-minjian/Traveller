@@ -22,6 +22,7 @@ import type {
   ChatMessage,
   ChatTurn,
   Journey,
+  PlaceInfo,
   TripFieldsInput,
   TripItinerary,
   TripState,
@@ -30,6 +31,7 @@ import type {
 import { Results } from './chat/Results';
 import { CostPanel } from './chat/CostPanel';
 import { MessageBody } from './chat/MessageBody';
+import { PlaceCards } from './chat/PlaceCards';
 import { aroundResults, parseMessage } from './chat/messageBlocks';
 import { ColumnDivider, useColumns } from './chat/useColumns';
 import { RouteMap } from './chat/RouteMap';
@@ -301,6 +303,11 @@ export function ChatPage() {
       turn.reply,
     ]);
     setTrip(toTrip(turn));
+    // A list of places is for one day: show that day in the plan and on the map.
+    if (turn.reply.suggestions) {
+      setSelectedDate(turn.reply.suggestions.date);
+      setSelectedRouteStepId(null);
+    }
   }
 
   async function submit(message: string) {
@@ -337,6 +344,21 @@ export function ChatPage() {
       );
       setStored(await loadItinerary(sessionId));
       setSelectedRouteStepId(null);
+    } catch (reason) {
+      setError(describeError(reason));
+    } finally {
+      setPending(null);
+    }
+  }
+
+  /** Puts a place of the latest list into its day, as a click instead of "Nummer 2". */
+  async function addPlace(place: PlaceInfo) {
+    if (!sessionId || pending !== null || detailsBusy) return;
+    setPending({ text: null });
+    setError(null);
+    try {
+      adopt(await backend.sendMessage(sessionId, { fields: { picked_place: place.id } }));
+      setStored(await loadItinerary(sessionId));
     } catch (reason) {
       setError(describeError(reason));
     } finally {
@@ -462,6 +484,30 @@ export function ChatPage() {
   const mapLabel = shownDay
     ? `Day ${plannedDays.indexOf(shownDay) + 1} · ${activeSection?.title ?? shownDay.label}`
     : null;
+  // The newest list of sights or restaurants: only its places can be added.
+  const offered = useMemo(() => {
+    for (let index = messages.length - 1; index >= 0; index -= 1) {
+      const suggestions = messages[index].suggestions;
+      if (suggestions) return { messageId: messages[index].id, suggestions };
+    }
+    return null;
+  }, [messages]);
+  // On the map while it is the answer the user is looking at, on its own day.
+  const lastMessage = messages[messages.length - 1];
+  const candidates =
+    offered && lastMessage?.id === offered.messageId && shownDay?.date === offered.suggestions.date
+      ? offered.suggestions.places.flatMap((place, index) =>
+          place.coordinates
+            ? [{
+                id: place.id,
+                number: index + 1,
+                name: place.name,
+                lat: place.coordinates.latitude,
+                lng: place.coordinates.longitude,
+              }]
+            : [],
+        )
+      : [];
   const handleRouteStepClick = useCallback((id: string) => {
     // A second click on the same entry shows the whole day again.
     setSelectedRouteStepId((current) => (current === id ? null : id));
@@ -752,6 +798,22 @@ export function ChatPage() {
                   {message.role === 'assistant' ? (
                     <AssistantMessage
                       content={message.content}
+                      places={
+                        message.suggestions && (
+                          <PlaceCards
+                            suggestions={message.suggestions}
+                            addedIds={
+                              new Set(
+                                (stored?.items ?? [])
+                                  .filter((item) => item.date === message.suggestions?.date)
+                                  .flatMap((item) => (item.place.id ? [item.place.id] : [])),
+                              )
+                            }
+                            disabled={busy || message.id !== offered?.messageId}
+                            onAdd={(place) => void addPlace(place)}
+                          />
+                        )
+                      }
                       results={
                         message.result && (
                         <Results
@@ -885,6 +947,7 @@ export function ChatPage() {
           activeIds={activeStepIds}
           label={mapLabel}
           onStepClick={handleRouteStepClick}
+          candidates={candidates}
           footer={
             <CostPanel
               costs={route?.costs ?? null}
@@ -904,18 +967,23 @@ export function ChatPage() {
 function AssistantMessage({
   content,
   results,
+  places,
 }: {
   content: string;
   results: ReactNode;
+  /** Cards for a list of sights or restaurants. */
+  places: ReactNode;
 }) {
   const blocks = useMemo(() => parseMessage(content), [content]);
-  const { before, after } = results
+  const cards = results || places;
+  const { before, after } = cards
     ? aroundResults(blocks)
     : { before: blocks, after: [] };
   return (
     <div className="flex max-w-full min-w-0 flex-col gap-2 rounded-[14px_14px_14px_4px] bg-[#f3f5f1] px-3.5 py-3 text-[0.86rem] leading-relaxed text-[#172f2b]">
       <MessageBody blocks={before} />
       {results}
+      {places}
       <MessageBody blocks={after} />
     </div>
   );

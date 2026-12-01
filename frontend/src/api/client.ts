@@ -195,6 +195,57 @@ export type SearchResult = {
   } | null;
 };
 
+/**
+ * A sight or a restaurant as the Places Service delivers it (OpenStreetMap,
+ * Wikidata, Wikipedia). Everything except the name can be missing.
+ */
+export type PlaceInfo = {
+  id: string;
+  kind: 'sight' | 'restaurant';
+  name: string;
+  /** "museum", "attraction", "viewpoint", "restaurant" … */
+  category?: string | null;
+  coordinates?: Coordinates | null;
+  /** From the point the search was centred on. */
+  distance_m?: number | null;
+  address?: string | null;
+  description?: string | null;
+  image_url?: string | null;
+  wikipedia_url?: string | null;
+  website?: string | null;
+  phone?: string | null;
+  /** In OpenStreetMap's notation, e.g. "Tu-Su 10:00-18:00". */
+  opening_hours?: string | null;
+  /** Whether it costs an entrance fee, and how much, if someone wrote it down. */
+  fee?: boolean | null;
+  charge?: string | null;
+  cuisine?: string[];
+  /** Sights: number of Wikipedia language editions with an article. */
+  popularity?: number | null;
+  sources?: string[];
+};
+/** A list of places the agent offered with an answer. */
+export type PlaceSuggestions = {
+  kind: 'sights' | 'restaurants';
+  /** The day of the stay the list is for, YYYY-MM-DD. */
+  date: string;
+  /** HH:MM the user asked for, or null. */
+  time: string | null;
+  near: { label: string; latitude: number; longitude: number };
+  places: PlaceInfo[];
+};
+/** An entry in a day of the stay. */
+export type DayItem = {
+  date: string;
+  /** HH:MM local time, or null if the user gave none. */
+  start: string | null;
+  end: string | null;
+  kind: 'appointment' | 'sight' | 'restaurant';
+  title: string;
+  /** For an appointment: the place the user named, possibly without coordinates. */
+  place: Partial<PlaceInfo>;
+};
+
 export type ChatMessage = {
   id: string;
   role: 'user' | 'assistant';
@@ -202,6 +253,8 @@ export type ChatMessage = {
   /** ISO 8601 timestamp in UTC. */
   created_at: string;
   result: SearchResult | null;
+  /** Missing in answers of a backend without the Places Service. */
+  suggestions?: PlaceSuggestions | null;
 };
 
 export type ChatTurn = {
@@ -218,7 +271,11 @@ export type ChatTurn = {
  */
 export type ChatInput = {
   text?: string;
-  fields?: TripFieldsInput & { selected_journey?: string };
+  fields?: TripFieldsInput & {
+    selected_journey?: string;
+    /** ID of a place of the last list of sights or restaurants. */
+    picked_place?: string;
+  };
 };
 
 /** Where the user starts or stays, as the address search found it. */
@@ -298,6 +355,8 @@ export type TripItinerary = {
   routes: StoredRoute[];
   /** The ways the user can choose from: public transport first, then a taxi. */
   options: { access: StoredRoute[]; egress: StoredRoute[] };
+  /** What the user does on the days of the stay, ordered by day and time. */
+  items?: DayItem[];
   airport_buffer_minutes: number;
   /** Everything that has a price; `unpriced` names the routes without one. */
   total_price:

@@ -37,7 +37,7 @@ export type Block =
 
 /** Lines the backend starts with a fixed label. */
 const FACT =
-  /^(Start|Unterkunft|Flug|Rückflug|Weg zum Flughafen \([^)]*\)|Weg zur Unterkunft \([^)]*\)):\s+(.+)$/;
+  /^(Start|Unterkunft|Flug|Rückflug|Eingetragen|Weg zum Flughafen \([^)]*\)|Weg zur Unterkunft \([^)]*\)):\s+(.+)$/;
 /** Lines that are advice, not data. */
 const TIP = /^(Ehrlich gesagt|Bestell das Taxi)/;
 const NUMBERED = /^(\d+)\.\s+(.+)$/;

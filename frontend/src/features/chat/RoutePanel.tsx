@@ -7,16 +7,13 @@ import {
   ExternalLink,
   Footprints,
   Lock,
+  MapPin,
   Plane,
 } from 'lucide-react';
 import { formatAmount, formatMoney, localTime } from './format';
-import type {
-  RouteDay,
-  RouteSection,
-  RouteStep,
-  SectionKind,
-  TripRoute,
-} from './route';
+import { placeFee } from './placeText';
+import { SECTION_COLORS } from './route';
+import type { RouteDay, RouteSection, RouteStep, TripRoute } from './route';
 
 type Props = {
   /** Null until a search found connections. */
@@ -41,13 +38,7 @@ const stepIcons = {
   taxi: Car,
   car: Car,
   stay: BedDouble,
-};
-
-/** One colour per kind of section, the same as on the map. */
-const sectionDots: Record<SectionKind, string> = {
-  ground: 'bg-[#c98a04]',
-  flight: 'bg-[#2f6db5]',
-  stay: 'bg-[#1f7a4d]',
+  place: MapPin,
 };
 
 const badgeStyles = {
@@ -211,7 +202,7 @@ function SectionRow({
   return (
     <li className="grid list-none grid-cols-[44px_30px_minmax(0,1fr)] gap-x-2">
       <span className="pt-3 text-right text-[0.78rem] font-semibold tabular-nums text-muted">
-        {localTime(section.start)}
+        {section.untimed ? '–' : localTime(section.start)}
       </span>
       <span className="relative flex justify-center">
         {/* The line of the timeline runs behind the numbers. */}
@@ -222,7 +213,8 @@ function SectionRow({
           />
         )}
         <span
-          className={`relative mt-2 grid h-[26px] w-[26px] place-items-center rounded-full text-[0.74rem] font-bold text-white shadow-sm ring-4 ring-[#fbfbf9] ${sectionDots[section.kind]}`}
+          className="relative mt-2 grid h-[26px] w-[26px] place-items-center rounded-full text-[0.74rem] font-bold text-white shadow-sm ring-4 ring-[#fbfbf9]"
+          style={{ backgroundColor: SECTION_COLORS[section.kind] }}
         >
           {number}
         </span>
@@ -268,19 +260,86 @@ function SectionRow({
             {section.price ? formatMoney(section.price) : ''}
           </span>
         </button>
-        <ol className="m-0 flex flex-col border-t border-line/70 px-2 py-1.5">
-          {section.steps.map((step) => (
-            <StepRow
-              key={step.id}
-              step={step}
-              isActive={activeId === step.id}
-              onHover={onHover}
-              onSelect={onSelect}
-            />
-          ))}
-        </ol>
+        {section.item ? (
+          <PlaceBody section={section} />
+        ) : (
+          <ol className="m-0 flex flex-col border-t border-line/70 px-2 py-1.5">
+            {section.steps.map((step) => (
+              <StepRow
+                key={step.id}
+                step={step}
+                isActive={activeId === step.id}
+                onHover={onHover}
+                onSelect={onSelect}
+              />
+            ))}
+          </ol>
+        )}
       </div>
     </li>
+  );
+}
+
+/** A sight, a restaurant or an appointment: picture, text, hours and links, where known. */
+function PlaceBody({ section }: { section: RouteSection }) {
+  const place = section.item?.place ?? {};
+  const end = section.item?.end;
+  const facts = [
+    !section.untimed && end ? `until ${end}` : null,
+    place.opening_hours ? `Open: ${place.opening_hours}` : null,
+    section.item?.kind === 'sight' ? placeFee(place) : null,
+  ].filter((fact): fact is string => Boolean(fact));
+  if (!place.image_url && !place.description && facts.length === 0 && !place.website && !place.wikipedia_url)
+    return null;
+  return (
+    <div className="flex gap-3 border-t border-line/70 px-4 py-3">
+      {place.image_url && (
+        <img
+          src={place.image_url}
+          alt=""
+          loading="lazy"
+          referrerPolicy="no-referrer"
+          className="h-[84px] w-[112px] shrink-0 rounded-lg object-cover"
+        />
+      )}
+      <div className="flex min-w-0 flex-col gap-1">
+        {place.description && (
+          <p className="m-0 line-clamp-3 text-[0.78rem] leading-snug text-ink">
+            {place.description}
+          </p>
+        )}
+        {facts.length > 0 && (
+          <p className="m-0 flex items-start gap-1 text-[0.74rem] leading-snug text-muted">
+            <Clock size={12} className="mt-0.5 shrink-0" aria-hidden="true" />
+            <span className="min-w-0 [overflow-wrap:anywhere]">{facts.join(' · ')}</span>
+          </p>
+        )}
+        {(place.website || place.wikipedia_url) && (
+          <p className="m-0 flex flex-wrap gap-x-3 gap-y-1 text-[0.74rem]">
+            {place.website && (
+              <a
+                href={place.website}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1 font-semibold text-forest underline-offset-2 hover:underline"
+              >
+                Website <ExternalLink size={11} aria-hidden="true" />
+              </a>
+            )}
+            {place.wikipedia_url && (
+              <a
+                href={place.wikipedia_url}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1 font-semibold text-forest underline-offset-2 hover:underline"
+              >
+                Wikipedia <ExternalLink size={11} aria-hidden="true" />
+              </a>
+            )}
+          </p>
+        )}
+      </div>
+    </div>
   );
 }
 
@@ -425,7 +484,7 @@ export function RoutePanel({
               </h3>
               <p className="m-0 text-[0.78rem] text-muted">
                 {day.sections.length}{' '}
-                {day.sections.length === 1 ? 'section' : 'sections'}
+                {day.sections.length === 1 ? 'entry' : 'entries'}
                 {day.cost !== null && ` · ${formatAmount(day.cost, currency)}`}
               </p>
             </div>
@@ -441,11 +500,14 @@ export function RoutePanel({
                   onSelect={onSelect}
                 />
               ))}
-              {/* What is missing belongs to the outbound day. */}
-              {day.label === 'Return' ? (
+              {/* What is missing belongs to the day of the outbound flight. */}
+              {(day.label === 'Outbound' || day.label === 'Travel day') &&
+                route.notes.map((note) => <Missing key={note} text={note} />)}
+              {day.label === 'Return' && (
                 <Missing text="The ways on the return day are not planned yet." />
-              ) : (
-                route.notes.map((note) => <Missing key={note} text={note} />)
+              )}
+              {day.label === 'Free' && (
+                <Missing text="Nothing planned for this day yet. Ask the assistant what to see or where to eat, or tell it your own appointments." />
               )}
             </ol>
             <p className="mt-1 text-[0.72rem] leading-relaxed text-muted">

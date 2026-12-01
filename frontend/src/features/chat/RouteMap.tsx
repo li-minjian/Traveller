@@ -16,7 +16,11 @@ type Props = {
   onStepClick: (stepId: string) => void;
   /** Shown below the map, e.g. the costs of the trip. */
   footer?: ReactNode;
+  /** Places the agent just offered for this day: numbered like the cards in the chat. */
+  candidates?: Candidate[];
 };
+
+export type Candidate = { id: string; number: number; name: string; lat: number; lng: number };
 
 const TILES = 'https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png';
 const ATTRIBUTION =
@@ -24,7 +28,7 @@ const ATTRIBUTION =
 /** The colours of the sections in the plan: flights blue, ways on the ground amber. */
 const FLIGHT = '#2f6db5';
 const GROUND = '#c98a04';
-const STATIONARY = new Set(['airport', 'change', 'stay']);
+const STATIONARY = new Set(['airport', 'change', 'stay', 'place']);
 
 function escapeHtml(text: string): string {
   return text.replace(
@@ -52,6 +56,7 @@ function key(place: RoutePoint): string {
 
 /** The pin of a place: its text and colour, or null for a plain stop on the way. */
 function pin(place: RoutePoint): { text: string; color: string } | null {
+  if (place.pin) return place.pin;
   if (place.role === 'home') return { text: 'Start', color: '#0d3b2c' };
   if (place.role === 'stay') return { text: 'Stay', color: '#1f7a4d' };
   return place.code ? { text: place.code, color: FLIGHT } : null;
@@ -71,7 +76,7 @@ function stepLine(step: RouteStep): [number, number][] {
  * the whole day, or zooms to the active section or leg: far out for a flight,
  * close in for a walk.
  */
-export function RouteMap({ steps, activeIds, label, onStepClick, footer }: Props) {
+export function RouteMap({ steps, activeIds, label, onStepClick, footer, candidates = [] }: Props) {
   const containerRef = useRef<HTMLDivElement>(null);
   const mapRef = useRef<L.Map | null>(null);
   /** The first view is set without animation; later changes fly there. */
@@ -84,11 +89,14 @@ export function RouteMap({ steps, activeIds, label, onStepClick, footer }: Props
     .map((step) => `${step.id}@${step.start}@${step.kind}`)
     .join(',');
   const activeKey = activeIds.join(',');
+  const candidatesKey = candidates.map((candidate) => candidate.id).join(',');
   const stepsRef = useRef(steps);
   const activeRef = useRef(activeIds);
+  const candidatesRef = useRef(candidates);
   useEffect(() => {
     stepsRef.current = steps;
     activeRef.current = activeIds;
+    candidatesRef.current = candidates;
   });
 
   // Create the map once; StrictMode mounts effects twice in development.
@@ -201,8 +209,30 @@ export function RouteMap({ steps, activeIds, label, onStepClick, footer }: Props
         .addTo(layer);
     }
 
+    // Offered places: white pins with the number of their card in the chat.
+    const offered = candidatesRef.current;
+    for (const candidate of offered) {
+      L.marker([candidate.lat, candidate.lng], {
+        icon: L.divIcon({
+          className: 'map-pin',
+          html: `<span class="flex h-6 min-w-6 items-center justify-center rounded-full border-2 border-[#0d3b2c] bg-white px-1 text-[10px] font-bold leading-none text-[#0d3b2c] shadow-md">${candidate.number}</span>`,
+          iconSize: [28, 24],
+          iconAnchor: [14, 12],
+        }),
+        title: candidate.name,
+        zIndexOffset: 500,
+      })
+        .bindTooltip(`${candidate.number}. ${candidate.name}`, {
+          className: 'map-tooltip', direction: 'top', offset: [0, -12],
+        })
+        .addTo(layer);
+    }
+
     const shown = anyActive ? current.filter((step) => activeSet.has(step.id)) : current;
     const points = shown.flatMap((step) => stepLine(step));
+    // A fresh list of places is what the user looks at: show it, with the day around it.
+    if (!anyActive)
+      points.push(...offered.map((candidate): [number, number] => [candidate.lat, candidate.lng]));
     if (points.length > 0) {
       const bounds = L.latLngBounds(points);
       const single = bounds.getNorthEast().equals(bounds.getSouthWest());
@@ -222,7 +252,7 @@ export function RouteMap({ steps, activeIds, label, onStepClick, footer }: Props
     return () => {
       layer.remove();
     };
-  }, [stepsKey, activeKey, onStepClick]);
+  }, [stepsKey, activeKey, candidatesKey, onStepClick]);
 
   useEffect(() => {
     if (!expanded) return;

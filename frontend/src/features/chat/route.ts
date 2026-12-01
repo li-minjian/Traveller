@@ -1,4 +1,5 @@
 import type {
+  DayItem,
   FlightPart,
   Journey,
   Leg,
@@ -9,6 +10,7 @@ import type {
   TripLeg,
   TripStop,
 } from '../../api/client';
+import { placeKind } from './placeText';
 
 /**
  * A connection from the search result as a step-by-step route: when to be at
@@ -27,6 +29,8 @@ export type RoutePoint = {
   code: string | null;
   /** The user's own places get a named pin on the map. */
   role?: 'home' | 'stay';
+  /** A place of a day: its number in the plan and the colour of its kind. */
+  pin?: { text: string; color: string };
 };
 
 export type RouteStep = {
@@ -39,7 +43,8 @@ export type RouteStep = {
     | 'transit'
     | 'taxi'
     | 'car'
-    | 'stay';
+    | 'stay'
+    | 'place';
   title: string;
   detail: string | null;
   /** ISO local times with offset, as in the search result. */
@@ -54,7 +59,17 @@ export type RouteStep = {
 };
 
 /** What a section is, for its colour and icon. */
-export type SectionKind = 'ground' | 'flight' | 'stay';
+export type SectionKind = 'ground' | 'flight' | 'stay' | 'sight' | 'food' | 'event';
+
+/** One colour per kind of section, the same in the plan and on the map. */
+export const SECTION_COLORS: Record<SectionKind, string> = {
+  ground: '#c98a04',
+  flight: '#2f6db5',
+  stay: '#1f7a4d',
+  sight: '#0f8a8a',
+  food: '#c2410c',
+  event: '#64748b',
+};
 
 /**
  * One numbered entry of a day: the way to the airport, the flight, the way
@@ -74,13 +89,17 @@ export type RouteSection = {
   /** The same for all travellers together; null if there is no price. */
   cost: number | null;
   steps: RouteStep[];
+  /** For a sight, a restaurant or an appointment: what is known about the place. */
+  item?: DayItem;
+  /** True if the user gave no time for it. */
+  untimed?: boolean;
 };
 
 export type RouteDay = {
   /** YYYY-MM-DD, local date. */
   date: string;
-  label: 'Outbound' | 'Return' | 'Travel day' | 'Free';
-  /** A day between arrival and return: nothing can be planned for it yet. */
+  label: 'Outbound' | 'Return' | 'Travel day' | 'Free' | 'Plans';
+  /** Only in a preview: a day between the flights, before a connection is chosen. */
   locked: boolean;
   sections: RouteSection[];
   /** All steps of the sections, in order. */
@@ -261,7 +280,7 @@ function nextDate(date: string): string {
  * Every day from the first section to the last, also the days in between
  * that have nothing planned: those are locked.
  */
-function buildDays(sections: RouteSection[]): RouteDay[] {
+function buildDays(sections: RouteSection[], open = false): RouteDay[] {
   if (sections.length === 0) return [];
   // A section belongs to the day its first step starts on: a flight shortly
   // after midnight belongs to the evening the traveller goes to the airport.
@@ -272,18 +291,22 @@ function buildDays(sections: RouteSection[]): RouteDay[] {
   const days: RouteDay[] = [];
   // The limit only guards against a broken date; a trip is not a year long.
   for (let date = dates[0]; date <= lastDate && days.length < 366; date = nextDate(date)) {
-    const own = sections.filter((section) => dateOf(section) === date);
+    // In the order of the day; a flight after midnight and entries without a time come last.
+    const own = sections
+      .filter((section) => dateOf(section) === date)
+      .sort((first, second) => first.start.slice(0, 16).localeCompare(second.start.slice(0, 16)));
     const costs = own.map((section) => section.cost).filter((cost) => cost !== null);
     days.push({
       date,
-      label: 'Free',
-      locked: own.length === 0,
+      label: own.length > 0 ? 'Plans' : 'Free',
+      locked: own.length === 0 && !open,
       sections: own,
       steps: own.flatMap((section) => section.steps),
       cost: costs.length > 0 ? costs.reduce((sum, cost) => sum + cost, 0) : null,
     });
   }
-  const planned = days.filter((day) => !day.locked);
+  const travels = (section: RouteSection) => section.kind === 'flight' || section.kind === 'ground';
+  const planned = days.filter((day) => day.sections.some(travels));
   const hasReturn = sections.some((section) => section.id === 'back');
   planned.forEach((day, index) => {
     if (planned.length === 1) day.label = 'Travel day';
@@ -495,6 +518,56 @@ function flightSteps(route: StoredRoute, buffer: number): RouteStep[] {
  * way to the accommodation. Null until a connection is chosen. `title`
  * replaces the airport names, e.g. "Berlin → Lissabon".
  */
+/** An entry of a day (sight, restaurant, appointment) as a section with its place. */
+function itemSection(item: DayItem, index: number): RouteSection {
+  const kind: SectionKind =
+    item.kind === 'restaurant' ? 'food' : item.kind === 'sight' ? 'sight' : 'event';
+  // Local times without an offset; an entry without a time sorts last.
+  const start = `${item.date}T${item.start ?? '99:99'}:00`;
+  const end = item.end ? `${item.date}T${item.end}:00` : start;
+  const place = item.place ?? {};
+  const coordinates = place.coordinates;
+  const point: RoutePoint | null = coordinates
+    ? {
+        lat: coordinates.latitude,
+        lng: coordinates.longitude,
+        name: place.name ?? item.title,
+        code: null,
+      }
+    : null;
+  const parts: string[] = [];
+  if (item.kind !== 'appointment') parts.push(placeKind({ ...place, kind: item.kind }));
+  else if (place.name && place.name !== item.title) parts.push(place.name);
+  if (place.address) parts.push(place.address);
+  return {
+    id: `item-${index}`,
+    kind,
+    title: item.title,
+    summary: parts.length > 0 ? parts.join(' · ') : null,
+    badge: item.kind === 'appointment' ? { text: 'Your appointment', tone: 'user' } : null,
+    start,
+    end,
+    price: null,
+    cost: null,
+    steps: point
+      ? [
+          {
+            id: `item-${index}-0`,
+            kind: 'place',
+            title: item.title,
+            detail: null,
+            start,
+            end,
+            from: point,
+            to: point,
+          },
+        ]
+      : [],
+    item,
+    untimed: item.start === null,
+  };
+}
+
 /** A way on the ground as one section: "Home → airport" with its legs. */
 function groundSection(route: StoredRoute, travelers: number): RouteSection {
   const steps = groundSteps(route);
@@ -605,7 +678,18 @@ export function routeFromItinerary(
     const after = sections.findIndex((candidate) => candidate.id === 'back');
     sections.splice(after === -1 ? sections.length : after, 0, section);
   }
-  const days = buildDays(sections);
+  (itinerary.items ?? []).forEach((item, index) => sections.push(itemSection(item, index)));
+  // A chosen trip has no locked days: every day of the stay can be planned.
+  const days = buildDays(sections, true);
+  // The pin of a place on the map carries its number in the plan of its day.
+  for (const day of days)
+    day.sections.forEach((section, index) => {
+      if (section.item && section.steps[0])
+        section.steps[0].from.pin = {
+          text: String(index + 1),
+          color: SECTION_COLORS[section.kind],
+        };
+    });
 
   const kinds = new Set(usable.map((route) => route.kind));
   const notes: string[] = [];
