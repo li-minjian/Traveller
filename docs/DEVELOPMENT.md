@@ -49,12 +49,14 @@ Alle Werte stehen in der `.env` im Repo-Root. [`.env.example`](../.env.example) 
 | `POSTGRES_PASSWORD` | ja | – | Passwort des Datenbankbenutzers |
 | `POSTGRES_HOST` | nein | `localhost` | Host der Datenbank; Compose setzt für das Backend selbst `db` |
 | `POSTGRES_PORT` | nein | `5432` | Port der Datenbank; Compose setzt `5432` |
-| `LLM_PROVIDER` | nein | `offline` | `offline` (regelbasierter Ersatz, ohne Zugangsdaten und ohne Netz) oder `gemini` (echtes LLM) |
-| `LLM_API_KEY` | bei `gemini` | – | API-Schlüssel für Gemini; nur in der eigenen `.env` |
-| `LLM_MODEL` | nein | `gemini-3.6-flash` | Modellname bei `gemini`. Zur Wahl des Modells siehe [LLM-Zugang](#llm-zugang). |
-| `LLM_ENDPOINT` | nein | `https://aiplatform.googleapis.com/v1/publishers/google/models/{model}:generateContent` | Adresse des Gemini-Aufrufs mit dem Platzhalter `{model}`. Standard ist die Gemini-Plattform von Google Cloud. |
+| `LLM_PROVIDER` | nein | `offline` | `offline` (regelbasierter Ersatz, ohne Zugangsdaten und ohne Netz), `gemini` (echtes LLM) oder `openai-compatible` (selbst gehostetes oder anderes Modell, siehe [Eigenes Modell](#eigenes-modell)) |
+| `LLM_API_KEY` | bei `gemini` | – | API-Schlüssel; nur in der eigenen `.env`. Bei `openai-compatible` nur, wenn der Server einen verlangt. |
+| `LLM_MODEL` | nein | `gemini-3.6-flash` | Modellname. Zur Wahl des Modells siehe [LLM-Zugang](#llm-zugang). |
+| `LLM_ENDPOINT` | bei `openai-compatible` | `https://aiplatform.googleapis.com/v1/publishers/google/models/{model}:generateContent` | Bei `gemini`: Adresse des Aufrufs mit dem Platzhalter `{model}`. Bei `openai-compatible`: die volle Adresse des Chat-Completions-Endpunkts. |
 | `LLM_TIMEOUT_SECONDS` | nein | `20` | Timeout eines LLM-Aufrufs |
 | `LLM_MAX_ATTEMPTS` | nein | `2` | Versuche pro Aufruf bei Timeout, Ausfall oder unbrauchbarer Antwort |
+| `LLM_RATE_LIMIT_WAIT_SECONDS` | nein | `2` | Nach einem Rate-Limit (HTTP 429) wird der Aufruf nach so vielen Sekunden einmal wiederholt. `0`: nie. |
+| `LLM_JSON_MODE` | nein | `json_schema` | Nur bei `openai-compatible`: `json_schema` (der Server erzwingt das Schema) oder `json_object` (das Schema steht im Prompt). |
 | `OPTIMIZATION_AGENT_ENABLED` | nein | `true` | `false` schaltet den Optimization Agent ab: keine Prüfung der Ergebnisse, keine gelockerte Suche bei „keine Treffer“ |
 | `JOURNEY_PLANNER_URL` | nein | `http://localhost:8001` | Adresse des Journey Planners aus Sicht des Backends; Compose setzt `http://journey-planner:8001` |
 | `JOURNEY_PLANNER_TIMEOUT_SECONDS` | nein | `10` | Timeout eines Aufrufs des Journey Planners |
@@ -101,6 +103,32 @@ So entsteht der Zugang über das Guthaben in Google Cloud (AG01 #30):
 Ein Schlüssel der Gemini API aus AI Studio braucht eine andere Adresse: `LLM_ENDPOINT=https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent`. Diese Variante ist nicht geprüft.
 
 Das Fake-LLM mit festgelegten Antworten (`backend/llm/fake.py`) ist nur für Tests gedacht und lässt sich nicht über `LLM_PROVIDER` wählen.
+
+#### Eigenes Modell
+
+Mit `LLM_PROVIDER=openai-compatible` spricht das Backend jeden Server an, der das Chat-Completions-Format von OpenAI versteht. Das können selbst gehostete Modellserver (Ollama, vLLM, llama.cpp, LM Studio) und viele Anbieter. Umstellen ist reine Konfiguration in der `.env`:
+
+```sh
+LLM_PROVIDER=openai-compatible
+LLM_ENDPOINT=http://host.docker.internal:11434/v1/chat/completions   # Beispiel: Ollama auf dem eigenen Rechner
+LLM_MODEL=llama3.1
+LLM_API_KEY=                 # leer lassen, wenn der Server keinen Schlüssel will
+LLM_JSON_MODE=json_schema    # oder json_object, wenn der Server kein Schema erzwingen kann
+LLM_TIMEOUT_SECONDS=60       # lokale Modelle brauchen oft länger
+```
+
+Danach `docker compose up -d`. Der Code steht in [`backend/llm/openai_compatible.py`](../backend/llm/openai_compatible.py); der Rest des Backends merkt vom Wechsel nichts, weil alle Aufrufe über `get_llm_client()` laufen.
+
+**Stand der Prüfung:** Der Client ist mit nachgestellten Antworten getestet (`backend/llm/test_openai_compatible.py`). Gegen einen echten selbst gehosteten Server lief er noch nicht. Wie gut ein kleineres Modell die Nachrichten liest, ist offen; der Prompt ist mit `gemini-3.6-flash` erprobt.
+
+#### Wenn das LLM stolpert (AG13)
+
+- **Rate-Limit:** Ein Aufruf mit HTTP 429 wird nach `LLM_RATE_LIMIT_WAIT_SECONDS` einmal wiederholt. Ein zweites Rate-Limit ist ein Fehler, denn jeder Aufruf zählt gegen das eben überschrittene Kontingent.
+- **Nur das Formulieren scheitert:** Die Nachricht ist gelesen, die Arbeit ist getan. Der User bekommt dann den Text, den der Code ohne LLM schreibt. Zeiten, Preise und Listen kamen nie vom LLM, es fehlt also nichts.
+- **Schon das Lesen scheitert:** `503`, nichts wird gespeichert, die Nachricht kann erneut gesendet werden.
+- **Zwei Nachrichten gleichzeitig:** Die zweite wartet, bis die erste gespeichert ist (Zeilensperre auf der Sitzung).
+
+Tests: `backend/agent/test_robust.py`, `backend/llm/tests.py`.
 
 ## Starten, stoppen, Logs
 

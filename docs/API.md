@@ -485,7 +485,13 @@ Dazu gehören zwei Ergänzungen an `POST …/messages/`:
 | --- | --- | --- |
 | Sitzung unbekannt oder aus einem anderen Browser | `404` | `not_found` |
 
-Für die Tage am Ziel kommen dazu: das Feld `items` in dieser Antwort, das Feld `suggestions` an jeder Antwort des Agenten und `fields.picked_place` beim Senden. Beschrieben in [DAY_PLAN.md](DAY_PLAN.md#schnittstellen).
+Für die Tage am Ziel kommen dazu: die Felder `items` und `day_ways` in dieser Antwort, `places.accommodation.info` für eine Unterkunft aus der Liste, das Feld `suggestions` an jeder Antwort des Agenten sowie `fields.picked_place` und `fields.selected_day` beim Senden. Beschrieben in [DAY_PLAN.md](DAY_PLAN.md#schnittstellen).
+
+Bei Hin- und Rückflug enthält `routes` bis zu sechs Einträge in Reisereihenfolge: `access`, `main`, `egress`, `return_access`, `return`, `return_egress`. `modes` und `options` haben einen Schlüssel je Weg. Siehe [DOOR_TO_DOOR.md](DOOR_TO_DOOR.md#rückreise).
+
+**Zwei Nachrichten gleichzeitig:** Schickt ein Client zwei Nachrichten derselben Sitzung zur selben Zeit, wartet die zweite, bis die erste gespeichert ist. Keine überschreibt, was die andere über die Reise gelernt hat.
+
+**Wenn das LLM ausfällt:** Ein einzelnes Rate-Limit wird nach kurzer Wartezeit einmal wiederholt. Scheitert das LLM danach nur beim Formulieren der Antwort, kommt `201` mit dem Text, den der Code selbst schreibt; die Angaben sind gespeichert. Scheitert es schon beim Lesen der Nachricht, kommt `503` und nichts ist gespeichert.
 
 ---
 

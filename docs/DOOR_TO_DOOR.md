@@ -6,8 +6,32 @@ Bisher sucht Traveller Flüge zwischen zwei Städten. Dieser Stand führt die Re
 
 Wie es danach weitergeht, steht in [DAY_PLAN.md](DAY_PLAN.md): die Tage am Ziel mit Terminen, Sehenswürdigkeiten und Restaurants.
 
-**Was geht:** Hinflug wählen, Startadresse nennen, Unterkunft nennen. Daraus entstehen der Weg zum Flughafen und der Weg vom Flughafen zur Unterkunft.
-**Was noch nicht geht:** Wege für die Rückreise, Bahn als Hauptstrecke, Preise für Bus und Bahn vor Ort.
+**Was geht:** Flug wählen, Startadresse nennen, Unterkunft nennen oder aus einer Liste wählen. Daraus entstehen der Weg zum Flughafen und der Weg vom Flughafen zur Unterkunft, und bei Hin- und Rückflug dieselben Wege zurück.
+**Was noch nicht geht:** Bahn als Hauptstrecke, Preise für Bus und Bahn vor Ort.
+
+## Rückreise
+
+Bei einer Reise mit Rückflug entstehen aus denselben zwei Adressen vier Wege:
+
+| Weg (`kind`) | von → nach | hängt am | Zeitpunkt |
+| --- | --- | --- | --- |
+| `access` | Zuhause → Abflughafen | Hinflug | Ankunft 2 Stunden vor Abflug |
+| `egress` | Zielflughafen → Unterkunft | Hinflug | Abfahrt 30 Minuten nach der Landung |
+| `return_access` | Unterkunft → Zielflughafen | Rückflug | Ankunft 2 Stunden vor Abflug |
+| `return_egress` | Heimatflughafen → Zuhause | Rückflug | Abfahrt 30 Minuten nach der Landung |
+
+- **Die Startadresse** ergibt `access` und `return_egress`, **die Unterkunft** `egress` und `return_access`. Der Agent fragt nichts zusätzlich.
+- Jeder Weg hat sein eigenes Verkehrsmittel und seine eigene Auswahl. „Taxi für den Rückweg zum Flughafen“ ändert nur diesen Weg; ohne das Wort „Rückweg“ ist der Hinweg gemeint.
+- Die ehrliche Taxi-Empfehlung gilt je Weg. Ein Rückflug um 07:25 Uhr heißt Abfahrt gegen 04:30 Uhr; dann rät der Agent zum Taxi.
+- Ein eigenes Auto gibt es nur zu Hause: für `access` und `return_egress`.
+- Wechselt der User von Hin- und Rückflug auf nur Hinflug, entfallen die beiden Rückwege.
+- In der Datenbank hängt jeder Weg an seinem Flug (`Route.depends_on`). Ändert sich der Flug, werden seine Wege neu geplant.
+
+Felder im Prompt: `return_access_mode`, `return_access_option`, `return_egress_mode`, `return_egress_option`. Code: `WAYS` in [`backend/planning/itinerary.py`](../backend/planning/itinerary.py), Tests in `backend/agent/test_return_ways.py`.
+
+## Unterkunft aus einer Liste
+
+Hat der User noch keine Unterkunft, schreibt er „Unterkunft suchen“. Der Agent zeigt Hotels aus dem Places Service, der User wählt eines, und es wird mit seinen Koordinaten zur Unterkunft der Reise. Alles dazu steht in [DAY_PLAN.md](DAY_PLAN.md#unterkunft-suchen).
 
 ## Ablauf
 
@@ -305,7 +329,7 @@ Der Durchstich `ci/stack-smoke.py` führt den ganzen Ablauf im Offline-Stack dur
 
 ## Bekannte Grenzen
 
-- Nur die Hinreise bekommt Wege. Der Rückflug wird gespeichert und angezeigt, aber ohne Weg zum Flughafen.
+- Die Wege der Rückreise nutzen dieselben Adressen wie die Hinreise. Eine andere Adresse für die Rückkehr (zum Beispiel direkt zur Arbeit) geht noch nicht.
 - Die Adresssuche nimmt den ersten Treffer. Der Agent nennt, was er gefunden hat, damit der User korrigieren kann. Eine Rückfrage bei mehreren Treffern gibt es noch nicht.
 - Der Flight Service liefert nur Direktflüge und oft nur einen Flug je Tag und Strecke, mit Preisen aus einem Zwischenspeicher. Sie sind als Schätzpreis markiert.
 - Nennt der User Adresse und geänderte Reisedaten in einer Nachricht, wird neu gesucht und die Adresse aus dieser Nachricht nicht übernommen. Er muss sie danach noch einmal nennen.
@@ -322,6 +346,7 @@ Für die späteren sauberen Branches. Die Tickets sind auf Grundlage dieses Vers
 | DS10-1 #113, DS10-2 #114 Wege vor Ort | `TransitousRoutes`, `POST /local-route` – ebenfalls im Planner statt als eigener Service |
 | JP04-1 #115 Provider für den DS1-Vertrag | `providers/flight_service.py`, `FLIGHT_PROVIDER`, Flughäfen mit Koordinaten in den Legs |
 | JP06-1 #117 Hinreise von der Startadresse bis zur Unterkunft | Planung der Wege um den Flug: Puffer, `arrive_by`, `depart_after` (im Versuch im Backend, `agent/door_to_door.py`) |
+| JP06-2 #118 Rückreise und Summen über die ganze Reise | `return_access` und `return_egress`, Summe über beide Flüge und alle Wege mit Preis |
 | AG09-1 #119, AG09-2 #120 Startadresse und Unterkunft | neue Felder im Prompt, Lesen aus dem Chat, Fragen des Agenten – als eigene Tabellen statt im Reise-State |
 | AG10-1 #121 Reiseplan-Modell und Endpoint | `Place`, `Route`, `Leg`, `GET …/itinerary/` |
 | AG10-2 #122 Gewählte Reiseoption übernehmen | `selected_journey`, Auswahl im Chat, `Itinerary.choose_main` |
