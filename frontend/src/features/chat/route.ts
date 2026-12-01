@@ -62,15 +62,8 @@ export type RouteStep = {
 /** What a section is, for its colour and icon. */
 export type SectionKind = 'ground' | 'flight' | 'stay' | 'sight' | 'food' | 'event';
 
-/** One colour per kind of section, the same in the plan and on the map. */
-export const SECTION_COLORS: Record<SectionKind, string> = {
-  ground: '#c98a04',
-  flight: '#2f6db5',
-  stay: '#1f7a4d',
-  sight: '#0f8a8a',
-  food: '#c2410c',
-  event: '#64748b',
-};
+/** The colour of the numbers of a day, the same in the plan and on the map. */
+export const NUMBER_COLOR = '#0d3b2c';
 
 /**
  * One numbered entry of a day: the way to the airport, the flight, the way
@@ -349,6 +342,23 @@ function tripCosts(sections: RouteSection[], travelers: number): TripCosts | nul
       (section) => section.kind === 'ground' && !section.price && !section.free,
     ),
   };
+}
+
+/**
+ * The day whose entries an answer changed: an entry is new, or has another
+ * time. The plan then shows that day, also when the chat was about another
+ * one than the day that is open. Null if nothing changed or several days did.
+ */
+export function dayOfChange(
+  before: Pick<TripItinerary, 'items'> | null,
+  after: Pick<TripItinerary, 'items'> | null,
+): string | null {
+  const entry = (item: DayItem) => `${item.date}|${item.title}|${item.start}|${item.end}`;
+  const known = new Set((before?.items ?? []).map(entry));
+  const days = new Set(
+    (after?.items ?? []).filter((item) => !known.has(entry(item))).map((item) => item.date),
+  );
+  return days.size === 1 ? [...days][0] : null;
 }
 
 /** The steps a click on a section or on a single step refers to. */
@@ -763,7 +773,7 @@ export function routeFromItinerary(
       if (section.item && section.steps[0])
         section.steps[0].from.pin = {
           text: String(index + 1),
-          color: SECTION_COLORS[section.kind],
+          color: NUMBER_COLOR,
         };
     });
 

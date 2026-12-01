@@ -15,6 +15,15 @@ function Detail({ text }: { text: string }) {
       </li>
     );
   const timed = /^(\d{2}:\d{2}(?:–\d{2}:\d{2})?)(?: Uhr)?(?:\s+·)?\s+(.+)$/.exec(text);
+  // "Datum: Montag, 07.12.2026" → a row of an info card: the name of the fact, then its value.
+  const named = timed ? null : /^([A-Za-zÄÖÜäöüß][A-Za-zÄÖÜäöüß ]{1,15}):\s+(.+)$/.exec(text);
+  if (named)
+    return (
+      <li className="grid list-none grid-cols-[92px_minmax(0,1fr)] gap-x-2 text-[0.78rem] leading-snug">
+        <span className="text-muted">{named[1]}</span>
+        <span className="min-w-0 font-medium text-forest-deep [overflow-wrap:anywhere]">{named[2]}</span>
+      </li>
+    );
   return (
     <li className="flex list-none gap-2 text-[0.78rem] leading-snug text-ink">
       {timed ? (
@@ -80,6 +89,14 @@ function BlockView({ block }: { block: Block }) {
     return (
       <p className="m-0 font-semibold text-forest-deep [overflow-wrap:anywhere]">
         {block.text}
+      </p>
+    );
+  if (block.kind === 'heading')
+    return (
+      <p className="m-0 mt-1 flex items-center gap-2 text-[0.66rem] font-bold tracking-[0.08em] text-forest uppercase">
+        <span className="h-px flex-1 bg-[#cfd8d1]" aria-hidden="true" />
+        {block.text}
+        <span className="h-px flex-1 bg-[#cfd8d1]" aria-hidden="true" />
       </p>
     );
   if (block.kind === 'tip')

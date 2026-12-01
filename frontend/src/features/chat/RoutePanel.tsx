@@ -13,7 +13,7 @@ import {
 } from 'lucide-react';
 import { formatAmount, formatMoney, localTime } from './format';
 import { placeFee } from './placeText';
-import { SECTION_COLORS } from './route';
+import { NUMBER_COLOR } from './route';
 import type { RouteDay, RouteSection, RouteStep, TripRoute } from './route';
 
 type Props = {
@@ -215,7 +215,7 @@ function SectionRow({
         )}
         <span
           className="relative mt-2 grid h-[26px] w-[26px] place-items-center rounded-full text-[0.74rem] font-bold text-white shadow-sm ring-4 ring-[#fbfbf9]"
-          style={{ backgroundColor: SECTION_COLORS[section.kind] }}
+          style={{ backgroundColor: NUMBER_COLOR }}
         >
           {number}
         </span>

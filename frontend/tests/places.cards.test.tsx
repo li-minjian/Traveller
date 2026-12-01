@@ -176,7 +176,7 @@ describe('day items in the plan', () => {
     // An entry without a time comes last and is marked.
     expect([sight.kind, sight.untimed]).toEqual(['sight', true]);
     // Its pin on the map carries its number in the day.
-    expect(sight.steps[0].from.pin).toEqual({ text: '2', color: '#0f8a8a' });
+    expect(sight.steps[0].from.pin).toEqual({ text: '2', color: '#0d3b2c' });
     expect(route.days[0].sections[1].steps[0].from.pin?.text).toBe('2');
     // Entries have no price: the costs are still the flight.
     expect(route.costs?.total).toBe(189);

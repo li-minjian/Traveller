@@ -23,8 +23,11 @@ type Props = {
    * shows only them, instead of the day with them somewhere in it.
    */
   candidatesOnly?: boolean;
+  /** The area the offered places were searched in: a circle around a point. */
+  area?: SearchArea | null;
 };
 
+export type SearchArea = { lat: number; lng: number; radiusKm: number; label: string };
 export type Candidate = { id: string; number: number; name: string; lat: number; lng: number };
 
 const TILES = 'https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png';
@@ -89,6 +92,7 @@ export function RouteMap({
   footer,
   candidates = [],
   candidatesOnly = false,
+  area = null,
 }: Props) {
   const containerRef = useRef<HTMLDivElement>(null);
   const mapRef = useRef<L.Map | null>(null);
@@ -106,10 +110,13 @@ export function RouteMap({
   const stepsRef = useRef(steps);
   const activeRef = useRef(activeIds);
   const candidatesRef = useRef(candidates);
+  const areaKey = area ? `${area.lat},${area.lng},${area.radiusKm}` : '';
+  const areaRef = useRef(area);
   useEffect(() => {
     stepsRef.current = steps;
     activeRef.current = activeIds;
     candidatesRef.current = candidates;
+    areaRef.current = area;
   });
 
   // Create the map once; StrictMode mounts effects twice in development.
@@ -222,6 +229,33 @@ export function RouteMap({
         .addTo(layer);
     }
 
+    // Where the offered places were searched: a circle, so "near the airport" can be seen.
+    const searched = areaRef.current;
+    const circle = searched
+      ? L.circle([searched.lat, searched.lng], {
+          radius: searched.radiusKm * 1000,
+          color: '#0d3b2c',
+          weight: 1.5,
+          opacity: 0.7,
+          dashArray: '4 6',
+          fillColor: '#0d3b2c',
+          fillOpacity: 0.05,
+          interactive: false,
+        }).addTo(layer)
+      : null;
+    if (searched)
+      L.circleMarker([searched.lat, searched.lng], {
+        radius: 4,
+        color: '#ffffff',
+        weight: 2,
+        fillColor: '#0d3b2c',
+        fillOpacity: 1,
+      })
+        .bindTooltip(`Searched around ${searched.label} (${searched.radiusKm} km)`, {
+          className: 'map-tooltip', direction: 'top', offset: [0, -6],
+        })
+        .addTo(layer);
+
     // Offered places: white pins with the number of their card in the chat.
     const offered = candidatesRef.current;
     for (const candidate of offered) {
@@ -250,6 +284,13 @@ export function RouteMap({
     if (!anyActive && !zoomToOffered) points.push(...around);
     if (points.length > 0) {
       const bounds = L.latLngBounds(points);
+      // A list on its own is shown with the area that was searched, unless the
+      // places lie so close together that their pins would end up on one spot.
+      if (zoomToOffered && circle && searched) {
+        const centre = L.latLng(searched.lat, searched.lng);
+        const farthest = Math.max(...around.map((point) => centre.distanceTo(point)));
+        if (searched.radiusKm * 1000 <= farthest * 2.5) bounds.extend(circle.getBounds());
+      }
       const single = bounds.getNorthEast().equals(bounds.getSouthWest());
       const animate = placedRef.current;
       placedRef.current = true;
@@ -267,7 +308,7 @@ export function RouteMap({
     return () => {
       layer.remove();
     };
-  }, [stepsKey, activeKey, candidatesKey, candidatesOnly, onStepClick]);
+  }, [stepsKey, activeKey, candidatesKey, candidatesOnly, areaKey, onStepClick]);
 
   useEffect(() => {
     if (!expanded) return;

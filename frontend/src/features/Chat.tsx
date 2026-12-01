@@ -27,16 +27,18 @@ import type {
   TripItinerary,
   TripState,
   TripStateResponse,
+  WayChoice,
 } from '../api/client';
 import { Results } from './chat/Results';
 import { CostPanel } from './chat/CostPanel';
 import { MessageBody } from './chat/MessageBody';
 import { PlaceCards } from './chat/PlaceCards';
-import { aroundResults, parseMessage } from './chat/messageBlocks';
+import { WayChoices } from './chat/WayChoices';
+import { aroundChoices, aroundResults, parseMessage } from './chat/messageBlocks';
 import { ColumnDivider, useColumns } from './chat/useColumns';
 import { RouteMap } from './chat/RouteMap';
 import { RoutePanel } from './chat/RoutePanel';
-import { routeFromItinerary, routeFromJourney, stepIdsOf } from './chat/route';
+import { dayOfChange, routeFromItinerary, routeFromJourney, stepIdsOf } from './chat/route';
 import { emptyTripState, requiredFields } from './chat/tripDraft';
 
 /**
@@ -52,6 +54,13 @@ import { emptyTripState, requiredFields } from './chat/tripDraft';
  */
 
 const chatSessionKey = 'traveller.chatSessionId';
+
+/** What a list of places is called above the map. */
+const LIST_LABELS = {
+  sights: 'Sights',
+  restaurants: 'Restaurants',
+  accommodation: 'Places to stay',
+} as const;
 
 function readSessionId() {
   try {
@@ -311,6 +320,17 @@ export function ChatPage() {
     }
   }
 
+  /** Loads the plan again after an answer and shows the day the answer changed. */
+  async function refreshPlan(id: string) {
+    const next = await loadItinerary(id);
+    const day = dayOfChange(stored, next);
+    setStored(next);
+    if (day) {
+      setSelectedDate(day);
+      setSelectedRouteStepId(null);
+    }
+  }
+
   async function submit(message: string) {
     if (!sessionId || pending !== null) return;
     setPending({ text: message });
@@ -318,8 +338,8 @@ export function ChatPage() {
     setError(null);
     try {
       adopt(await backend.sendMessage(sessionId, { text: message, ...focus() }));
-      // The answer may have chosen a flight or planned a way.
-      setStored(await loadItinerary(sessionId));
+      // The answer may have chosen a flight, planned a way or filled a day.
+      await refreshPlan(sessionId);
     } catch (reason) {
       // The failed text goes back into the input so it can be sent again.
       setText(message);
@@ -373,7 +393,26 @@ export function ChatPage() {
           fields: { picked_place: place.id, ...focus().fields },
         }),
       );
+      await refreshPlan(sessionId);
+    } catch (reason) {
+      setError(describeError(reason));
+    } finally {
+      setPending(null);
+    }
+  }
+
+  /**
+   * Changes ways by the answers clicked in the question window. The agent
+   * answers with the ways as they are planned now.
+   */
+  async function chooseWays(changed: Record<string, string>) {
+    if (!sessionId || pending !== null || detailsBusy) return;
+    setPending({ text: null });
+    setError(null);
+    try {
+      adopt(await backend.sendMessage(sessionId, { fields: { way_choices: changed } }));
       setStored(await loadItinerary(sessionId));
+      setSelectedRouteStepId(null);
     } catch (reason) {
       setError(describeError(reason));
     } finally {
@@ -816,6 +855,14 @@ export function ChatPage() {
                   {message.role === 'assistant' ? (
                     <AssistantMessage
                       content={message.content}
+                      choices={
+                        // Only the newest answer can still be answered by a click.
+                        message.choices?.length && message.id === lastMessage?.id
+                          ? message.choices
+                          : null
+                      }
+                      choicesDisabled={busy}
+                      onChoose={(changed) => void chooseWays(changed)}
                       places={
                         message.suggestions && (
                           <PlaceCards
@@ -825,7 +872,12 @@ export function ChatPage() {
                                 message.suggestions.kind === 'accommodation'
                                   ? [stored?.places.accommodation?.info?.id ?? '']
                                   : (stored?.items ?? [])
-                                      .filter((item) => item.date === message.suggestions?.date)
+                                      .filter(
+                                        (item) =>
+                                          // A list without a day: in the plan on any day.
+                                          !message.suggestions?.date ||
+                                          item.date === message.suggestions.date,
+                                      )
                                       .flatMap((item) => (item.place.id ? [item.place.id] : [])),
                               )
                             }
@@ -966,14 +1018,28 @@ export function ChatPage() {
           steps={shownDay?.steps ?? []}
           activeIds={activeStepIds}
           label={
-            // A fresh list of places to stay: the map shows them, not a day.
-            candidates.length > 0 && offered?.suggestions.kind === 'accommodation' && !activeSection
-              ? 'Places to stay'
+            // A fresh list that belongs to no day: the map shows it, not a day.
+            candidates.length > 0 && offered && offered.suggestions.date === null && !activeSection
+              ? `${LIST_LABELS[offered.suggestions.kind]} near ${offered.suggestions.near.label}${
+                  offered.suggestions.radius_km
+                    ? ` · within ${String(offered.suggestions.radius_km).replace('.', ',')} km`
+                    : ''
+                }`
               : dayLabel
           }
           onStepClick={handleRouteStepClick}
           candidates={candidates}
-          candidatesOnly={offered?.suggestions.kind === 'accommodation'}
+          candidatesOnly={offered?.suggestions.date === null}
+          area={
+            candidates.length > 0 && offered?.suggestions.radius_km
+              ? {
+                  lat: offered.suggestions.near.latitude,
+                  lng: offered.suggestions.near.longitude,
+                  radiusKm: offered.suggestions.radius_km,
+                  label: offered.suggestions.near.label,
+                }
+              : null
+          }
           footer={
             <CostPanel
               costs={route?.costs ?? null}
@@ -994,22 +1060,34 @@ function AssistantMessage({
   content,
   results,
   places,
+  choices,
+  choicesDisabled,
+  onChoose,
 }: {
   content: string;
   results: ReactNode;
   /** Cards for a list of sights or restaurants. */
   places: ReactNode;
+  /** Ways to choose from by a click, while this is the newest answer. */
+  choices: WayChoice[] | null;
+  choicesDisabled: boolean;
+  onChoose: (changed: Record<string, string>) => void;
 }) {
-  const blocks = useMemo(() => parseMessage(content), [content]);
   const cards = results || places;
-  const { before, after } = cards
-    ? aroundResults(blocks)
-    : { before: blocks, after: [] };
+  const { before, after } = useMemo(() => {
+    // The question window takes the place of the lists of ways in the text.
+    if (choices) return aroundChoices(content, choices.map((choice) => choice.advice));
+    const blocks = parseMessage(content);
+    return cards ? aroundResults(blocks) : { before: blocks, after: [] };
+  }, [content, choices, cards]);
   return (
     <div className="flex max-w-full min-w-0 flex-col gap-2 rounded-[14px_14px_14px_4px] bg-[#f3f5f1] px-3.5 py-3 text-[0.86rem] leading-relaxed text-[#172f2b]">
       <MessageBody blocks={before} />
       {results}
       {places}
+      {choices && (
+        <WayChoices choices={choices} disabled={choicesDisabled} onConfirm={onChoose} />
+      )}
       <MessageBody blocks={after} />
     </div>
   );

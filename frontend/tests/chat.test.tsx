@@ -156,6 +156,28 @@ describe('planning chat', () => {
     expect(steps.queryByText(/tell the assistant where you start/)).toBeNull();
   });
 
+  it('offers the ways as a question to click and sends the answer', async () => {
+    const { send, user } = await openChat();
+    await send('Berlin to Lissabon');
+    await screen.findByText(/Did you mean Lissabon/);
+    await send('yes');
+    await user.click(await screen.findByRole('button', { name: 'Choose this connection' }));
+    await screen.findByText('Flight chosen. Where do you start?');
+    await send('Florastraße 10');
+
+    // The newest answer carries the question window, the planned way selected.
+    const question = within(await screen.findByRole('region', { name: 'Choose your ways' }));
+    expect(question.getByText('Wie möchtest du zum Flughafen kommen?')).toBeTruthy();
+    expect(question.getByRole<HTMLInputElement>('radio', { name: /S9/ }).checked).toBe(true);
+    await user.click(question.getByRole('radio', { name: /Taxi/ }));
+    await user.click(question.getByRole('button', { name: /Confirm/ }));
+
+    // The click went out as `fields.way_choices`; the agent says back what is set now.
+    await screen.findByText('Changed: access → mode:taxi.');
+    // Only the newest answer can be answered by a click.
+    expect(screen.queryByRole('region', { name: 'Choose your ways' })).toBeNull();
+  });
+
   it('shows a no-results reply without a flight card', async () => {
     const { send } = await openChat('empty');
     await send('Berlin to Lissabon');

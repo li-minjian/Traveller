@@ -234,14 +234,42 @@ export type PlaceInfo = {
 /** A list of places the agent offered with an answer. */
 export type PlaceSuggestions = {
   kind: 'sights' | 'restaurants' | 'accommodation';
-  /** The day of the stay the list is for, YYYY-MM-DD; null for accommodation. */
+  /**
+   * The day of the stay the list is for, YYYY-MM-DD. Null for accommodation,
+   * and for a list the user asked for without naming a day.
+   */
   date: string | null;
   /** Accommodation: the kind that was asked for ("hotel", "hostel" …), null for all. */
   category?: string | null;
   /** HH:MM the user asked for, or null. */
   time: string | null;
   near: { label: string; latitude: number; longitude: number };
+  /** How far around `near` was searched, if the search had a radius. */
+  radius_km?: number | null;
+  /** Where this list starts in everything that was found, and whether there is more. */
+  offset?: number;
+  total?: number | null;
+  has_more?: boolean;
   places: PlaceInfo[];
+};
+/**
+ * The ways the planner offers for one way of the trip, as a question with
+ * answers to click. The answer that is planned is marked.
+ */
+export type WayChoice = {
+  kind: 'access' | 'egress' | 'return_access' | 'return_egress';
+  /** "Wie möchtest du zum Flughafen kommen?" */
+  title: string;
+  /** An honest hint, e.g. that a taxi is the better choice at night. */
+  advice: string | null;
+  options: {
+    /** What a click sends: "option:2" for the second connection, "mode:taxi". */
+    key: string;
+    mode: 'transit' | 'taxi' | 'car' | 'walk';
+    /** "03:15–04:00 Uhr · 45 min · ohne Umstieg · S9" */
+    label: string;
+    chosen: boolean;
+  }[];
 };
 /** An entry in a day of the stay. */
 export type DayItem = {
@@ -264,6 +292,8 @@ export type ChatMessage = {
   result: SearchResult | null;
   /** Missing in answers of a backend without the Places Service. */
   suggestions?: PlaceSuggestions | null;
+  /** Ways that were planned with this answer and can be changed by a click. */
+  choices?: WayChoice[] | null;
 };
 
 export type ChatTurn = {
@@ -289,6 +319,8 @@ export type ChatInput = {
      * no day ("welche Restaurants gibt es?") is about this one.
      */
     selected_day?: string;
+    /** Answers clicked in the question window of the ways: `{access: "mode:taxi"}`. */
+    way_choices?: Record<string, string>;
   };
 };
 

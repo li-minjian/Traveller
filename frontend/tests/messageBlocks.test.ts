@@ -78,6 +78,33 @@ describe('parseMessage', () => {
     expect(blocks[2].kind).toBe('tip');
   });
 
+  it('keeps the facts of a chosen flight as rows under its route', () => {
+    const blocks = parseMessage(
+      [
+        'Prima, ich habe den Flug gespeichert:',
+        'Flug: Berlin Brandenburg Airport (BER) → Munich Airport (MUC)',
+        '   Datum: Montag, 07.12.2026',
+        '   Zeit: 13:00–14:10 Uhr · direkt',
+        '   Preis: 202,00 € pro Person (Schätzpreis)',
+        '   Am Flughafen: spätestens 11:00 Uhr',
+        'Rückflug: Munich Airport (MUC) → Berlin Brandenburg Airport (BER)',
+        '   Datum: Sonntag, 13.12.2026',
+        '   Zeit: 11:00–12:10 Uhr · direkt',
+        'Von wo startest du in Berlin?',
+      ].join('\n'),
+    );
+    expect(blocks.map((block) => block.kind)).toEqual(['text', 'fact', 'fact', 'question']);
+    const [out, back] = blocks.filter((block) => block.kind === 'fact');
+    expect([out.label, out.value]).toEqual(['Flug', 'Berlin Brandenburg Airport (BER) → Munich Airport (MUC)']);
+    expect(out.details).toEqual([
+      'Datum: Montag, 07.12.2026',
+      'Zeit: 13:00–14:10 Uhr · direkt',
+      'Preis: 202,00 € pro Person (Schätzpreis)',
+      'Am Flughafen: spätestens 11:00 Uhr',
+    ]);
+    expect(back.details).toHaveLength(2);
+  });
+
   it('lays out the ways back, a changed day and its ways', () => {
     const blocks = parseMessage(
       [

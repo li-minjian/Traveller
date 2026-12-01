@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { Journey, Leg, StoredRoute, TripItinerary } from '../src/api/client';
 import { plannedItinerary, withHome } from '../src/mocks/itinerary';
 import {
+  dayOfChange,
   greatCircle,
   routeFromItinerary,
   routeFromJourney,
@@ -385,6 +386,30 @@ describe('routeFromItinerary', () => {
     const route = routeFromItinerary({ ...itinerary, routes: stale });
     expect(routeSteps(route!).map((step) => step.id)).toEqual(['out-airport', 'out-flight-0']);
     expect(route?.notes[0]).toBe('The way to the airport could not be planned yet.');
+  });
+});
+
+describe('dayOfChange', () => {
+  const castle = {
+    date: '2026-12-14', start: null, end: null, kind: 'sight' as const, title: 'Castelo', place: {},
+  };
+  const dinner = {
+    date: '2026-12-15', start: '19:00', end: '20:30', kind: 'restaurant' as const, title: 'Santa', place: {},
+  };
+
+  it('names the day of a new entry and of an entry with a new time', () => {
+    expect(dayOfChange({ items: [] }, { items: [castle] })).toBe('2026-12-14');
+    expect(dayOfChange(null, { items: [castle] })).toBe('2026-12-14');
+    const timed = { ...castle, start: '11:00', end: '12:30' };
+    expect(dayOfChange({ items: [castle, dinner] }, { items: [timed, dinner] })).toBe('2026-12-14');
+  });
+
+  it('stays where it is when nothing was added, or on several days at once', () => {
+    expect(dayOfChange({ items: [castle] }, { items: [castle] })).toBeNull();
+    // A removed entry leaves the day that is open alone.
+    expect(dayOfChange({ items: [castle, dinner] }, { items: [dinner] })).toBeNull();
+    expect(dayOfChange({ items: [] }, { items: [castle, dinner] })).toBeNull();
+    expect(dayOfChange({ items: [castle] }, null)).toBeNull();
   });
 });
 
