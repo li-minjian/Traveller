@@ -15,7 +15,10 @@ A route is `{"mode", "legs": [...], "departure", "arrival", "duration_minutes",
 strings with offset.
 
 `options()` answers with the ways a traveller can choose from: up to three by
-public transport, the best first, and always a taxi.
+public transport, the best first, a walk if it takes at most half an hour, and
+always a taxi. `default_option()` says which of them is planned unless the
+traveller chooses: public transport, but the walk if it is short or if there
+is no connection in the timetable.
 
 Two more means of transport exist for the short ways of a day: "walk", and
 "auto", which walks when that is short or not slower than public transport
@@ -56,6 +59,23 @@ SHORT_WALK_MINUTES = 20
 WALK_TOLERANCE_MINUTES = 5
 # The longest walk Transitous is asked for.
 MAX_DIRECT_WALK_SECONDS = 5400
+# A walk is offered next to public transport and taxi up to this long.
+MAX_OFFERED_WALK_MINUTES = 30
+
+
+def default_option(options: list[dict]) -> dict:
+    """The way that is planned when the traveller has not chosen one.
+
+    Public transport, unless walking is short or the only thing that is known:
+    nobody takes a taxi or waits for a bus for a ten-minute walk, and an
+    estimate without a timetable is worse than a real walk.
+    """
+    walk = next((option for option in options if option["mode"] == "walk"), None)
+    rides = [option for option in options if option["mode"] == "transit"]
+    timetabled = [option for option in rides if not option["is_estimate"]]
+    if walk and (walk["duration_minutes"] <= SHORT_WALK_MINUTES or not timetabled):
+        return walk
+    return (rides or options)[0]
 
 
 def distance_km(origin: dict, destination: dict) -> float:
@@ -103,10 +123,13 @@ class EstimateRoutes:
     name = "estimate"
 
     def options(self, origin, destination, *, arrive_by=None, depart_after=None) -> list[dict]:
-        return [
-            self.route(origin, destination, arrive_by=arrive_by, depart_after=depart_after, mode=mode)
-            for mode in ("transit", "taxi")
-        ]
+        ways = {
+            mode: self.route(origin, destination, arrive_by=arrive_by, depart_after=depart_after, mode=mode)
+            for mode in ("transit", "walk", "taxi")
+        }
+        if ways["walk"]["duration_minutes"] > MAX_OFFERED_WALK_MINUTES:
+            del ways["walk"]
+        return list(ways.values())
 
     def route(self, origin, destination, *, arrive_by=None, depart_after=None, mode="transit") -> dict:
         km = distance_km(origin, destination) * ROAD_FACTOR
@@ -160,7 +183,19 @@ class TransitousRoutes:
         taxi = self._fallback.route(
             origin, destination, arrive_by=arrive_by, depart_after=depart_after, mode="taxi"
         )
-        return [*self._transit(origin, destination, arrive_by, depart_after), taxi]
+        rides, walk = self._ask(origin, destination, arrive_by, depart_after)
+        if walk is None:
+            # No walk from the timetable source: the estimate knows the distance.
+            walk = self._fallback.route(
+                origin, destination, arrive_by=arrive_by, depart_after=depart_after, mode="walk"
+            )
+        offered = [walk] if walk["duration_minutes"] <= MAX_OFFERED_WALK_MINUTES else []
+        if not rides and not offered:
+            # Neither a connection nor a short walk: an estimate by public transport, marked as such.
+            rides = [self._fallback.route(
+                origin, destination, arrive_by=arrive_by, depart_after=depart_after, mode="transit"
+            )]
+        return [*rides, *offered, taxi]
 
     def route(self, origin, destination, *, arrive_by=None, depart_after=None, mode="transit") -> dict:
         if mode in ("walk", "auto"):
@@ -226,28 +261,42 @@ class TransitousRoutes:
             params["maxDirectTime"] = str(MAX_DIRECT_WALK_SECONDS)
         return params
 
-    def _transit(self, origin, destination, arrive_by, depart_after) -> list[dict]:
-        """The ways by public transport, the best first; never empty."""
+    def _ask(self, origin, destination, arrive_by, depart_after) -> tuple[list[dict], dict | None]:
+        """One request to Transitous: the rides, the best first, and the walk if it knows one.
+
+        Both are empty if it finds nothing or does not answer.
+        """
         moment = arrive_by or depart_after
-        params = self._params(origin, destination, moment, arrive_by)
+        params = self._params(origin, destination, moment, arrive_by, walk=True)
         url = f"{self.URL}?{urllib.parse.urlencode(params)}"
+        routes, walk = [], None
         try:
             answer = self._open(url, {"User-Agent": self._user_agent}, self._timeout)
-            routes = []
             for itinerary in _usable(answer.get("itineraries") or [], arrive_by, depart_after):
                 legs = _legs(itinerary, origin, destination, moment.tzinfo)
-                if legs:
+                # A "connection" that is only a walk is the walk, not a ride.
+                if legs and any(leg["mode"] != "walk" for leg in legs):
                     routes.append(_route(legs, mode="transit", is_estimate=False, source=self.name))
+            for itinerary in answer.get("direct") or []:
+                legs = _legs(itinerary, origin, destination, moment.tzinfo)
+                if legs and all(leg["mode"] == "walk" for leg in legs):
+                    walk = _route(legs, mode="walk", is_estimate=False, source=self.name)
+                    break
         except (OSError, ValueError, KeyError, TypeError, AttributeError) as error:
             logger.warning("Transitous failed, using an estimate: %s", type(error).__name__)
-            routes = []
-        if not routes:
+            return [], None
+        return _ranked(routes, arrive_by, depart_after)[:MAX_OPTIONS], walk
+
+    def _transit(self, origin, destination, arrive_by, depart_after) -> list[dict]:
+        """The ways by public transport, the best first; never empty."""
+        rides, _ = self._ask(origin, destination, arrive_by, depart_after)
+        if not rides:
             # No connection in the timetable data (or no answer): say so by
             # answering with a marked estimate instead of nothing.
             return [self._fallback.route(
                 origin, destination, arrive_by=arrive_by, depart_after=depart_after, mode="transit"
             )]
-        return _ranked(routes, arrive_by, depart_after)[:MAX_OPTIONS]
+        return rides
 
 
 def _time(text: str) -> datetime.datetime:

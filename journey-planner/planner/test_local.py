@@ -12,6 +12,7 @@ from planner.providers.local_routes import (
     EstimateRoutes,
     TransitousRoutes,
     decode_polyline,
+    default_option,
     distance_km,
 )
 
@@ -313,6 +314,73 @@ class ShortWayTests(SimpleTestCase):
         self.assertGreater(strolled["duration_minutes"], 300)
 
 
+class WalkAmongTheWaysTests(SimpleTestCase):
+    """A hotel next to the airport: nobody needs a bus or a taxi for a ten-minute walk."""
+
+    TERMINAL = {"latitude": 48.3538, "longitude": 11.7861, "label": "Munich Airport"}
+    HOTEL_NEARBY = {"latitude": 48.3520, "longitude": 11.7790, "label": "Hotel am Flughafen"}
+    LANDED = datetime.datetime(2026, 12, 7, 14, 40, tzinfo=BERLIN)
+
+    def options(self, answer, origin=None, destination=None):
+        router = TransitousRoutes("test-agent", opener=answers(answer))
+        return router.options(origin or self.TERMINAL, destination or self.HOTEL_NEARBY, depart_after=self.LANDED)
+
+    def test_a_short_walk_is_offered_and_planned_when_there_is_no_connection(self):
+        options = self.options({
+            "direct": [walk("2026-12-07T13:40:00Z", "2026-12-07T13:52:00Z")], "itineraries": [],
+        })
+        # No estimate "by public transport" next to a real walk.
+        self.assertEqual([(option["mode"], option["is_estimate"]) for option in options],
+                         [("walk", False), ("taxi", True)])
+        chosen = default_option(options)
+        self.assertEqual((chosen["mode"], chosen["duration_minutes"]), ("walk", 12))
+
+    def test_a_short_walk_wins_over_a_ride(self):
+        options = self.options({
+            "direct": [walk("2026-12-07T13:40:00Z", "2026-12-07T13:55:00Z")],
+            "itineraries": [ride("2026-12-07T13:45:00Z", "2026-12-07T13:50:00Z")],
+        })
+        self.assertEqual([option["mode"] for option in options], ["transit", "walk", "taxi"])
+        self.assertEqual(default_option(options)["mode"], "walk")
+
+    def test_a_longer_walk_is_offered_but_the_ride_is_planned(self):
+        options = self.options({
+            "direct": [walk("2026-12-07T13:40:00Z", "2026-12-07T14:08:00Z")],
+            "itineraries": [ride("2026-12-07T13:45:00Z", "2026-12-07T13:55:00Z")],
+        })
+        self.assertEqual([option["mode"] for option in options], ["transit", "walk", "taxi"])
+        self.assertEqual(default_option(options)["mode"], "transit")
+
+    def test_a_walk_of_more_than_half_an_hour_is_not_offered(self):
+        options = self.options({
+            "direct": [walk("2026-12-07T13:40:00Z", "2026-12-07T14:25:00Z")],
+            "itineraries": [ride("2026-12-07T13:45:00Z", "2026-12-07T13:55:00Z")],
+        })
+        self.assertEqual([option["mode"] for option in options], ["transit", "taxi"])
+
+    def test_without_an_answer_the_distance_decides(self):
+        with self.assertLogs("planner.providers.local_routes", level="WARNING"):
+            options = self.options(OSError("timeout"))
+        # About 560 m as the crow flies: an estimated walk, and no guessed bus.
+        self.assertEqual([(option["mode"], option["is_estimate"]) for option in options],
+                         [("walk", True), ("taxi", True)])
+        self.assertEqual(default_option(options)["mode"], "walk")
+
+    def test_a_taxi_is_never_the_way_nobody_asked_for(self):
+        for options in (
+            EstimateRoutes().options(HOME, AIRPORT, arrive_by=DEADLINE),
+            EstimateRoutes().options(self.TERMINAL, self.HOTEL_NEARBY, depart_after=self.LANDED),
+        ):
+            self.assertNotEqual(default_option(options)["mode"], "taxi")
+
+    def test_the_estimate_offers_a_walk_only_when_it_is_short(self):
+        far = EstimateRoutes().options(HOME, AIRPORT, arrive_by=DEADLINE)
+        self.assertEqual([option["mode"] for option in far], ["transit", "taxi"])
+        near = EstimateRoutes().options(self.TERMINAL, self.HOTEL_NEARBY, depart_after=self.LANDED)
+        self.assertEqual([option["mode"] for option in near], ["transit", "walk", "taxi"])
+        self.assertEqual(default_option(near)["mode"], "walk")
+
+
 class PolylineTests(SimpleTestCase):
     def test_decodes_the_reference_example(self):
         points = decode_polyline("_p~iF~ps|U_ulLnnqC_mqNvxq`@")
@@ -370,6 +438,22 @@ class EndpointTests(SimpleTestCase):
         self.assertEqual((body["status"], body["route"]["mode"]), ("ok", "walk"))
         self.assertEqual(body["options"], [body["route"]])
         self.assertEqual(body["route"]["arrival"], "2026-12-15T10:00:00+00:00")
+
+    def test_next_to_the_airport_the_walk_is_planned_and_the_taxi_only_offered(self):
+        body = self.client.post("/local-route", {
+            "origin": {"latitude": 48.3538, "longitude": 11.7861, "label": "Munich Airport"},
+            "destination": {"latitude": 48.3520, "longitude": 11.7790, "label": "Hotel am Flughafen"},
+            "depart_after": "2026-12-07T14:40:00+01:00",
+        }, format="json").json()
+        self.assertEqual(body["route"]["mode"], "walk")
+        self.assertEqual([option["mode"] for option in body["options"]], ["transit", "walk", "taxi"])
+        # Asked for by name, the taxi is the route.
+        taxi = self.client.post("/local-route", {
+            "origin": {"latitude": 48.3538, "longitude": 11.7861, "label": "Munich Airport"},
+            "destination": {"latitude": 48.3520, "longitude": 11.7790, "label": "Hotel am Flughafen"},
+            "depart_after": "2026-12-07T14:40:00+01:00", "mode": "taxi",
+        }, format="json").json()
+        self.assertEqual(taxi["route"]["mode"], "taxi")
 
     def test_an_unknown_means_of_transport_is_rejected(self):
         response = self.client.post("/local-route", {

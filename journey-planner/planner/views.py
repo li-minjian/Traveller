@@ -19,6 +19,7 @@ from planner.providers import (
     get_providers,
 )
 from planner.providers.hubs import TERMINALS
+from planner.providers.local_routes import default_option
 from planner.service import plan
 
 
@@ -110,7 +111,11 @@ class LocalRouteView(APIView):
                 options = [route]
             else:
                 options = router.options(origin, destination, **times)
-                route = next((option for option in options if option["mode"] == data["mode"]), None)
+                if data["mode"] == "transit":
+                    # Nothing chosen: public transport, or the walk if it is short.
+                    route = default_option(options)
+                else:
+                    route = next((option for option in options if option["mode"] == data["mode"]), None)
                 if route is None:
                     route = router.route(origin, destination, mode=data["mode"], **times)
         except ProviderError:
