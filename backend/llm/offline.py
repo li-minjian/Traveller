@@ -262,6 +262,8 @@ def _door_to_door(result: dict, text: str, lower: str, bare: str, asked: str | N
         mode = "car"
     elif re.search(r"\b(bahn|s-bahn|u-bahn|bus|öffis|öpnv|public transport)\b", lower):
         mode = "transit"
+    elif re.search(r"\b(zu fuß|zu fuss|laufe|laufen|gehe ich|on foot|walk)\b", lower):
+        mode = "walk"
     # "mit dem Taxi" alone is an answer about the means of transport, not an address.
     only_mode = mode is not None and not _STREET.search(bare)
     # A question ("Welche Restaurants gibt es?") or a pick ("Nummer 2") is no address either.
@@ -396,6 +398,23 @@ def _day_plan(result: dict, text: str, lower: str, bare: str, asked: str | None)
             number = _ORDINALS.get(ordinal.group(1)) or {"erstes": 1, "zweites": 2, "drittes": 3}[ordinal.group(1)]
         elif leading:
             number = int(leading.group(1))
+    # The answer to "at what time?": a bare time such as "10 Uhr", "um 14:30", "gegen 9".
+    clock = None
+    if asked == "plan_time" and not (food or sights or appointment or stays or edit):
+        clock = re.fullmatch(
+            r"\s*(?:um|gegen|ab|at)?\s*(\d{1,2})(?:[:.](\d{2}))?\s*(?:uhr|h)?\s*[.!]?\s*", lower
+        )
+        if clock and _hhmm(clock.group(1), clock.group(2)):
+            result["plan_time"] = _hhmm(clock.group(1), clock.group(2))
+            # "10" answers the question for a time: it is not a number of people or an address.
+            for name in ("travelers", "home_address", "accommodation_address", "selected_option"):
+                result[name] = None
+            return
+        if span:
+            # "von 10 bis 13 Uhr": start and end.
+            result["plan_time"] = _hhmm(span.group(1), span.group(2))
+            result["plan_end"] = _hhmm(span.group(3), span.group(4))
+            return
     if not (food or sights or appointment or number is not None or stays or edit):
         return
 

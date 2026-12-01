@@ -2,6 +2,11 @@
 
 Providers implement `_generate`; retries, logging and the check of structured
 output live here so that the real client and the fake behave the same.
+
+A third kind of call lets the model use tools (`run_tools`): the model asks
+for a tool, the caller runs it, the model sees the result, and so on until it
+answers with text. Providers that can do this set `supports_tools` and
+implement `_tool_start`, `_tool_step` and `_tool_results`.
 """
 
 import json
@@ -47,6 +52,32 @@ class Message:
 
 
 @dataclass(frozen=True)
+class Tool:
+    """A tool the model may call. `parameters` is a JSON Schema object."""
+
+    name: str
+    description: str
+    parameters: dict
+
+
+@dataclass
+class ToolCall:
+    """One call of a tool by the model, with what came back."""
+
+    name: str
+    args: dict
+    result: dict | None = None
+
+
+@dataclass
+class ToolRun:
+    """The outcome of a conversation with tools: the final text and the calls on the way."""
+
+    text: str
+    calls: list
+
+
+@dataclass(frozen=True)
 class Generation:
     """Raw provider result. Token counts are None when the provider omits them."""
 
@@ -59,6 +90,8 @@ class LLMClient:
     """Base class of all LLM clients. Use `chat` and `structured`."""
 
     model = "unknown"
+    #: True if `run_tools` works with this client.
+    supports_tools = False
 
     def __init__(
         self,
@@ -94,6 +127,50 @@ class LLMClient:
             messages, system, schema=schema, parse=lambda text: _parse_object(text, schema)
         )
 
+    def run_tools(
+        self,
+        messages: list[Message],
+        *,
+        system: str | None,
+        tools: list[Tool],
+        execute,
+        max_rounds: int = 4,
+    ) -> ToolRun:
+        """Let the model answer the conversation, calling tools on the way.
+
+        `execute(name, args) -> dict` runs one tool call; what it returns is
+        shown to the model. After `max_rounds` rounds of calls the model is
+        asked for its answer without tools, so the turn always ends.
+        """
+        if not self.supports_tools:
+            raise LLMError("This LLM client cannot call tools.")
+        state = self._tool_start(messages, system, tools)
+        calls: list[ToolCall] = []
+        for round_number in range(max_rounds + 1):
+            final = round_number == max_rounds
+            text, wanted = self._attempt("tools", lambda: self._tool_step(state, final=final))
+            if not wanted or final:
+                return ToolRun(_parse_text(text), calls)
+            results = []
+            for call in wanted:
+                call.result = execute(call.name, call.args)
+                calls.append(call)
+                results.append(call.result)
+            self._tool_results(state, wanted, results)
+        raise AssertionError("unreachable")
+
+    def _tool_start(self, messages: list[Message], system: str | None, tools: list[Tool]):
+        """The provider's own state of a conversation with tools."""
+        raise NotImplementedError
+
+    def _tool_step(self, state, *, final: bool) -> tuple[Generation, tuple[str, list[ToolCall]]]:
+        """One answer of the model: (generation, (text, tool calls)). `final`: no more tools."""
+        raise NotImplementedError
+
+    def _tool_results(self, state, calls: list[ToolCall], results: list[dict]) -> None:
+        """Add the results of the calls to the state."""
+        raise NotImplementedError
+
     def _generate(
         self, messages: list[Message], system: str | None, schema: dict | None
     ) -> Generation:
@@ -101,13 +178,21 @@ class LLMClient:
 
     def _call(self, messages, system, *, schema, parse):
         kind = "structured" if schema is not None else "chat"
+
+        def produce():
+            generation = self._generate(messages, system, schema)
+            return generation, parse(generation.text)
+
+        return self._attempt(kind, produce)
+
+    def _attempt(self, kind, produce):
+        """Run one model call with the retries; `produce() -> (generation, result)`."""
         attempt, failures, rate_limits = 0, 0, 0
         while True:
             attempt += 1
             started = time.monotonic()
             try:
-                generation = self._generate(messages, system, schema)
-                result = parse(generation.text)
+                generation, result = produce()
             except LLMQuotaExceeded as error:
                 self._log(kind, attempt, started, error=error)
                 rate_limits += 1

@@ -20,6 +20,9 @@ from llm.base import (
     LLMTimeout,
     LLMUnavailable,
     Message,
+    Tool,
+    ToolCall,
+    ToolRun,
 )
 from llm.fake import FakeLLM
 
@@ -32,6 +35,9 @@ __all__ = [
     "LLMTimeout",
     "LLMUnavailable",
     "Message",
+    "Tool",
+    "ToolCall",
+    "ToolRun",
     "get_llm_client",
 ]
 
