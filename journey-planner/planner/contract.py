@@ -81,7 +81,9 @@ class LocalRouteRequestSerializer(serializers.Serializer):
     destination = PointSerializer()
     arrive_by = serializers.DateTimeField(required=False, allow_null=True)
     depart_after = serializers.DateTimeField(required=False, allow_null=True)
-    mode = serializers.ChoiceField(choices=("transit", "taxi", "car"), default="transit")
+    #: "walk" and "auto" (walk or public transport, whichever suits) are for the
+    #: short ways of a day at the destination.
+    mode = serializers.ChoiceField(choices=("transit", "taxi", "car", "walk", "auto"), default="transit")
 
     def validate(self, attrs):
         if bool(attrs.get("arrive_by")) == bool(attrs.get("depart_after")):
@@ -96,12 +98,16 @@ class LocalRouteRequestSerializer(serializers.Serializer):
 
 
 class PlaceSearchRequestSerializer(serializers.Serializer):
-    """POST /place-search: sights or restaurants around a point."""
+    """POST /place-search: sights, restaurants or accommodation around a point."""
 
-    kind = serializers.ChoiceField(choices=("sights", "restaurants"))
+    kind = serializers.ChoiceField(choices=("sights", "restaurants", "accommodation"))
     center = PointSerializer()
     limit = serializers.IntegerField(min_value=1, max_value=20, default=6)
     radius_km = serializers.FloatField(min_value=0.1, max_value=20, required=False, allow_null=True)
     #: Restaurants only, e.g. "italian".
     cuisine = serializers.CharField(max_length=40, required=False, allow_null=True, allow_blank=True)
+    #: Accommodation only: one kind of it; null for all kinds.
+    category = serializers.ChoiceField(
+        choices=("hotel", "hostel", "guest_house", "apartment"), required=False, allow_null=True
+    )
     language = serializers.ChoiceField(choices=("de", "en"), default="de")

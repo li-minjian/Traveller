@@ -35,6 +35,27 @@ class DummyTests(SimpleTestCase):
         self.assertTrue(all(0 < place["distance_m"] < 1000 for place in places))
         self.assertEqual(places, DummyPlaces().search("sights", LISBON))
 
+    def test_accommodation_has_stars_but_no_price(self):
+        places = DummyPlaces().search("accommodation", LISBON)
+        self.assertEqual([(place["name"], place["category"], place["stars"]) for place in places],
+                         [("Hotel Beispiel", "hotel", 4.0), ("Beispiel-Hostel", "hostel", None),
+                          ("Pension Beispiel", "guest_house", 2.0)])
+        self.assertTrue(all(place["kind"] == "accommodation" for place in places))
+        self.assertFalse(any("price" in key for place in places for key in place))
+
+    def test_one_kind_of_accommodation(self):
+        self.assertEqual([place["name"] for place in DummyPlaces().search("accommodation", LISBON, category="hostel")],
+                         ["Beispiel-Hostel"])
+        # For restaurants the kind of accommodation means nothing.
+        self.assertEqual(len(DummyPlaces().search("restaurants", LISBON, category="hostel")), 3)
+
+    def test_the_kind_of_accommodation_is_passed_on_to_the_service(self):
+        opener = service(200, {"status": "success", "places": [PLACE]})
+        PlacesServiceClient("http://places:8000", opener=opener).search("accommodation", LISBON, category="hotel")
+        self.assertEqual(opener.calls[0]["body"]["category"], "hotel")
+        PlacesServiceClient("http://places:8000", opener=opener).search("accommodation", LISBON)
+        self.assertNotIn("category", opener.calls[1]["body"])
+
     def test_cuisine_and_limit(self):
         self.assertEqual([place["name"] for place in DummyPlaces().search("restaurants", LISBON, cuisine="italian")],
                          ["Trattoria Beispiel"])
@@ -85,6 +106,23 @@ class EndpointTests(SimpleTestCase):
         body = response.json()
         self.assertEqual((body["status"], body["error"]), ("ok", None))
         self.assertEqual([place["name"] for place in body["places"]], ["Beispiel-Burg", "Beispiel-Museum"])
+
+    def test_accommodation(self):
+        response = self.client.post("/place-search", {"kind": "accommodation", "center": LISBON}, format="json")
+        self.assertEqual(response.status_code, 200)
+        body = response.json()
+        self.assertEqual((body["status"], body["places"][0]["name"], body["places"][0]["kind"]),
+                         ("ok", "Hotel Beispiel", "accommodation"))
+
+    def test_accommodation_of_one_kind(self):
+        body = self.client.post(
+            "/place-search", {"kind": "accommodation", "center": LISBON, "category": "guest_house"}, format="json"
+        ).json()
+        self.assertEqual([place["name"] for place in body["places"]], ["Pension Beispiel"])
+        response = self.client.post(
+            "/place-search", {"kind": "accommodation", "center": LISBON, "category": "tent"}, format="json"
+        )
+        self.assertEqual(response.status_code, 400)
 
     def test_nothing_found(self):
         body = self.post(kind="restaurants", cuisine="thai").json()

@@ -1,4 +1,4 @@
-"""Sights and restaurants around a point.
+"""Sights, restaurants and accommodation around a point.
 
 Two sources behind one interface:
 
@@ -9,10 +9,11 @@ Two sources behind one interface:
   Service. It answers with places from OpenStreetMap, ranked and described
   with Wikidata and Wikipedia.
 
-A place is a dict as the Places Service delivers it: `id`, `kind` ("sight" or
-"restaurant"), `name`, `category`, `coordinates`, `distance_m`, `address`,
-`description`, `image_url`, `wikipedia_url`, `website`, `phone`,
-`opening_hours`, `fee`, `charge`, `cuisine`, `popularity`, `sources`.
+A place is a dict as the Places Service delivers it: `id`, `kind` ("sight",
+"restaurant" or "accommodation"), `name`, `category`, `coordinates`,
+`distance_m`, `address`, `description`, `image_url`, `wikipedia_url`,
+`website`, `phone`, `opening_hours`, `fee`, `charge`, `cuisine`, `popularity`,
+`stars`, `sources`. There are no room prices: no source has them.
 """
 
 import json
@@ -25,7 +26,8 @@ from planner.providers.base import ProviderError
 
 logger = logging.getLogger(__name__)
 
-KINDS = ("sights", "restaurants")
+KINDS = ("sights", "restaurants", "accommodation")
+_KIND = {"sights": "sight", "restaurants": "restaurant", "accommodation": "accommodation"}
 SEARCH_PATH = "/api/v1/place-searches/"
 
 # (name, category, offset north, offset east, extras)
@@ -46,6 +48,11 @@ _DUMMY = {
          {"cuisine": ["italian", "pizza"], "opening_hours": "Mo-Su 12:00-23:00"}),
         ("Beispiel-Bistro", "restaurant", 0.002, -0.002, {"cuisine": ["regional"]}),
     ),
+    "accommodation": (
+        ("Hotel Beispiel", "hotel", 0.001, -0.001, {"stars": 4.0, "phone": "+00 000 000 001"}),
+        ("Beispiel-Hostel", "hostel", -0.001, 0.002, {}),
+        ("Pension Beispiel", "guest_house", 0.003, 0.001, {"stars": 2.0}),
+    ),
 }
 
 
@@ -60,23 +67,23 @@ class DummyPlaces:
     name = "dummy"
 
     def search(self, kind: str, center: dict, *, limit: int = 6, radius_km=None, cuisine=None,
-               language: str = "de") -> list[dict]:
+               category=None, language: str = "de") -> list[dict]:
         places = []
-        for index, (name, category, north, east, extras) in enumerate(_DUMMY[kind], start=1):
+        for index, (name, what, north, east, extras) in enumerate(_DUMMY[kind], start=1):
             latitude = round(center["latitude"] + north, 6)
             longitude = round(center["longitude"] + east, 6)
             places.append({
                 "id": f"dummy-{kind}-{index}",
-                "kind": "sight" if kind == "sights" else "restaurant",
+                "kind": _KIND[kind],
                 "name": name,
-                "category": category,
+                "category": what,
                 "coordinates": {"latitude": latitude, "longitude": longitude},
                 "distance_m": _metres(center["latitude"], center["longitude"], latitude, longitude),
                 "address": f"Beispielstraße {index}",
                 "description": None, "image_url": None, "wikipedia_url": None,
                 "website": f"https://example.org/{kind}/{index}", "phone": None,
                 "opening_hours": None, "fee": None, "charge": None, "cuisine": [],
-                "popularity": None, "sources": [self.name],
+                "popularity": None, "stars": None, "sources": [self.name],
                 **extras,
             })
         if cuisine:
@@ -85,6 +92,8 @@ class DummyPlaces:
                 place for place in places
                 if wanted in place["name"].lower() or any(wanted in item for item in place["cuisine"])
             ]
+        if category and kind == "accommodation":
+            places = [place for place in places if place["category"] == category]
         return places[:limit]
 
 
@@ -98,7 +107,7 @@ class PlacesServiceClient:
         self._post = opener or _post_json
 
     def search(self, kind: str, center: dict, *, limit: int = 6, radius_km=None, cuisine=None,
-               language: str = "de") -> list[dict]:
+               category=None, language: str = "de") -> list[dict]:
         body = {
             "kind": kind,
             "center": {"latitude": center["latitude"], "longitude": center["longitude"]},
@@ -106,6 +115,8 @@ class PlacesServiceClient:
         }
         if radius_km is not None:
             body["radius_km"] = radius_km
+        if category:
+            body["category"] = category
         status, answer = self._post(self._url, body, self._timeout)
         if status != 200 or not isinstance(answer, dict) or not isinstance(answer.get("places"), list):
             logger.warning("Places Service: no usable answer (HTTP %s)", status)

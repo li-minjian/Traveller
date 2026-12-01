@@ -1,5 +1,5 @@
 """Ways that are not the main leg: from home to the airport, from the airport
-to the accommodation.
+to the accommodation, and between the places of a day at the destination.
 
 * `EstimateRoutes`: no network. Duration from the straight-line distance and
   the means of transport, one leg, a straight line for the map. Always marked
@@ -16,6 +16,10 @@ strings with offset.
 
 `options()` answers with the ways a traveller can choose from: up to three by
 public transport, the best first, and always a taxi.
+
+Two more means of transport exist for the short ways of a day: "walk", and
+"auto", which walks when that is short or not slower than public transport
+and takes public transport otherwise.
 """
 
 import datetime
@@ -28,11 +32,11 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 logger = logging.getLogger(__name__)
 
-MODES = ("transit", "taxi", "car")
+MODES = ("transit", "taxi", "car", "walk", "auto")
 # Straight line -> road or track.
 ROAD_FACTOR = 1.3
 # mode -> (average km/h door to door, fixed minutes for waiting, parking, walking)
-_SPEEDS = {"transit": (28, 12), "taxi": (45, 6), "car": (45, 8)}
+_SPEEDS = {"transit": (28, 12), "taxi": (45, 6), "car": (45, 8), "walk": (4.5, 0)}
 _TAXI_BASE_EUR, _TAXI_EUR_PER_KM = 4.30, 2.40
 # The map does not need every point of a long line.
 MAX_POINTS = 120
@@ -46,6 +50,12 @@ NOT_LOCAL = {"COACH", "HIGHSPEED_RAIL", "LONG_DISTANCE", "NIGHT_RAIL", "AIRPLANE
 MAX_OPTIONS = 3
 # Choosing between connections: a change counts like this many minutes.
 TRANSFER_PENALTY_MINUTES = 10
+# "auto": a walk up to this long is taken without looking at the timetable …
+SHORT_WALK_MINUTES = 20
+# … and a longer one if public transport saves less than this.
+WALK_TOLERANCE_MINUTES = 5
+# The longest walk Transitous is asked for.
+MAX_DIRECT_WALK_SECONDS = 5400
 
 
 def distance_km(origin: dict, destination: dict) -> float:
@@ -100,6 +110,9 @@ class EstimateRoutes:
 
     def route(self, origin, destination, *, arrive_by=None, depart_after=None, mode="transit") -> dict:
         km = distance_km(origin, destination) * ROAD_FACTOR
+        if mode == "auto":
+            walk_minutes = km / _SPEEDS["walk"][0] * 60
+            mode = "walk" if walk_minutes <= SHORT_WALK_MINUTES else "transit"
         speed, fixed = _SPEEDS[mode]
         minutes = max(5, int(math.ceil((km / speed * 60 + fixed) / 5) * 5))
         if arrive_by is not None:
@@ -150,15 +163,53 @@ class TransitousRoutes:
         return [*self._transit(origin, destination, arrive_by, depart_after), taxi]
 
     def route(self, origin, destination, *, arrive_by=None, depart_after=None, mode="transit") -> dict:
+        if mode in ("walk", "auto"):
+            return self._short_way(origin, destination, arrive_by, depart_after, mode)
         if mode != "transit":
             return self._fallback.route(
                 origin, destination, arrive_by=arrive_by, depart_after=depart_after, mode=mode
             )
         return self._transit(origin, destination, arrive_by, depart_after)[0]
 
-    def _transit(self, origin, destination, arrive_by, depart_after) -> list[dict]:
-        """The ways by public transport, the best first; never empty."""
+    def _short_way(self, origin, destination, arrive_by, depart_after, mode) -> dict:
+        """On foot ("walk"), or on foot or by public transport, whichever suits ("auto").
+
+        One request answers both: Transitous returns the walk as `direct` next
+        to the connections of the timetable.
+        """
         moment = arrive_by or depart_after
+        url = f"{self.URL}?{urllib.parse.urlencode(self._params(origin, destination, moment, arrive_by, walk=True))}"
+        walk, rides = None, []
+        try:
+            answer = self._open(url, {"User-Agent": self._user_agent}, self._timeout)
+            for itinerary in answer.get("direct") or []:
+                legs = _legs(itinerary, origin, destination, moment.tzinfo)
+                if legs and all(leg["mode"] == "walk" for leg in legs):
+                    walk = _route(legs, mode="walk", is_estimate=False, source=self.name)
+                    break
+            if mode == "auto":
+                for itinerary in _usable(answer.get("itineraries") or [], arrive_by, depart_after):
+                    legs = _legs(itinerary, origin, destination, moment.tzinfo)
+                    # A "connection" that is only a walk is the walk again.
+                    if legs and any(leg["mode"] != "walk" for leg in legs):
+                        rides.append(_route(legs, mode="transit", is_estimate=False, source=self.name))
+        except (OSError, ValueError, KeyError, TypeError, AttributeError) as error:
+            logger.warning("Transitous failed, using an estimate: %s", type(error).__name__)
+            walk, rides = None, []
+        ride = _ranked(rides, arrive_by, depart_after)[0] if rides else None
+        if walk is not None and (
+            ride is None
+            or walk["duration_minutes"] <= SHORT_WALK_MINUTES
+            or walk["duration_minutes"] <= ride["duration_minutes"] + WALK_TOLERANCE_MINUTES
+        ):
+            return walk
+        if ride is not None:
+            return ride
+        return self._fallback.route(
+            origin, destination, arrive_by=arrive_by, depart_after=depart_after, mode=mode
+        )
+
+    def _params(self, origin, destination, moment, arrive_by, *, walk: bool = False) -> dict:
         params = {
             "fromPlace": f"{origin['latitude']},{origin['longitude']}",
             "toPlace": f"{destination['latitude']},{destination['longitude']}",
@@ -170,6 +221,15 @@ class TransitousRoutes:
             "maxPostTransitTime": str(MAX_WALK_SECONDS),
             "transitModes": LOCAL_MODES,
         }
+        if walk:
+            params["directModes"] = "WALK"
+            params["maxDirectTime"] = str(MAX_DIRECT_WALK_SECONDS)
+        return params
+
+    def _transit(self, origin, destination, arrive_by, depart_after) -> list[dict]:
+        """The ways by public transport, the best first; never empty."""
+        moment = arrive_by or depart_after
+        params = self._params(origin, destination, moment, arrive_by)
         url = f"{self.URL}?{urllib.parse.urlencode(params)}"
         try:
             answer = self._open(url, {"User-Agent": self._user_agent}, self._timeout)

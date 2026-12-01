@@ -70,7 +70,7 @@ class GeocodeView(APIView):
 
 
 class PlaceSearchView(APIView):
-    """POST /place-search – sights or restaurants around a point."""
+    """POST /place-search – sights, restaurants or accommodation around a point."""
 
     def post(self, request):
         serializer = PlaceSearchRequestSerializer(data=request.data)
@@ -80,7 +80,7 @@ class PlaceSearchView(APIView):
             places = get_places().search(
                 data["kind"], dict(data["center"]), limit=data["limit"],
                 radius_km=data.get("radius_km"), cuisine=data.get("cuisine") or None,
-                language=data["language"],
+                category=data.get("category") or None, language=data["language"],
             )
         except ProviderError:
             return Response({"status": "error", "places": [], "error": _UNAVAILABLE})
@@ -89,7 +89,7 @@ class PlaceSearchView(APIView):
 
 
 class LocalRouteView(APIView):
-    """POST /local-route – the way to the airport or to the accommodation."""
+    """POST /local-route – a way to or from the airport, or between two places of a day."""
 
     def post(self, request):
         serializer = LocalRouteRequestSerializer(data=request.data)
@@ -104,10 +104,15 @@ class LocalRouteView(APIView):
         try:
             # `options`: what the traveller can choose from. `route`: the best
             # one for the means of transport that was asked for.
-            options = router.options(origin, destination, **times)
-            route = next((option for option in options if option["mode"] == data["mode"]), None)
-            if route is None:
+            if data["mode"] in ("walk", "auto"):
+                # A short way of a day: one answer, nothing to choose from.
                 route = router.route(origin, destination, mode=data["mode"], **times)
+                options = [route]
+            else:
+                options = router.options(origin, destination, **times)
+                route = next((option for option in options if option["mode"] == data["mode"]), None)
+                if route is None:
+                    route = router.route(origin, destination, mode=data["mode"], **times)
         except ProviderError:
             return Response({"status": "error", "route": None, "options": [], "error": _UNAVAILABLE})
         return Response({"status": "ok", "route": route, "options": options, "error": None})

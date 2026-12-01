@@ -214,6 +214,105 @@ class TransitousTests(SimpleTestCase):
         self.assertEqual(route["legs"][0]["mode"], "taxi")
 
 
+HOTEL = {"latitude": 38.7103, "longitude": -9.1369, "label": "Hotel"}
+CASTLE = {"latitude": 38.7139, "longitude": -9.1335, "label": "Castelo de São Jorge"}
+LISBON = datetime.timezone.utc
+TEN = datetime.datetime(2026, 12, 15, 10, 0, tzinfo=LISBON)
+
+
+def walk(begins, ends):
+    return itinerary(begins, ends, [
+        leg("WALK", ("START", 38.7103, -9.1369), ("END", 38.7139, -9.1335), begins, ends),
+    ])
+
+
+def ride(begins, ends):
+    stop, other = ("Rossio", 38.7110, -9.1380), ("Castelo", 38.7135, -9.1340)
+    return itinerary(begins, ends, [
+        leg("WALK", ("START", 38.7103, -9.1369), stop, begins, begins),
+        leg("BUS", stop, other, begins, ends, routeShortName="737"),
+    ])
+
+
+class ShortWayTests(SimpleTestCase):
+    """The ways of a day at the destination: on foot, or on foot or by public transport."""
+
+    def route(self, answer, mode="auto", **times):
+        opener = answers(answer)
+        times = times or {"arrive_by": TEN}
+        return TransitousRoutes("test-agent", opener=opener).route(HOTEL, CASTLE, mode=mode, **times), opener
+
+    def test_a_short_walk_is_taken_without_looking_at_the_timetable(self):
+        route, opener = self.route({
+            "direct": [walk("2026-12-15T09:45:00Z", "2026-12-15T10:00:00Z")],
+            "itineraries": [ride("2026-12-15T09:50:00Z", "2026-12-15T09:56:00Z")],
+        })
+        self.assertEqual((route["mode"], route["duration_minutes"], route["walk_minutes"]), ("walk", 15, 15))
+        self.assertEqual((route["is_estimate"], route["source"], route["transfers"]), (False, "transitous", 0))
+        self.assertEqual((route["legs"][0]["origin"]["name"], route["legs"][0]["destination"]["name"]),
+                         ("Hotel", "Castelo de São Jorge"))
+        url = opener.calls[0]["url"]
+        self.assertIn("directModes=WALK", url)
+        self.assertIn("maxDirectTime=5400", url)
+        self.assertEqual(len(opener.calls), 1)
+
+    def test_a_long_walk_loses_against_a_much_faster_ride(self):
+        route, _ = self.route({
+            "direct": [walk("2026-12-15T09:15:00Z", "2026-12-15T10:00:00Z")],
+            "itineraries": [ride("2026-12-15T09:40:00Z", "2026-12-15T09:55:00Z")],
+        })
+        self.assertEqual((route["mode"], route["duration_minutes"]), ("transit", 15))
+        self.assertEqual(route["legs"][-1]["line"], "737")
+
+    def test_a_long_walk_wins_if_the_ride_saves_almost_nothing(self):
+        route, _ = self.route({
+            "direct": [walk("2026-12-15T09:35:00Z", "2026-12-15T10:00:00Z")],
+            "itineraries": [ride("2026-12-15T09:38:00Z", "2026-12-15T09:59:00Z")],
+        })
+        self.assertEqual((route["mode"], route["duration_minutes"]), ("walk", 25))
+
+    def test_a_ride_that_misses_the_time_does_not_count(self):
+        route, _ = self.route({
+            "direct": [walk("2026-12-15T09:15:00Z", "2026-12-15T10:00:00Z")],
+            "itineraries": [ride("2026-12-15T09:50:00Z", "2026-12-15T10:05:00Z")],
+        })
+        self.assertEqual(route["mode"], "walk")
+
+    def test_walk_never_rides(self):
+        route, _ = self.route({
+            "direct": [walk("2026-12-15T09:15:00Z", "2026-12-15T10:00:00Z")],
+            "itineraries": [ride("2026-12-15T09:40:00Z", "2026-12-15T09:55:00Z")],
+        }, mode="walk")
+        self.assertEqual((route["mode"], route["duration_minutes"]), ("walk", 45))
+
+    def test_no_walk_in_the_answer_takes_the_ride(self):
+        route, _ = self.route({"direct": [], "itineraries": [ride("2026-12-15T09:40:00Z", "2026-12-15T09:55:00Z")]})
+        self.assertEqual(route["mode"], "transit")
+
+    def test_depart_after_counts_forward(self):
+        route, opener = self.route(
+            {"direct": [walk("2026-12-15T10:00:00Z", "2026-12-15T10:12:00Z")], "itineraries": []},
+            depart_after=TEN,
+        )
+        self.assertEqual((route["departure"], route["arrival"]),
+                         # The helper's stops lie in the zone Europe/Berlin.
+                         ("2026-12-15T11:00:00+01:00", "2026-12-15T11:12:00+01:00"))
+        self.assertIn("arriveBy=false", opener.calls[0]["url"])
+
+    def test_without_an_answer_the_way_is_a_marked_estimate(self):
+        with self.assertLogs("planner.providers.local_routes", level="WARNING"):
+            near, _ = self.route(OSError("timeout"))
+        # About 500 m as the crow flies: a walk.
+        self.assertEqual((near["mode"], near["is_estimate"], near["source"]), ("walk", True, "estimate"))
+        self.assertEqual(near["arrival"], TEN.isoformat())
+        far = EstimateRoutes().route(HOME, AIRPORT, arrive_by=DEADLINE, mode="auto")
+        self.assertEqual((far["mode"], far["is_estimate"]), ("transit", True))
+        strolled = EstimateRoutes().route(HOME, AIRPORT, arrive_by=DEADLINE, mode="walk")
+        # About 18 km times 1.3 at 4.5 km/h: more than five hours.
+        self.assertEqual(strolled["mode"], "walk")
+        self.assertGreater(strolled["duration_minutes"], 300)
+
+
 class PolylineTests(SimpleTestCase):
     def test_decodes_the_reference_example(self):
         points = decode_polyline("_p~iF~ps|U_ulLnnqC_mqNvxq`@")
@@ -263,6 +362,20 @@ class EndpointTests(SimpleTestCase):
         }, format="json").json()
         self.assertEqual(body["route"]["mode"], "car")
         self.assertEqual([option["mode"] for option in body["options"]], ["transit", "taxi"])
+
+    def test_a_short_way_has_one_answer_and_no_choice(self):
+        body = self.client.post("/local-route", {
+            "origin": HOTEL, "destination": CASTLE, "arrive_by": "2026-12-15T10:00:00+00:00", "mode": "auto",
+        }, format="json").json()
+        self.assertEqual((body["status"], body["route"]["mode"]), ("ok", "walk"))
+        self.assertEqual(body["options"], [body["route"]])
+        self.assertEqual(body["route"]["arrival"], "2026-12-15T10:00:00+00:00")
+
+    def test_an_unknown_means_of_transport_is_rejected(self):
+        response = self.client.post("/local-route", {
+            "origin": HOTEL, "destination": CASTLE, "arrive_by": "2026-12-15T10:00:00+00:00", "mode": "bike",
+        }, format="json")
+        self.assertEqual(response.status_code, 400)
 
     def test_an_airport_is_routed_to_its_terminal(self):
         body = self.client.post("/local-route", {

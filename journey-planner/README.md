@@ -61,4 +61,4 @@ Die Tests brauchen kein Netz und keine Zugangsdaten. Sind `jsonschema` und `pyya
 
 ## Adressen und Wege vor Ort (Versuch)
 
-Auf dem Testbranch hat der Planner zwei weitere interne Endpunkte: `POST /geocode` (Adresse zu Koordinaten, über Photon) und `POST /local-route` (Weg zum Flughafen oder zur Unterkunft, über Transitous oder als Schätzung). Dazu fragt er Flüge über `FLIGHT_PROVIDER` beim Flight Service ab. Beschreibung, Beispiele und Einstellungen stehen in [docs/DOOR_TO_DOOR.md](../docs/DOOR_TO_DOOR.md).
+Auf dem Testbranch hat der Planner drei weitere interne Endpunkte: `POST /geocode` (Adresse zu Koordinaten, über Photon), `POST /local-route` (Weg zum oder vom Flughafen und Wege zwischen zwei Orten eines Tages, über Transitous oder als Schätzung; mit `mode: "auto"` entscheidet er zwischen zu Fuß und Nahverkehr) und `POST /place-search` (Sehenswürdigkeiten, Restaurants und Unterkünfte aus dem Places Service, siehe [docs/DAY_PLAN.md](../docs/DAY_PLAN.md)). Dazu fragt er Flüge über `FLIGHT_PROVIDER` beim Flight Service ab. Beschreibung, Beispiele und Einstellungen stehen in [docs/DOOR_TO_DOOR.md](../docs/DOOR_TO_DOOR.md).
