@@ -1,9 +1,20 @@
 import { Lightbulb, TriangleAlert } from 'lucide-react';
 import type { Block, OptionItem } from './messageBlocks';
 
-/** "08:31 Fußweg bis …" → the time set apart from the rest. */
+/**
+ * "08:31 Fußweg bis …" or "09:48–10:00 Uhr · Unterkunft → Museum · zu Fuß" →
+ * the time set apart from the rest. "Achtung: …" → a warning.
+ */
 function Detail({ text }: { text: string }) {
-  const timed = /^(\d{2}:\d{2})\s+(.+)$/.exec(text);
+  const warning = /^Achtung:\s+(.+)$/.exec(text);
+  if (warning)
+    return (
+      <li className="flex list-none items-start gap-1.5 text-[0.76rem] leading-snug text-[#7a2e1c]">
+        <TriangleAlert size={13} className="mt-px shrink-0" aria-hidden="true" />
+        <span className="min-w-0">{warning[1]}</span>
+      </li>
+    );
+  const timed = /^(\d{2}:\d{2}(?:–\d{2}:\d{2})?)(?: Uhr)?(?:\s+·)?\s+(.+)$/.exec(text);
   return (
     <li className="flex list-none gap-2 text-[0.78rem] leading-snug text-ink">
       {timed ? (

@@ -149,7 +149,9 @@ export function createMockHandlers({
 
       // Door to door: a click chooses the sample flight; with a chosen
       // flight the next text is the address the user starts from.
-      const { selected_journey: selected, ...tripFields } = fields;
+      // `selected_day` is the day open in the plan; it is never trip data.
+      const { selected_journey: selected, selected_day: _focus, ...tripFields } = fields;
+      void _focus;
       const chosen = session.itinerary?.status === 'planned';
       if (selected !== undefined || (chosen && message && Object.keys(tripFields).length === 0)) {
         if (selected !== undefined && selected !== journey.id) {

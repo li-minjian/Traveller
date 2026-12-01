@@ -18,6 +18,11 @@ type Props = {
   footer?: ReactNode;
   /** Places the agent just offered for this day: numbered like the cards in the chat. */
   candidates?: Candidate[];
+  /**
+   * True if the offered places belong to no day (places to stay): the map then
+   * shows only them, instead of the day with them somewhere in it.
+   */
+  candidatesOnly?: boolean;
 };
 
 export type Candidate = { id: string; number: number; name: string; lat: number; lng: number };
@@ -76,7 +81,15 @@ function stepLine(step: RouteStep): [number, number][] {
  * the whole day, or zooms to the active section or leg: far out for a flight,
  * close in for a walk.
  */
-export function RouteMap({ steps, activeIds, label, onStepClick, footer, candidates = [] }: Props) {
+export function RouteMap({
+  steps,
+  activeIds,
+  label,
+  onStepClick,
+  footer,
+  candidates = [],
+  candidatesOnly = false,
+}: Props) {
   const containerRef = useRef<HTMLDivElement>(null);
   const mapRef = useRef<L.Map | null>(null);
   /** The first view is set without animation; later changes fly there. */
@@ -229,10 +242,12 @@ export function RouteMap({ steps, activeIds, label, onStepClick, footer, candida
     }
 
     const shown = anyActive ? current.filter((step) => activeSet.has(step.id)) : current;
-    const points = shown.flatMap((step) => stepLine(step));
-    // A fresh list of places is what the user looks at: show it, with the day around it.
-    if (!anyActive)
-      points.push(...offered.map((candidate): [number, number] => [candidate.lat, candidate.lng]));
+    const around = offered.map((candidate): [number, number] => [candidate.lat, candidate.lng]);
+    // A fresh list of places is what the user looks at: show it, with the day
+    // around it. Places to stay belong to no day: the map shows only them.
+    const zoomToOffered = candidatesOnly && !anyActive && around.length > 0;
+    const points = zoomToOffered ? around : shown.flatMap((step) => stepLine(step));
+    if (!anyActive && !zoomToOffered) points.push(...around);
     if (points.length > 0) {
       const bounds = L.latLngBounds(points);
       const single = bounds.getNorthEast().equals(bounds.getSouthWest());
@@ -252,7 +267,7 @@ export function RouteMap({ steps, activeIds, label, onStepClick, footer, candida
     return () => {
       layer.remove();
     };
-  }, [stepsKey, activeKey, candidatesKey, onStepClick]);
+  }, [stepsKey, activeKey, candidatesKey, candidatesOnly, onStepClick]);
 
   useEffect(() => {
     if (!expanded) return;

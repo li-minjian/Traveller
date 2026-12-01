@@ -1,10 +1,10 @@
-import { Check, Clock, ExternalLink, Landmark, Plus, Utensils } from 'lucide-react';
+import { BedDouble, Check, Clock, ExternalLink, Landmark, Phone, Plus, Utensils } from 'lucide-react';
 import type { PlaceInfo, PlaceSuggestions } from '../../api/client';
 import { formatDistance, placeFee, placeKind } from './placeText';
 
 type Props = {
   suggestions: PlaceSuggestions;
-  /** IDs of places that are already in the day the list is for. */
+  /** IDs of places that are already in the day the list is for, or the chosen accommodation. */
   addedIds: Set<string>;
   disabled: boolean;
   onAdd: (place: PlaceInfo) => void;
@@ -21,16 +21,20 @@ function Picture({ place }: { place: PlaceInfo }) {
         className="h-[72px] w-[72px] shrink-0 rounded-lg object-cover"
       />
     );
-  // No picture: restaurants never have one, and not every sight has an article.
+  // No picture: restaurants and accommodation never have one, and not every sight has an article.
   const food = place.kind === 'restaurant';
+  const stay = place.kind === 'accommodation';
+  const tone = food
+    ? 'bg-[#fdeee6] text-[#b4400f]'
+    : stay
+      ? 'bg-[#e6f2ea] text-[#1f7a4d]'
+      : 'bg-[#e3f1f1] text-[#0f6e6e]';
   return (
     <span
-      className={`grid h-[72px] w-[72px] shrink-0 place-items-center rounded-lg ${
-        food ? 'bg-[#fdeee6] text-[#b4400f]' : 'bg-[#e3f1f1] text-[#0f6e6e]'
-      }`}
+      className={`grid h-[72px] w-[72px] shrink-0 place-items-center rounded-lg ${tone}`}
       aria-hidden="true"
     >
-      {food ? <Utensils size={24} /> : <Landmark size={24} />}
+      {food ? <Utensils size={24} /> : stay ? <BedDouble size={24} /> : <Landmark size={24} />}
     </span>
   );
 }
@@ -50,6 +54,7 @@ function Card({
 }) {
   const meta = [placeKind(place), formatDistance(place.distance_m)].filter(Boolean).join(' · ');
   const fee = placeFee(place);
+  const stay = place.kind === 'accommodation';
   return (
     <li
       className={`list-none rounded-lg border bg-white p-2.5 ${added ? 'border-forest' : 'border-line'}`}
@@ -68,6 +73,17 @@ function Card({
             <span className="min-w-0 [overflow-wrap:anywhere]">{place.name}</span>
           </p>
           <p className="m-0 text-[0.74rem] leading-snug text-muted">{meta}</p>
+          {stay && place.address && (
+            <p className="m-0 text-[0.72rem] leading-snug text-ink [overflow-wrap:anywhere]">
+              {place.address}
+            </p>
+          )}
+          {stay && place.phone && (
+            <p className="m-0 flex items-center gap-1 text-[0.72rem] leading-snug text-ink">
+              <Phone size={11} className="shrink-0 text-muted" aria-hidden="true" />
+              {place.phone}
+            </p>
+          )}
           {(place.opening_hours || fee) && (
             <p className="m-0 flex items-start gap-1 text-[0.72rem] leading-snug text-ink">
               <Clock size={12} className="mt-0.5 shrink-0 text-muted" aria-hidden="true" />
@@ -95,7 +111,7 @@ function Card({
           onClick={() => onAdd(place)}
         >
           {added ? <Check size={12} aria-hidden="true" /> : <Plus size={12} aria-hidden="true" />}
-          {added ? 'In your day' : 'Add to day'}
+          {stay ? (added ? 'Your accommodation' : 'Stay here') : added ? 'In your day' : 'Add to day'}
         </button>
         {place.website && (
           <a
@@ -117,14 +133,26 @@ function Card({
             Wikipedia <ExternalLink size={11} aria-hidden="true" />
           </a>
         )}
+        {place.price_url && (
+          <a
+            href={place.price_url}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="inline-flex items-center gap-1 text-[0.7rem] font-semibold text-forest underline-offset-2 hover:underline"
+            title="Opens a search on Booking.com for your nights. Nothing is booked from here."
+          >
+            Check prices <ExternalLink size={11} aria-hidden="true" />
+          </a>
+        )}
       </p>
     </li>
   );
 }
 
 /**
- * The sights or restaurants the agent offers, as cards below its answer. The
- * numbers are those the user can name in the chat ("Nummer 2 um 19 Uhr").
+ * The sights, restaurants or places to stay the agent offers, as cards below
+ * its answer. The numbers are those the user can name in the chat ("Nummer 2
+ * um 19 Uhr").
  */
 export function PlaceCards({ suggestions, addedIds, disabled, onAdd }: Props) {
   return (
@@ -142,8 +170,9 @@ export function PlaceCards({ suggestions, addedIds, disabled, onAdd }: Props) {
         ))}
       </ul>
       <p className="m-0 text-[0.66rem] leading-snug text-muted">
-        Places: © OpenStreetMap contributors. Texts and pictures: Wikipedia.
-        There are no ratings in this data.
+        {suggestions.kind === 'accommodation'
+          ? 'Places: © OpenStreetMap contributors. This data has no prices, no free rooms and no ratings; "Check prices" opens a search on Booking.com.'
+          : 'Places: © OpenStreetMap contributors. Texts and pictures: Wikipedia. There are no ratings in this data.'}
       </p>
     </div>
   );

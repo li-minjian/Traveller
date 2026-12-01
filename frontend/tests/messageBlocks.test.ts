@@ -78,6 +78,57 @@ describe('parseMessage', () => {
     expect(blocks[2].kind).toBe('tip');
   });
 
+  it('lays out the ways back, a changed day and its ways', () => {
+    const blocks = parseMessage(
+      [
+        'Gern, hier ist das für deinen Tag:',
+        'Verschoben: Aqui há Peixe · jetzt Samstag, 22.05., 20:00–21:30 Uhr (vorher Samstag, 22.05., 19:00–20:30 Uhr)',
+        '   Achtung: Dein Rückflug geht um 05:45 Uhr, um 03:00 Uhr musst du los zum Flughafen.',
+        'Gestrichen: Samstag, 22.05. · Miradouro de Santa Luzia',
+        'Wege am Samstag, 22.05.: 2 Wege geplant',
+        '   09:48–10:00 Uhr · Unterkunft → Kongresszentrum · zu Fuß · 12 min',
+        '   Achtung: Dafür müsstest du schon um 17:50 Uhr los, 10 min bevor der Eintrag davor endet.',
+        'Rückweg zum Flughafen (Taxi): am 27.05. 03:15–03:45 Uhr, 30 min, etwa 61,00 € insgesamt (geschätzt)',
+        'Rückweg nach Hause (Bahn und Bus): am 27.05. 16:05–16:50 Uhr, 45 min',
+        '   16:05 S9 bis Florastraße 10',
+      ].join('\n'),
+    );
+    expect(blocks.map((block) => block.kind)).toEqual(['text', 'fact', 'fact', 'fact', 'fact', 'fact']);
+    const facts = blocks.filter((block) => block.kind === 'fact');
+    expect(facts.map((fact) => fact.label)).toEqual([
+      'Verschoben',
+      'Gestrichen',
+      'Wege am Samstag, 22.05.',
+      'Rückweg zum Flughafen (Taxi)',
+      'Rückweg nach Hause (Bahn und Bus)',
+    ]);
+    // The warning stays with the entry it belongs to.
+    expect(facts[0].details).toEqual([
+      'Achtung: Dein Rückflug geht um 05:45 Uhr, um 03:00 Uhr musst du los zum Flughafen.',
+    ]);
+    expect(facts[2].value).toBe('2 Wege geplant');
+    expect(facts[2].details).toHaveLength(2);
+    expect(facts[4].details).toEqual(['16:05 S9 bis Florastraße 10']);
+  });
+
+  it('lists the day the user wants to rework and sets the hint apart', () => {
+    const blocks = parseMessage(
+      [
+        'Gern, hier ist das für deinen Tag:',
+        'Dein Plan für Samstag, 22.05.:',
+        '1. Konferenz (Kongresszentrum) · 10:00–18:00 Uhr',
+        '2. Aqui há Peixe · 19:00–20:30 Uhr',
+        'Sag mir, was ich ändern soll, zum Beispiel „streich Nummer 2“. Du kannst auch nach weiteren Orten fragen.',
+      ].join('\n'),
+    );
+    expect(blocks.map((block) => block.kind)).toEqual(['text', 'options', 'text']);
+    const list = blocks[1];
+    expect(list.kind === 'options' && [list.title, list.items.length]).toEqual([
+      'Dein Plan für Samstag, 22.05.',
+      2,
+    ]);
+  });
+
   it('leaves ordinary sentences alone, also with a colon or a question', () => {
     expect(parseMessage('Von wo möchtest du starten?')).toEqual([
       { kind: 'text', text: 'Von wo möchtest du starten?' },

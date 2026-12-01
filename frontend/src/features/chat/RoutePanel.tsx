@@ -1,4 +1,5 @@
 import {
+  AlertTriangle,
   ArrowLeftRight,
   BedDouble,
   Bus,
@@ -260,6 +261,27 @@ function SectionRow({
             {section.price ? formatMoney(section.price) : ''}
           </span>
         </button>
+        {section.warning && (
+          <p className="m-0 flex items-start gap-1.5 border-t border-[#f0d9a8] bg-[#fff8e6] px-4 py-2 text-[0.74rem] leading-snug text-[#7a5200]">
+            <AlertTriangle size={13} className="mt-0.5 shrink-0" aria-hidden="true" />
+            {section.warning}
+          </p>
+        )}
+        {section.links && (
+          <p className="m-0 flex flex-wrap gap-x-3 gap-y-1 border-t border-line/70 px-4 py-2 text-[0.74rem]">
+            {section.links.map((link) => (
+              <a
+                key={link.label}
+                href={link.url}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1 font-semibold text-forest underline-offset-2 hover:underline"
+              >
+                {link.label} <ExternalLink size={11} aria-hidden="true" />
+              </a>
+            ))}
+          </p>
+        )}
         {section.item ? (
           <PlaceBody section={section} />
         ) : (

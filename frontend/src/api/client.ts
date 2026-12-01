@@ -201,9 +201,9 @@ export type SearchResult = {
  */
 export type PlaceInfo = {
   id: string;
-  kind: 'sight' | 'restaurant';
+  kind: 'sight' | 'restaurant' | 'accommodation';
   name: string;
-  /** "museum", "attraction", "viewpoint", "restaurant" … */
+  /** "museum", "attraction", "viewpoint", "restaurant", "hotel", "hostel" … */
   category?: string | null;
   coordinates?: Coordinates | null;
   /** From the point the search was centred on. */
@@ -222,13 +222,22 @@ export type PlaceInfo = {
   cuisine?: string[];
   /** Sights: number of Wikipedia language editions with an article. */
   popularity?: number | null;
+  /** Accommodation: the stars someone wrote down (1 to 5), if any. */
+  stars?: number | null;
+  /**
+   * Accommodation: a link where the user can look up prices for the nights of
+   * the trip. The data itself has no prices and no free rooms.
+   */
+  price_url?: string | null;
   sources?: string[];
 };
 /** A list of places the agent offered with an answer. */
 export type PlaceSuggestions = {
-  kind: 'sights' | 'restaurants';
-  /** The day of the stay the list is for, YYYY-MM-DD. */
-  date: string;
+  kind: 'sights' | 'restaurants' | 'accommodation';
+  /** The day of the stay the list is for, YYYY-MM-DD; null for accommodation. */
+  date: string | null;
+  /** Accommodation: the kind that was asked for ("hotel", "hostel" …), null for all. */
+  category?: string | null;
   /** HH:MM the user asked for, or null. */
   time: string | null;
   near: { label: string; latitude: number; longitude: number };
@@ -273,8 +282,13 @@ export type ChatInput = {
   text?: string;
   fields?: TripFieldsInput & {
     selected_journey?: string;
-    /** ID of a place of the last list of sights or restaurants. */
+    /** ID of a place of the last list of sights, restaurants or accommodation. */
     picked_place?: string;
+    /**
+     * The day the user has open in the plan, YYYY-MM-DD. A message that names
+     * no day ("welche Restaurants gibt es?") is about this one.
+     */
+    selected_day?: string;
   };
 };
 
@@ -287,6 +301,8 @@ export type TripPlace = {
   latitude: number;
   longitude: number;
   source: string;
+  /** An accommodation picked from a list: what is known about it. Empty for a typed address. */
+  info?: Partial<PlaceInfo>;
 };
 export type TripStop = {
   name: string;
@@ -313,13 +329,24 @@ export type TripLeg = {
   /** Points [latitude, longitude] of the line on the map; empty for flights. */
   geometry: [number, number][];
 };
-/** access: home → airport, main: the flight, egress: airport → accommodation. */
-export type TripRouteKind = 'access' | 'main' | 'egress' | 'return';
+/**
+ * access: home → airport, main: the flight, egress: airport → accommodation;
+ * for a round trip the same back: return_access, return, return_egress.
+ */
+export type TripRouteKind =
+  | 'access'
+  | 'main'
+  | 'egress'
+  | 'return_access'
+  | 'return'
+  | 'return_egress';
+/** The ways to and from an airport. */
+export type TripWayKind = 'access' | 'egress' | 'return_access' | 'return_egress';
 export type StoredRoute = {
   kind: TripRouteKind;
   /** A stale route belongs to an earlier flight and is planned again. */
   state: 'chosen' | 'stale';
-  mode: 'flight' | 'transit' | 'taxi' | 'car';
+  mode: 'flight' | 'transit' | 'taxi' | 'car' | 'walk';
   journey_id: string | null;
   /** True if the times are computed from the distance, not from a timetable. */
   is_estimate: boolean;
@@ -337,6 +364,20 @@ export type StoredRoute = {
   /** Only for a taxi: how to get one. Information, nothing is booked here. */
   contacts?: TaxiContact[];
 };
+/**
+ * A way between two entries of a day at the destination (or from and to the
+ * accommodation): on foot or by public transport.
+ */
+export type DayWay = Omit<StoredRoute, 'kind'> & {
+  kind: 'day';
+  date: string;
+  /** Index of the entry of that day the way leads to; null: back to the accommodation. */
+  position: number | null;
+  from: string;
+  to: string;
+  /** Minutes the way starts before the entry before it ends; null if it fits. */
+  conflict_minutes: number | null;
+};
 /** A local taxi service (`local`) or a ride app that works in many cities (`app`). */
 export type TaxiContact = {
   name: string;
@@ -350,13 +391,15 @@ export type TripItinerary = {
   status: 'empty' | 'planned';
   title: string | null;
   places: { home: TripPlace | null; accommodation: TripPlace | null };
-  modes: { access: string; egress: string };
-  /** In travel order: access, main, egress, return. */
+  modes: Partial<Record<TripWayKind, string>>;
+  /** In travel order: access, main, egress, return_access, return, return_egress. */
   routes: StoredRoute[];
   /** The ways the user can choose from: public transport first, then a taxi. */
-  options: { access: StoredRoute[]; egress: StoredRoute[] };
+  options: Partial<Record<TripWayKind, StoredRoute[]>>;
   /** What the user does on the days of the stay, ordered by day and time. */
   items?: DayItem[];
+  /** The ways between the entries of a day, per date (YYYY-MM-DD). */
+  day_ways?: Record<string, DayWay[]>;
   airport_buffer_minutes: number;
   /** Everything that has a price; `unpriced` names the routes without one. */
   total_price:

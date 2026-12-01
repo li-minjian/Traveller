@@ -304,7 +304,8 @@ export function ChatPage() {
     ]);
     setTrip(toTrip(turn));
     // A list of places is for one day: show that day in the plan and on the map.
-    if (turn.reply.suggestions) {
+    // A list of places to stay belongs to no day.
+    if (turn.reply.suggestions?.date) {
       setSelectedDate(turn.reply.suggestions.date);
       setSelectedRouteStepId(null);
     }
@@ -316,7 +317,7 @@ export function ChatPage() {
     setText('');
     setError(null);
     try {
-      adopt(await backend.sendMessage(sessionId, { text: message }));
+      adopt(await backend.sendMessage(sessionId, { text: message, ...focus() }));
       // The answer may have chosen a flight or planned a way.
       setStored(await loadItinerary(sessionId));
     } catch (reason) {
@@ -351,13 +352,27 @@ export function ChatPage() {
     }
   }
 
+  /**
+   * The day open in the plan, sent with every message once a connection is
+   * chosen: "welche Restaurants gibt es?" is then about that day.
+   */
+  function focus(): { fields?: { selected_day: string } } {
+    return stored?.status === 'planned' && shownDay
+      ? { fields: { selected_day: shownDay.date } }
+      : {};
+  }
+
   /** Puts a place of the latest list into its day, as a click instead of "Nummer 2". */
   async function addPlace(place: PlaceInfo) {
     if (!sessionId || pending !== null || detailsBusy) return;
     setPending({ text: null });
     setError(null);
     try {
-      adopt(await backend.sendMessage(sessionId, { fields: { picked_place: place.id } }));
+      adopt(
+        await backend.sendMessage(sessionId, {
+          fields: { picked_place: place.id, ...focus().fields },
+        }),
+      );
       setStored(await loadItinerary(sessionId));
     } catch (reason) {
       setError(describeError(reason));
@@ -481,7 +496,7 @@ export function ChatPage() {
       section.id === activeRouteId ||
       section.steps.some((step) => step.id === activeRouteId),
   );
-  const mapLabel = shownDay
+  const dayLabel = shownDay
     ? `Day ${plannedDays.indexOf(shownDay) + 1} · ${activeSection?.title ?? shownDay.label}`
     : null;
   // The newest list of sights or restaurants: only its places can be added.
@@ -495,7 +510,10 @@ export function ChatPage() {
   // On the map while it is the answer the user is looking at, on its own day.
   const lastMessage = messages[messages.length - 1];
   const candidates =
-    offered && lastMessage?.id === offered.messageId && shownDay?.date === offered.suggestions.date
+    offered &&
+    lastMessage?.id === offered.messageId &&
+    // Places to stay belong to no day: they are shown on whatever day is open.
+    (offered.suggestions.date === null || shownDay?.date === offered.suggestions.date)
       ? offered.suggestions.places.flatMap((place, index) =>
           place.coordinates
             ? [{
@@ -804,9 +822,11 @@ export function ChatPage() {
                             suggestions={message.suggestions}
                             addedIds={
                               new Set(
-                                (stored?.items ?? [])
-                                  .filter((item) => item.date === message.suggestions?.date)
-                                  .flatMap((item) => (item.place.id ? [item.place.id] : [])),
+                                message.suggestions.kind === 'accommodation'
+                                  ? [stored?.places.accommodation?.info?.id ?? '']
+                                  : (stored?.items ?? [])
+                                      .filter((item) => item.date === message.suggestions?.date)
+                                      .flatMap((item) => (item.place.id ? [item.place.id] : [])),
                               )
                             }
                             disabled={busy || message.id !== offered?.messageId}
@@ -945,9 +965,15 @@ export function ChatPage() {
         <RouteMap
           steps={shownDay?.steps ?? []}
           activeIds={activeStepIds}
-          label={mapLabel}
+          label={
+            // A fresh list of places to stay: the map shows them, not a day.
+            candidates.length > 0 && offered?.suggestions.kind === 'accommodation' && !activeSection
+              ? 'Places to stay'
+              : dayLabel
+          }
           onStepClick={handleRouteStepClick}
           candidates={candidates}
+          candidatesOnly={offered?.suggestions.kind === 'accommodation'}
           footer={
             <CostPanel
               costs={route?.costs ?? null}

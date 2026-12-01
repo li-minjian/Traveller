@@ -35,9 +35,13 @@ export type Block =
   | { kind: 'fact'; label: string; value: string; details: string[] }
   | { kind: 'options'; title: string | null; indent: number; items: OptionItem[] };
 
-/** Lines the backend starts with a fixed label. */
+/**
+ * Lines the backend starts with a fixed label: a place, a flight, a way, an
+ * entry of a day that was added, moved or removed, and the ways of a day
+ * ("Wege am Samstag, 22.05.: 3 Wege geplant", with one indented line per way).
+ */
 const FACT =
-  /^(Start|Unterkunft|Flug|Rückflug|Eingetragen|Weg zum Flughafen \([^)]*\)|Weg zur Unterkunft \([^)]*\)):\s+(.+)$/;
+  /^(Start|Unterkunft|Flug|Rückflug|Eingetragen|Verschoben|Gestrichen|Weg zum Flughafen \([^)]*\)|Weg zur Unterkunft \([^)]*\)|Rückweg zum Flughafen \([^)]*\)|Rückweg nach Hause \([^)]*\)|Wege am [^:]{1,30}):\s+(.+)$/;
 /** Lines that are advice, not data. */
 const TIP = /^(Ehrlich gesagt|Bestell das Taxi)/;
 const NUMBERED = /^(\d+)\.\s+(.+)$/;

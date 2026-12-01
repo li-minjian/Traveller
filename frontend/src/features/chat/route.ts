@@ -1,5 +1,6 @@
 import type {
   DayItem,
+  DayWay,
   FlightPart,
   Journey,
   Leg,
@@ -10,7 +11,7 @@ import type {
   TripLeg,
   TripStop,
 } from '../../api/client';
-import { placeKind } from './placeText';
+import { placeKind, placeStars } from './placeText';
 
 /**
  * A connection from the search result as a step-by-step route: when to be at
@@ -93,6 +94,12 @@ export type RouteSection = {
   item?: DayItem;
   /** True if the user gave no time for it. */
   untimed?: boolean;
+  /** Something the user should know about this entry, e.g. a way that starts too early. */
+  warning?: string;
+  /** Links that belong to the entry, e.g. the web site of the accommodation. */
+  links?: { label: string; url: string }[];
+  /** True for a way that never has a price: on foot. */
+  free?: boolean;
 };
 
 export type RouteDay = {
@@ -271,6 +278,8 @@ function flightSection(
   };
 }
 
+const AIRPORT_WAYS = new Set(['access', 'egress', 'return_access', 'return_egress']);
+
 function nextDate(date: string): string {
   const [year, month, day] = date.split('-').map(Number);
   return new Date(Date.UTC(year, month - 1, day + 1)).toISOString().slice(0, 10);
@@ -305,7 +314,10 @@ function buildDays(sections: RouteSection[], open = false): RouteDay[] {
       cost: costs.length > 0 ? costs.reduce((sum, cost) => sum + cost, 0) : null,
     });
   }
-  const travels = (section: RouteSection) => section.kind === 'flight' || section.kind === 'ground';
+  // Flights and the ways to and from an airport make a travel day; the ways
+  // between the entries of a day at the destination do not.
+  const travels = (section: RouteSection) =>
+    section.kind === 'flight' || AIRPORT_WAYS.has(section.id);
   const planned = days.filter((day) => day.sections.some(travels));
   const hasReturn = sections.some((section) => section.id === 'back');
   planned.forEach((day, index) => {
@@ -333,7 +345,9 @@ function tripCosts(sections: RouteSection[], travelers: number): TripCosts | nul
     ways,
     total: flights + ways,
     estimated: priced.some((section) => section.badge?.tone === 'estimate'),
-    unpricedWays: sections.some((section) => section.kind === 'ground' && !section.price),
+    unpricedWays: sections.some(
+      (section) => section.kind === 'ground' && !section.price && !section.free,
+    ),
   };
 }
 
@@ -427,8 +441,8 @@ function taxiContacts(route: StoredRoute): string {
   return parts.join(' ');
 }
 
-function groundDetail(leg: TripLeg, route: StoredRoute): string | null {
-  if (route.mode === 'taxi')
+function groundDetail(leg: TripLeg, route: StoredRoute | DayWay): string | null {
+  if (route.mode === 'taxi' && route.kind !== 'day')
     return `Time estimated from the distance. ${taxiContacts(route)}`;
   if (route.is_estimate)
     return route.mode === 'transit'
@@ -442,24 +456,27 @@ function groundDetail(leg: TripLeg, route: StoredRoute): string | null {
   return parts.length > 0 ? parts.join(' · ') : null;
 }
 
-/** The steps of a way on the ground: to the airport or to the accommodation. */
-function groundSteps(route: StoredRoute): RouteStep[] {
+/** Which of the user's own places a way on the ground starts and ends at. */
+const WAY_ENDS: Record<string, { from?: RoutePoint['role']; to?: RoutePoint['role'] }> = {
+  access: { from: 'home' },
+  egress: { to: 'stay' },
+  return_access: { from: 'stay' },
+  return_egress: { to: 'home' },
+};
+
+/** The steps of a way on the ground: to or from an airport, or between two places of a day. */
+function groundSteps(route: StoredRoute | DayWay, id: string = route.kind): RouteStep[] {
   const last = route.legs.length - 1;
+  const ends = WAY_ENDS[route.kind] ?? {};
   return route.legs.map((leg, index) => ({
-    id: `${route.kind}-${index}`,
+    id: `${id}-${index}`,
     kind: leg.mode === 'flight' ? ('transit' as const) : leg.mode,
     title: groundTitle(leg),
     detail: groundDetail(leg, route),
     start: leg.departure,
     end: leg.arrival,
-    from: stopPoint(
-      leg.origin,
-      route.kind === 'access' && index === 0 ? 'home' : undefined,
-    ),
-    to: stopPoint(
-      leg.destination,
-      route.kind === 'egress' && index === last ? 'stay' : undefined,
-    ),
+    from: stopPoint(leg.origin, index === 0 ? ends.from : undefined),
+    to: stopPoint(leg.destination, index === last ? ends.to : undefined),
     line: leg.geometry,
     estimated: route.is_estimate,
   }));
@@ -537,7 +554,9 @@ function itemSection(item: DayItem, index: number): RouteSection {
     : null;
   const parts: string[] = [];
   if (item.kind !== 'appointment') parts.push(placeKind({ ...place, kind: item.kind }));
-  else if (place.name && place.name !== item.title) parts.push(place.name);
+  // The address search often answers with "Name, street, city": the name once is enough.
+  else if (place.name && place.name !== item.title && !place.address?.startsWith(place.name))
+    parts.push(place.name);
   if (place.address) parts.push(place.address);
   return {
     id: `item-${index}`,
@@ -568,17 +587,15 @@ function itemSection(item: DayItem, index: number): RouteSection {
   };
 }
 
-/** A way on the ground as one section: "Home → airport" with its legs. */
-function groundSection(route: StoredRoute, travelers: number): RouteSection {
-  const steps = groundSteps(route);
-  const first = steps[0];
-  const last = steps[steps.length - 1];
+/** "M10 → S9 · 48 min · 1 change · 10 min on foot", "Taxi · 30 min · book ahead", "On foot · 12 min". */
+function waySummary(route: StoredRoute | DayWay): string {
   const lines = route.legs
     .filter((leg) => leg.mode === 'transit')
     .map((leg) => leg.number ?? VEHICLES[leg.vehicle ?? ''] ?? 'Public transport');
   const parts: string[] = [];
   if (route.mode === 'taxi') parts.push('Taxi');
   else if (route.mode === 'car') parts.push('Own car');
+  else if (route.mode === 'walk') parts.push('On foot');
   else if (lines.length > 0) parts.push(lines.join(' → '));
   else parts.push('Public transport');
   parts.push(minutesText(route.duration_minutes));
@@ -588,14 +605,52 @@ function groundSection(route: StoredRoute, travelers: number): RouteSection {
     if (route.walk_minutes > 0) parts.push(`${route.walk_minutes} min on foot`);
   }
   if (route.mode === 'taxi') parts.push('book ahead');
+  return parts.join(' · ');
+}
+
+/** A way between two entries of a day, or from and to the accommodation, as one section. */
+function dayWaySection(way: DayWay, index: number): RouteSection {
+  const id = `way-${way.date}-${index}`;
+  return {
+    id,
+    kind: 'ground',
+    title: `${way.from} → ${way.to}`,
+    summary: waySummary(way),
+    badge: way.is_estimate
+      ? { text: 'Estimate', tone: 'estimate' }
+      : way.mode === 'walk'
+        ? null
+        : { text: 'Timetable', tone: 'data' },
+    start: way.departure,
+    end: way.arrival,
+    price: null,
+    cost: null,
+    steps: groundSteps(way, id),
+    free: way.mode === 'walk',
+    ...(way.conflict_minutes
+      ? {
+          warning: `You would have to leave ${way.conflict_minutes} min before the entry before this one ends.`,
+        }
+      : {}),
+  };
+}
+
+/** A way on the ground as one section: "Home → airport" with its legs. */
+function groundSection(route: StoredRoute, travelers: number): RouteSection {
+  const steps = groundSteps(route);
+  const first = steps[0];
+  const last = steps[steps.length - 1];
+  const titles: Record<string, string> = {
+    access: `Home → ${last.to.name}`,
+    egress: `${first.from.name} → Accommodation`,
+    return_access: `Accommodation → ${last.to.name}`,
+    return_egress: `${first.from.name} → Home`,
+  };
   return {
     id: route.kind,
     kind: 'ground',
-    title:
-      route.kind === 'access'
-        ? `Home → ${last.to.name}`
-        : `${first.from.name} → Accommodation`,
-    summary: parts.join(' · '),
+    title: titles[route.kind] ?? `${first.from.name} → ${last.to.name}`,
+    summary: waySummary(route),
     badge: route.is_estimate
       ? { text: 'Estimate', tone: 'estimate' }
       : { text: 'Timetable', tone: 'data' },
@@ -652,12 +707,28 @@ export function routeFromItinerary(
       code: null,
       role: 'stay',
     };
+    // Picked from a list of the assistant: its name, what it is, and where to look further.
+    const info = stay.info ?? {};
+    const picked = Boolean(info.name);
+    const facts = [
+      picked ? placeKind({ ...info, kind: 'accommodation', stars: null }) : null,
+      placeStars(info.stars),
+      picked ? info.address : null,
+      info.phone,
+    ].filter((fact): fact is string => Boolean(fact));
+    const links = [
+      info.website ? { label: 'Website', url: info.website } : null,
+      info.price_url ? { label: 'Check prices', url: info.price_url } : null,
+    ].filter((link): link is { label: string; url: string } => link !== null);
     const section: RouteSection = {
       id: 'stay',
       kind: 'stay',
-      title: stay.label,
-      summary: 'Your accommodation',
-      badge: { text: 'Entered by you', tone: 'user' },
+      title: info.name ?? stay.label,
+      summary: facts.length > 0 ? facts.join(' · ') : 'Your accommodation',
+      badge: picked
+        ? { text: 'Picked from the list', tone: 'user' }
+        : { text: 'Entered by you', tone: 'user' },
+      ...(links.length > 0 ? { links } : {}),
       start: arrival,
       end: arrival,
       price: null,
@@ -667,7 +738,7 @@ export function routeFromItinerary(
           id: 'stay-0',
           kind: 'stay',
           title: 'Arrive at your accommodation',
-          detail: stay.address === stay.label ? null : `You wrote: ${stay.address}`,
+          detail: picked || stay.address === stay.label ? null : `You wrote: ${stay.address}`,
           start: arrival,
           end: arrival,
           from: place,
@@ -679,6 +750,11 @@ export function routeFromItinerary(
     sections.splice(after === -1 ? sections.length : after, 0, section);
   }
   (itinerary.items ?? []).forEach((item, index) => sections.push(itemSection(item, index)));
+  // The ways between the entries of a day; they sort into the day by their times.
+  for (const ways of Object.values(itinerary.day_ways ?? {}))
+    ways.forEach((way, index) => {
+      if (way.legs.length > 0) sections.push(dayWaySection(way, index));
+    });
   // A chosen trip has no locked days: every day of the stay can be planned.
   const days = buildDays(sections, true);
   // The pin of a place on the map carries its number in the plan of its day.
@@ -703,8 +779,15 @@ export function routeFromItinerary(
     notes.push(
       itinerary.places.accommodation
         ? 'The way to your accommodation could not be planned yet.'
-        : 'The way to your accommodation is missing: tell the assistant where you stay.',
+        : 'The way to your accommodation is missing: tell the assistant where you stay, or ask it to list places to stay.',
     );
+  // The same addresses give the ways back; a note of their own only if those failed.
+  if (kinds.has('return')) {
+    if (itinerary.places.accommodation && !kinds.has('return_access'))
+      notes.push('The way back to the airport could not be planned yet.');
+    if (itinerary.places.home && !kinds.has('return_egress'))
+      notes.push('The way home from the airport could not be planned yet.');
+  }
   const total = itinerary.total_price;
   if (total && total.unpriced.some((kind) => kinds.has(kind)))
     notes.push('The price does not include tickets for local transport.');

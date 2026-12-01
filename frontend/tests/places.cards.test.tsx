@@ -5,7 +5,7 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { PlaceSuggestions, TripItinerary } from '../src/api/client';
 import { PlaceCards } from '../src/features/chat/PlaceCards';
-import { formatDistance, placeFee, placeKind } from '../src/features/chat/placeText';
+import { formatDistance, placeFee, placeKind, placeStars } from '../src/features/chat/placeText';
 import { routeFromItinerary, stepIdsOf } from '../src/features/chat/route';
 import { plannedItinerary } from '../src/mocks/itinerary';
 
@@ -78,6 +78,72 @@ describe('PlaceCards', () => {
     expect(placeFee({ fee: false })).toBe('Free entrance');
     expect(placeFee({ fee: true })).toBe('Entrance fee');
     expect(placeFee({})).toBeNull();
+  });
+});
+
+describe('accommodation', () => {
+  const hotel = {
+    id: 'osm-N301',
+    kind: 'accommodation' as const,
+    name: 'Hotel do Chiado',
+    category: 'hotel',
+    coordinates: { latitude: 38.7108, longitude: -9.1392 },
+    distance_m: 210,
+    stars: 4,
+    address: 'Rua Nova do Almada 114, Lisboa',
+    phone: '+351 213 256 100',
+    website: 'https://example.org/chiado',
+    price_url: 'https://www.booking.com/searchresults.html?ss=Hotel+do+Chiado%2C+Lissabon&checkin=2027-05-20&checkout=2027-05-27',
+  };
+  const hostel = { id: 'osm-N303', kind: 'accommodation' as const, name: 'Lisbon Lounge Hostel', category: 'hostel' };
+  const stays: PlaceSuggestions = {
+    kind: 'accommodation',
+    category: 'hotel',
+    date: null,
+    time: null,
+    near: { label: 'Lissabon', latitude: 38.7103, longitude: -9.1369 },
+    places: [hotel, hostel],
+  };
+
+  it('shows stars, address, phone and where to look up prices, but never a price', async () => {
+    const onAdd = vi.fn();
+    const { container } = render(
+      <PlaceCards suggestions={stays} addedIds={new Set()} disabled={false} onAdd={onAdd} />,
+    );
+    const [first, second] = screen.getAllByRole('listitem');
+    expect(within(first).getByText('Hotel · 4 stars · 210 m')).toBeTruthy();
+    expect(within(first).getByText('Rua Nova do Almada 114, Lisboa')).toBeTruthy();
+    expect(within(first).getByText('+351 213 256 100')).toBeTruthy();
+    expect(within(first).getByRole('link', { name: /Website/ }).getAttribute('href')).toBe(hotel.website);
+    const prices = within(first).getByRole('link', { name: /Check prices/ });
+    expect(prices.getAttribute('href')).toBe(hotel.price_url);
+    expect(prices.getAttribute('rel')).toBe('noopener noreferrer');
+    // Nothing known about the hostel but its name: no empty lines, no links.
+    expect(within(second).getByText('Hostel')).toBeTruthy();
+    expect(within(second).queryByRole('link')).toBeNull();
+    // The data has no prices: no amount of money anywhere on the cards.
+    expect(container.textContent).not.toMatch(/€|EUR|\d+\s?(?:per night|pro Nacht)/);
+    expect(screen.getByText(/no prices, no free rooms and no ratings/)).toBeTruthy();
+
+    await userEvent.click(within(second).getByRole('button', { name: 'Stay here' }));
+    expect(onAdd).toHaveBeenCalledWith(hostel);
+  });
+
+  it('marks the accommodation of the trip', () => {
+    render(
+      <PlaceCards suggestions={stays} addedIds={new Set(['osm-N301'])} disabled={false} onAdd={vi.fn()} />,
+    );
+    const chosen = screen.getByRole('button', { name: 'Your accommodation' });
+    expect((chosen as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.getAllByRole('button', { name: 'Stay here' })).toHaveLength(1);
+  });
+
+  it('names the kind and the stars only as far as they are known', () => {
+    expect(placeKind({ kind: 'accommodation', category: 'guest_house', stars: 3.5 })).toBe('Guest house · 3.5 stars');
+    expect(placeKind({ kind: 'accommodation', category: 'hotel', stars: 1 })).toBe('Hotel · 1 star');
+    expect(placeKind({ kind: 'accommodation', category: 'camp_site' })).toBe('Accommodation');
+    expect(placeStars(null)).toBeNull();
+    expect(placeStars(0)).toBeNull();
   });
 });
 

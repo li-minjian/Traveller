@@ -259,7 +259,7 @@ describe('routeFromItinerary', () => {
     expect(route?.price).toEqual({ amount: 189, currency: 'EUR', basis: 'trip_total' });
     expect(route?.notes).toEqual([
       'The way to the airport is missing: tell the assistant where you start.',
-      'The way to your accommodation is missing: tell the assistant where you stay.',
+      'The way to your accommodation is missing: tell the assistant where you stay, or ask it to list places to stay.',
     ]);
   });
 
