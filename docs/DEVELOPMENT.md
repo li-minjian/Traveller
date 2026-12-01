@@ -62,13 +62,15 @@ Alle Werte stehen in der `.env` im Repo-Root. [`.env.example`](../.env.example) 
 | `GEOCODER` | nein | `dummy` (in Docker Compose `photon`) | Woher der Journey Planner Koordinaten zu einer Adresse bekommt: `dummy` (feste Punkte, kein Netz) oder `photon` (Suche auf OpenStreetMap-Daten, ohne Konto). Siehe [DOOR_TO_DOOR.md](DOOR_TO_DOOR.md#datenquellen). |
 | `LOCAL_ROUTES` | nein | `estimate` (in Docker Compose `transitous`) | Woher die Wege zum Flughafen und zur Unterkunft kommen: `estimate` (aus der Entfernung geschätzt, kein Netz) oder `transitous` (echte Fahrpläne für Bus und Bahn, ohne Konto). |
 | `HTTP_USER_AGENT` | nein | `traveller-prototype/0.1` | Name, mit dem sich der Planner bei Photon und Transitous meldet. Beide Dienste bitten um einen Namen und eine Kontaktmöglichkeit; wer sie regelmäßig nutzt, trägt hier beides ein. |
+| `PLACES_PROVIDER` | nein | `dummy` (in Docker Compose `places-service`) | Woher der Journey Planner Sehenswürdigkeiten und Restaurants bekommt: `dummy` (erfundene Orte, kein Netz) oder `places-service` (der Places Service, ohne Konto). Siehe [DAY_PLAN.md](DAY_PLAN.md). |
+| `PLACES_SOURCE` | nein | `live` | Liest der Places Service: `live` (OpenStreetMap, Wikidata, Wikipedia) oder `sample` (erfundene Orte, kein Netz). |
 | `TRAVELPAYOUTS_API_TOKEN` | nur für den Flight Service | – | Token für Travelpayouts. Ohne Token startet der Container `flight-service` nicht; mit `FLIGHT_PROVIDER=auto` antwortet der Planner dann mit Beispielflügen. |
 | `WATCH_POLLING` | nein | `false` | `true`, falls Dateiänderungen den Frontend-Container nicht erreichen. Unter Windows mit Docker ist das nötig, siehe [Häufige Fehler](#häufige-fehler). |
 | `API_PROXY_TARGET` | nein | `http://localhost:8000` | Ziel des Vite-Proxys für `/api`; Compose setzt `http://backend:8000` |
 
 Die Postgres-Variablen liest auch das offizielle `postgres`-Image, deshalb teilen sich Datenbank und Backend dieselbe `.env`.
 
-`FLIGHT_PROVIDER`, `GEOCODER`, `LOCAL_ROUTES` und `HTTP_USER_AGENT` liest nur der Journey Planner. Er bekommt nicht die ganze `.env`, sondern nur die Variablen, die `compose.yaml` bei `journey-planner` unter `environment` nennt: diese vier und `DJANGO_DEBUG`. Alle anderen Variablen der Tabelle außer `WATCH_POLLING` und `API_PROXY_TARGET` liest das Backend.
+`FLIGHT_PROVIDER`, `GEOCODER`, `LOCAL_ROUTES`, `PLACES_PROVIDER` und `HTTP_USER_AGENT` liest nur der Journey Planner. Er bekommt nicht die ganze `.env`, sondern nur die Variablen, die `compose.yaml` bei `journey-planner` unter `environment` nennt: diese fünf und `DJANGO_DEBUG`. Alle anderen Variablen der Tabelle außer `WATCH_POLLING` und `API_PROXY_TARGET` liest das Backend.
 
 - **Fehlt eine Pflichtvariable** oder ist sie leer, bricht Django beim Start ab, zum Beispiel mit `Environment variable DJANGO_SECRET_KEY is not set.`
 - **Ist eine optionale Variable leer**, gilt ihr Standardwert.

@@ -4,6 +4,8 @@
 
 Bisher sucht Traveller Flüge zwischen zwei Städten. Dieser Stand führt die Reise weiter: von der Adresse des Users bis zur Unterkunft am Ziel. Der Main-Agent fragt Stück für Stück, das Backend speichert die Reise, und das Frontend zeigt sie als Schrittliste und auf der Karte.
 
+Wie es danach weitergeht, steht in [DAY_PLAN.md](DAY_PLAN.md): die Tage am Ziel mit Terminen, Sehenswürdigkeiten und Restaurants.
+
 **Was geht:** Hinflug wählen, Startadresse nennen, Unterkunft nennen. Daraus entstehen der Weg zum Flughafen und der Weg vom Flughafen zur Unterkunft.
 **Was noch nicht geht:** Wege für die Rückreise, Bahn als Hauptstrecke, Preise für Bus und Bahn vor Ort.
 

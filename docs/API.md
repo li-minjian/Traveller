@@ -485,6 +485,8 @@ Dazu gehören zwei Ergänzungen an `POST …/messages/`:
 | --- | --- | --- |
 | Sitzung unbekannt oder aus einem anderen Browser | `404` | `not_found` |
 
+Für die Tage am Ziel kommen dazu: das Feld `items` in dieser Antwort, das Feld `suggestions` an jeder Antwort des Agenten und `fields.picked_place` beim Senden. Beschrieben in [DAY_PLAN.md](DAY_PLAN.md#schnittstellen).
+
 ---
 
 ## `GET /api/v1/planning-sessions/{id}/messages/`
