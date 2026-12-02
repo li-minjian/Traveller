@@ -434,8 +434,8 @@ class ConversationTests(TestCase):
             "modes": dict.fromkeys(("access", "egress", "return_access", "return_egress"), "transit"),
             "routes": [],
             "options": {"access": [], "egress": [], "return_access": [], "return_egress": []},
-            "items": [], "day_ways": {},
-            "airport_buffer_minutes": 120, "total_price": None,
+            "items": [], "day_ways": {}, "day_ends": {},
+            "airport_buffer_minutes": 120, "total_price": None, "way_choices": [],
         })
 
 

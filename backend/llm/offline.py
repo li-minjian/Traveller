@@ -105,7 +105,7 @@ def extract(text: str, *, today: datetime.date | None = None, asked: str | None 
          "return_access_mode", "return_access_option", "return_egress_mode", "return_egress_option",
          "suggest_kind", "plan_date", "plan_time", "plan_end", "suggest_near",
          "suggest_cuisine", "picked_place", "appointment", "appointment_place",
-         "edit_action", "edit_target", "move_to_date", "stay_type")
+         "edit_action", "edit_target", "move_to_date", "stay_type", "day_start", "day_end")
     )
     result["cleared"] = []
     result["inferred"] = []
@@ -346,6 +346,29 @@ _SHOW = re.compile(
     r"|\büberarbeiten\b|\bwie sieht\b.*?\b(?:tag|plan)\b", re.IGNORECASE,
 )
 _ARTICLE = re.compile(r"^(?:bitte\s+)?(?:das|den|die|der|dem|mein|meinen|meine|the)\s+", re.IGNORECASE)
+# Where a day starts and ends: "am Dienstag starte ich am Hotel", "danach zurück zur Unterkunft".
+_STAY_WORD = r"(?:hotel|unterkunft|hostel|apartment|ferienwohnung)"
+_BOTH_ENDS = re.compile(r"\bhin und zurück\b[^.?!]*\b" + _STAY_WORD + r"\b|\b" + _STAY_WORD + r"\b[^.?!]*\bhin und zurück\b")
+_FROM_STAY = re.compile(
+    r"\b(?:starte|starten|beginne|beginnen|los)\b[^.?!]*\b" + _STAY_WORD + r"\b"
+    r"|\b(?:vom|von der|von dem|ab der|ab dem)\s+" + _STAY_WORD + r"\s+(?:aus|los)\b"
+)
+_TO_STAY = re.compile(
+    r"\b(?:zurück|wieder)\s+(?:zur|zum|ins|in die|in das|in mein|zu meiner|zu meinem)\s+" + _STAY_WORD + r"\b"
+    r"|\b" + _STAY_WORD + r"\b[^.?!]*\bdorthin zurück\b"
+)
+
+
+def _day_ends(lower: str) -> tuple[str | None, str | None] | None:
+    """("stay", None) for "ich starte am Hotel", (None, "stay") for "danach zurück ins Hotel"."""
+    if re.search(r"\bflughafen\b", lower):
+        # "Vom Hotel zurück zum Flughafen" is about the way to the flight.
+        return None
+    if _BOTH_ENDS.search(lower):
+        return "stay", "stay"
+    start = "stay" if _FROM_STAY.search(lower) else None
+    end = "stay" if _TO_STAY.search(lower) else None
+    return (start, end) if start or end else None
 _TO_TIME = re.compile(r"\bauf\s+(\d{1,2})(?:[:.](\d{2}))?\s*uhr")
 
 
@@ -415,7 +438,8 @@ def _day_plan(result: dict, text: str, lower: str, bare: str, asked: str | None)
             result["plan_time"] = _hhmm(span.group(1), span.group(2))
             result["plan_end"] = _hhmm(span.group(3), span.group(4))
             return
-    if not (food or sights or appointment or number is not None or stays or edit):
+    ends = None if asked in _ADDRESS_FIELDS else _day_ends(lower)
+    if not (food or sights or appointment or number is not None or stays or edit or ends):
         return
 
     # A date in such a message is a day of the stay, not a new travel date.
@@ -431,6 +455,14 @@ def _day_plan(result: dict, text: str, lower: str, bare: str, asked: str | None)
     if appointment:
         result["appointment"] = appointment.group(1).strip()
         result["appointment_place"] = (appointment.group(2) or "").strip() or None
+    if ends:
+        # Where the day starts and ends: no address and no other city.
+        result["day_start"], result["day_end"] = ends
+        for name in ("home_address", "accommodation_address", "origin", "destination"):
+            result[name] = None
+        # "Danach gehe ich zurück" is not a wish to walk to the airport.
+        for name in [name for name in result if name.endswith("_mode")]:
+            result[name] = None
     if number is not None:
         # The number picks a place, not a flight.
         result["picked_place"] = number

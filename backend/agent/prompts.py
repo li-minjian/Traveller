@@ -9,7 +9,7 @@ in the extraction prompt.
 
 import json
 
-PROMPT_VERSION = "v10"
+PROMPT_VERSION = "v11"
 
 WEEKDAYS = ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday")
 
@@ -189,6 +189,22 @@ EXTRACTION_SCHEMA = {
             "type": ["string", "null"],
             "description": "The day an entry is moved to, YYYY-MM-DD, if it changes its day.",
         },
+        "day_start": {
+            "type": ["string", "null"],
+            "enum": ["stay", "open", None],
+            "description": (
+                "\"stay\" if the user says they start a day of the stay from their accommodation; "
+                "\"open\" if they take that back."
+            ),
+        },
+        "day_end": {
+            "type": ["string", "null"],
+            "enum": ["stay", "open", None],
+            "description": (
+                "\"stay\" if the user says they go back to their accommodation after the last entry "
+                "of a day; \"open\" if they take that back."
+            ),
+        },
         "inferred": {
             "type": "array",
             "items": {"type": "string"},
@@ -306,7 +322,10 @@ def extraction_system(
         "and a place there is never origin or destination.\n"
         "  `appointment`: a fixed plan of the user's own (\"am 14. habe ich von 10 bis 18 Uhr "
         "eine Konferenz im Kongresszentrum\"): the title (\"Konferenz\"), with `plan_date`, "
-        "`plan_time` and `plan_end` for the times and `appointment_place` for where.\n"
+        "`plan_time` and `plan_end` for the times and `appointment_place` for where. If the "
+        "plan is to go to a place the user names (\"um 10 Uhr zum Castelo de São Jorge\", "
+        "\"nachmittags ins Museu do Azulejo\"), that name is the title and also "
+        "`appointment_place`: only a place gets a point on the map and ways to it.\n"
         "  `suggest_kind`: the user asks what there is (\"welche Restaurants gibt es "
         "danach\", \"was kann ich mir ansehen\", \"a museum for Tuesday\"). Set `plan_date` "
         "if a day is named or clear from the conversation, `plan_time` for a time, "
@@ -336,6 +355,20 @@ def extraction_system(
         "the entry into `edit_target`: its title exactly as in \"Day entries\", or the number "
         "the user gives (\"streich Nummer 2\"). Replacing an entry is a remove together "
         "with a new `suggest_kind`.\n"
+        "  An entry of \"Day entries\" without a start is an open idea of its day. When the "
+        "user gives it a time (\"die Residenz um 14 Uhr\", \"das Museum dann um halb elf\"), "
+        "that is a \"move\" with the entry in `edit_target` and the time in `plan_time`.\n"
+        "  `day_start` and `day_end`: where a day of the stay starts and ends. Nothing is "
+        "assumed, so the user says it. \"Am Dienstag starte ich am Hotel\", \"ich gehe vom "
+        "Hotel aus hin\", \"direkt von der Unterkunft\" set `day_start` to \"stay\"; \"danach "
+        "zurück ins Hotel\", \"abends wieder zur Unterkunft\" set `day_end` to \"stay\"; "
+        "\"hin und zurück vom Hotel\" sets both. Use \"open\" when they take it back (\"ich "
+        "starte doch woanders\", \"danach gehe ich noch weiter\"). Put a named day into "
+        "`plan_date`. These never give an address: leave `home_address` and "
+        "`accommodation_address` null. When the asked field is day_start, the assistant has "
+        "just asked about exactly that: an agreement (\"ja\", \"genau\", \"passt\") sets "
+        "what its question proposed (both fields if it asked about both), a refusal sets "
+        "nothing.\n"
         "  A message that names no day is about the day under \"Day in focus\", if there is "
         "one: leave `plan_date` null then, the code fills it in.\n"
         "  When the asked field is plan_date, the assistant has just asked on which day. A "
@@ -529,6 +562,16 @@ def conversation_system(*, situation: dict) -> str:
         "- Otherwise stay with what the user is doing. After a list you always ask which of "
         "the places they want (ASK: pick); for sights or restaurants without a day, ask in the "
         "same question on which day. While they plan a day, offer the next step for that day.\n"
+        "- An entry without a time is an open idea of its day: the plan lists it apart from the "
+        "timeline and no way is planned for it. If the user does not know a time yet, that is "
+        "fine: say that it stays with the open ideas and move on; do not ask again for the same "
+        "entry.\n"
+        "- Nothing is assumed about how a day starts and ends. Right after a time was set, if "
+        "`open_points` has day_ends for that day, you may ask in one question whether they start "
+        "from their accommodation and go back there afterwards (ASK: day_ends); the ways are "
+        "planned once they say so. If two entries of a day lie hours apart around noon or in "
+        "the evening, you may instead offer to look for a restaurant near one of them. One "
+        "offer per reply, and none of them twice.\n"
         "- If nothing is in progress, take the first of `open_points` that fits. Things marked "
         "optional are offered, not demanded (\"wenn du magst\"). Where the user stays matters "
         "most: ask whether they already have a place and offer to search. How they get to the "
@@ -542,7 +585,8 @@ def conversation_system(*, situation: dict) -> str:
         "sentence is enough, or leave part 2 empty.\n"
         "After part 2, a last line: ASK: followed by what your question asks for, one of "
         "accommodation (where they stay), home (where they start), time (a clock time for an "
-        "entry), day (which day), pick (which place of a list), none.\n\n"
+        "entry), day (which day), pick (which place of a list), day_ends (whether a day starts "
+        "and ends at the accommodation), none.\n\n"
         "Never write prices, clock times, distances, addresses or names of places that are not "
         "in the situation below. Never judge a place or a list (good, best, popular, beautiful, "
         "well-known; in German \"beliebt\", \"bekannt\", \"schön\", \"top\", \"passend\") and never "

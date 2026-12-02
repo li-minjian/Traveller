@@ -19,7 +19,15 @@ Once a connection is chosen, the user can fill the days at the destination:
 
 An entry without a time is asked about: "Um wie viel Uhr möchtest du bei … sein?"
 The next message may answer with just "10 Uhr". Which entry the question was
-about is kept for exactly that one turn (`Itinerary.awaiting_time`).
+about is kept for exactly that one turn (`Itinerary.awaiting_time`). Without
+an answer the entry stays an open idea of its day; the plan shows it apart
+from the timeline, and a time picked there arrives here as a click
+(`entry_answers`).
+
+Where a day starts and ends is not assumed either: "am Dienstag starte ich am
+Hotel", "danach zurück zur Unterkunft" or a click in the plan says so
+(`end_answers`, `Itinerary.set_day_end`); only then the way from or to the
+accommodation is planned.
 
 The code decides what is searched, where and for which day, and writes every
 name, distance and opening hour into the answer. The LLM only reads what the
@@ -40,7 +48,16 @@ from dataclasses import dataclass, field
 
 from agent import local_info, texts
 from agent.planner_client import PlannerUnavailable
-from planning.itinerary import ACCOMMODATION, EGRESS, MAIN, RETURN, RETURN_ACCESS, Itinerary, shift
+from planning.itinerary import (
+    ACCOMMODATION,
+    DAY_ENDS,
+    EGRESS,
+    MAIN,
+    RETURN,
+    RETURN_ACCESS,
+    Itinerary,
+    shift,
+)
 
 KINDS = ("sights", "restaurants", "accommodation")
 STAYS = "accommodation"
@@ -118,7 +135,76 @@ def extras(data: dict) -> dict:
         found["edit_action"] = data["edit_action"]
     if data.get("stay_type") in STAY_TYPES:
         found["stay_type"] = data["stay_type"]
+    for end in DAY_ENDS:
+        if data.get(f"day_{end}") in ("stay", "open"):
+            found[f"day_{end}"] = data[f"day_{end}"]
     return found
+
+
+def end_answers(clicked) -> dict | None:
+    """A click in the plan on where a day starts or ends, as day-plan answers.
+
+    `clicked` is {"date": "2026-12-08", "start": "stay"} (or "end", or both;
+    "open" takes it back). None if it is not that.
+    """
+    if not isinstance(clicked, dict):
+        return None
+    try:
+        date = datetime.date.fromisoformat(str(clicked.get("date"))).isoformat()
+    except ValueError:
+        return None
+    ends = {end: clicked[end] for end in DAY_ENDS if end in clicked}
+    if not ends or set(clicked) - {"date", *DAY_ENDS} or any(value not in ("stay", "open") for value in ends.values()):
+        return None
+    return {"plan_date": date, **{f"day_{end}": value for end, value in ends.items()}}
+
+
+def entry_answers(clicked) -> dict | None:
+    """A click on an entry of a day, as day-plan answers.
+
+    `clicked` is {"date", "title", "start": "14:00"} (optionally "end") to give
+    the entry a time, or {"date", "title", "remove": true} to take it out.
+    None if it is not that.
+    """
+    if not isinstance(clicked, dict) or set(clicked) - {"date", "title", "start", "end", "remove"}:
+        return None
+    try:
+        date = datetime.date.fromisoformat(str(clicked.get("date"))).isoformat()
+    except ValueError:
+        return None
+    title = clicked.get("title")
+    if not isinstance(title, str) or not title.strip():
+        return None
+    answers = {"plan_date": date, "edit_target": title.strip()[:200], "exact_target": True}
+    if clicked.get("remove") is True and "start" not in clicked and "end" not in clicked:
+        return {**answers, "edit_action": "remove"}
+    start, end = _clock(clicked.get("start")), _clock(clicked.get("end"))
+    if "remove" in clicked or not start or ("end" in clicked and not end) or (end and end <= start):
+        return None
+    return {**answers, "edit_action": "move", "plan_time": start, **({"plan_end": end} if end else {})}
+
+
+def click_text(answers: dict) -> str:
+    """What a click says, in the user's words: the chat shows it as their message."""
+    when = texts.weekday(answers["plan_date"])
+    if "edit_action" in answers:
+        title = answers["edit_target"]
+        if answers["edit_action"] == "remove":
+            # The date already ends with a full stop: "… am Samstag, 22.05."
+            return f"Streich „{title}“ am {when}"
+        span = answers["plan_time"] + (f"–{answers['plan_end']}" if answers.get("plan_end") else "")
+        return f"„{title}“ am {when} um {span} Uhr."
+    start, end = answers.get("day_start"), answers.get("day_end")
+    parts = []
+    if start == "stay":
+        parts.append("starte ich an der Unterkunft")
+    if end == "stay":
+        parts.append("gehe ich danach zurück zur Unterkunft" if not parts else "gehe danach dorthin zurück")
+    if start == "open":
+        parts.append("ist offen, wo ich starte")
+    if end == "open":
+        parts.append("ist offen, wohin ich danach gehe" if not parts else "wohin ich danach gehe")
+    return f"Am {when} " + " und ".join(parts) + "."
 
 
 def _clock(value) -> str | None:
@@ -195,7 +281,11 @@ def advance(
     # "Lieber Hostels" after a list of accommodation is a new list of that kind.
     if "stay_type" in answers and "suggest_kind" not in answers and not picks:
         answers = {**answers, "suggest_kind": STAYS}
-    wants = "appointment" in answers or "suggest_kind" in answers or "edit_action" in answers or picking
+    ends = {end: answers[f"day_{end}"] for end in DAY_ENDS if f"day_{end}" in answers}
+    wants = (
+        "appointment" in answers or "suggest_kind" in answers or "edit_action" in answers or picking
+        or bool(ends)
+    )
     # Only a time, right after the question for one: the answer to that question.
     timing = awaiting is not None and "plan_time" in answers and not wants
     # Only a day, right after the question "on which day?": the answer to that question.
@@ -309,6 +399,10 @@ def advance(
                 step.details.append(texts.place_list(kind, places, date, center["label"]))
                 step.closing = texts.PLACE_LIST_CLOSING[kind]
 
+    # 5. Where the day starts and ends: at the accommodation, or open again.
+    if ends:
+        _ends(itinerary, ends, answers.get("plan_date") or focus_date, days, step)
+
     # An entry without a time: ask for it, unless a list is shown, which has its own closing.
     if asked_next is not None and step.closing is None:
         step.closing = texts.day_ask_time(asked_next["title"])
@@ -382,6 +476,28 @@ def _stays(itinerary: Itinerary, answers, city, days, state, planner, step: DayS
     step.closing = texts.PLACE_LIST_CLOSING[STAYS]
 
 
+def _ends(itinerary: Itinerary, ends: dict, named, days, step: DayStep) -> None:
+    """Note where a day starts and ends; its ways are planned again by the caller."""
+    if ACCOMMODATION not in itinerary.places:
+        step.problems["day_ends"] = (
+            "The accommodation is not known yet, so no way from or to it can be planned. "
+            "Ask where the user stays."
+        )
+        return
+    if not named:
+        # No day named: the one day that has entries with a time is meant.
+        timed = sorted({item["date"] for item in itinerary.items if item.get("start")})
+        named = timed[0] if len(timed) == 1 else None
+    date = _day(named, days, step, required=True)
+    if date is None:
+        return
+    for end, value in ends.items():
+        itinerary.set_day_end(date, end, value)
+    step.done.append("start and end of the day noted")
+    step.details.append(texts.day_ends(date, ends.get("start"), ends.get("end")))
+    step.touch(date)
+
+
 # -- changes ---------------------------------------------------------------
 
 
@@ -415,7 +531,7 @@ def _edit(itinerary: Itinerary, answers: dict, days, step: DayStep, focus_date) 
 
     if named and _day(named, days, step, required=False) is None:
         return
-    item = _find(itinerary, answers.get("edit_target"), named, focus_date, step)
+    item = _find(itinerary, answers.get("edit_target"), named, focus_date, step, exact=bool(answers.get("exact_target")))
     if item is None:
         return
     if action == "remove":
@@ -449,8 +565,13 @@ def _edit(itinerary: Itinerary, answers: dict, days, step: DayStep, focus_date) 
     moved = {**item, "date": date, "start": new_start, "end": new_end}
     itinerary.remove_item(item)
     itinerary.add_item(moved)
-    step.done.append("entry moved")
-    step.details.append(texts.day_item_moved(item, moved, _warning(itinerary, moved)))
+    if not item.get("start") and date == item["date"]:
+        # An open idea of the day gets its time: that is not a move.
+        step.done.append("time set")
+        step.details.append(texts.day_item(moved, _warning(itinerary, moved)))
+    else:
+        step.done.append("entry moved")
+        step.details.append(texts.day_item_moved(item, moved, _warning(itinerary, moved)))
     step.touch(item["date"])
     step.touch(date)
 
@@ -461,9 +582,17 @@ def _plain(text: str) -> str:
     return "".join(char for char in decomposed if not unicodedata.combining(char)).strip()
 
 
-def _find(itinerary: Itinerary, target, date, focus_date, step: DayStep) -> dict | None:
-    """The entry the user means; None with the reason in `step.problems`."""
+def _find(itinerary: Itinerary, target, date, focus_date, step: DayStep, *, exact: bool = False) -> dict | None:
+    """The entry the user means; None with the reason in `step.problems`.
+
+    `exact`: the title comes from a click on the entry, so only that very title fits.
+    """
     pool = itinerary.day_items(date) if date else list(itinerary.items)
+    if exact:
+        item = next((entry for entry in pool if entry["title"] == target), None)
+        if item is None:
+            step.problems["edit_target"] = f"The entry {target!r} is no longer in the plan of that day."
+        return item
     if not pool:
         step.problems["edit_target"] = (
             f"Nothing is planned on {date}." if date else "Nothing is planned on any day yet."

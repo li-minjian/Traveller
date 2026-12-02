@@ -49,6 +49,7 @@ DOOR_LABELS = {
     "tools": "Suche",
     "appointment_place": "Ort des Termins",
     "day_ways": "Wege am Tag",
+    "day_ends": "Start und Ende des Tages",
 }
 
 # English names of the fields, for the instructions to the LLM.
@@ -602,8 +603,47 @@ def _way_means(way: dict) -> str:
     return text + (" (geschätzt)" if way["is_estimate"] else "")
 
 
-def day_ways(date_iso: str, ways: list[dict], left_out: list[dict], *, stay_known: bool) -> str | None:
-    """The ways of one day, in the order of the day; None if there is nothing to say."""
+def day_ends(date_iso: str, start: str | None, end: str | None) -> str:
+    """ "Tagesablauf am Dienstag, 08.12.: Du startest an der Unterkunft und gehst danach dorthin zurück." """
+    parts = []
+    if start == "stay":
+        parts.append("Du startest an der Unterkunft")
+    elif start == "open":
+        parts.append("Wo du startest, ist wieder offen")
+    if end == "stay":
+        parts.append("gehst danach dorthin zurück" if start == "stay" else "Danach geht es zurück zur Unterkunft")
+    elif end == "open":
+        parts.append("Wohin es danach geht, ist wieder offen")
+    joined = " und ".join(parts) if start == "stay" and end == "stay" else ". ".join(parts)
+    return f"Tagesablauf am {weekday(date_iso)}: {joined}."
+
+
+def _open_ends(open_start: bool, open_end: bool) -> str | None:
+    """What is not known about the ends of a day, so no way from or to the accommodation is planned."""
+    if open_start and open_end:
+        return "   Offen: ob du an der Unterkunft startest und ob du danach dorthin zurückgehst."
+    if open_start:
+        return "   Offen: ob du an der Unterkunft startest."
+    if open_end:
+        return "   Offen: ob du danach zur Unterkunft zurückgehst."
+    return None
+
+
+def day_ways(
+    date_iso: str, ways: list[dict], left_out: list[dict], *, stay_known: bool,
+    open_start: bool = False, open_end: bool = False, timed: int = 0, next_door: list[str] = (),
+) -> str | None:
+    """The ways of one day, in the order of the day; None if there is nothing to say.
+
+    `open_start` and `open_end`: the user has not said whether the day starts
+    and ends at the accommodation; `timed`: how many entries have a time and a place;
+    `next_door`: entries that lie next to the accommodation, so no way leads there.
+    """
+    open_note = _open_ends(open_start, open_end) if stay_known and timed else None
+    near_note = None
+    if next_door:
+        names = " und ".join(f"„{name}“" for name in next_door)
+        near_note = f"   Ohne Weg: {names} {'liegt' if len(next_door) == 1 else 'liegen'} direkt bei deiner Unterkunft."
     rows = []
     for way in ways:
         rows.append(
@@ -617,8 +657,13 @@ def day_ways(date_iso: str, ways: list[dict], left_out: list[dict], *, stay_know
             )
     # Without any way there is nothing to list; the question for the time says what is missing.
     if not rows:
+        if open_note:
+            below = "\n".join(note for note in (near_note, open_note) if note)
+            return f"Wege am {weekday(date_iso)}: noch keiner geplant\n{below}"
+        if near_note:
+            return f"Wege am {weekday(date_iso)}: keiner nötig\n{near_note}"
         return None
-    notes = []
+    notes = [note for note in (near_note, open_note) if note]
     if left_out:
         names = ", ".join(item["title"] for item in left_out)
         notes.append(f"   Ohne Uhrzeit oder Ort plane ich keinen Weg: {names}.")

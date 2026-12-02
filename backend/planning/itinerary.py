@@ -34,6 +34,9 @@ keys: `date`, `position` (the index of the entry of that day it leads to, or
 None for the way back to the accommodation), `from` and `to` (names), and
 `conflict_minutes` (how many minutes it would have to start before the entry
 before it ends; None if it fits).
+
+Whether a day starts and ends at the accommodation is not assumed: the user
+says so (`day_ends`), see `Itinerary.at_stay`.
 """
 
 import copy
@@ -51,6 +54,8 @@ DAY = "day"
 # Order of a trip; also the order in the API.
 KINDS = (ACCESS, MAIN, EGRESS, RETURN_ACCESS, RETURN, RETURN_EGRESS)
 HOME, ACCOMMODATION = "home", "accommodation"
+#: The two ends of a day of the stay.
+DAY_ENDS = ("start", "end")
 MODES = ("transit", "taxi", "car", "walk")
 # The ways to and from an airport, in the order of the trip:
 # way -> (the place at its other end, the flight it hangs on, whether it leads to the airport).
@@ -209,6 +214,8 @@ class Itinerary:
     awaiting_pick: dict | None = None
     #: Topics the user does not want to be asked about again: {"accommodation": "declined"}.
     topic_notes: dict = field(default_factory=dict)
+    #: Where a day starts and ends, as the user said: {date: {"start": "stay", "end": "open"}}.
+    day_ends: dict[str, dict] = field(default_factory=dict)
 
     # -- changes ---------------------------------------------------------
 
@@ -258,7 +265,7 @@ class Itinerary:
                 # Walking fitted the old place; for the new one the planner decides again.
                 self.modes[kind] = "transit"
         if role == ACCOMMODATION:
-            # The days start and end at the accommodation.
+            # Days can start and end at the accommodation.
             self.day_ways.clear()
 
     def drop_place(self, role: str) -> None:
@@ -332,6 +339,29 @@ class Itinerary:
         """The entries of one day, in the order of the plan."""
         return [item for item in self.items if item["date"] == date]
 
+    def set_day_end(self, date: str, end: str, value: str) -> None:
+        """Say where a day starts ("start") or ends ("end"): "stay" or "open". Its ways no longer fit."""
+        assert end in DAY_ENDS and value in ("stay", "open")
+        self.day_ends.setdefault(date, {})[end] = value
+        self.day_ways.pop(date, None)
+
+    def at_stay(self, date: str, end: str) -> bool:
+        """Whether a day starts ("start") or ends ("end") at the accommodation.
+
+        Only if the user said so. Two things need no saying: the day of the
+        arrival starts there (the way from the airport ends there), and the day
+        of the flight home ends there (the way to the airport starts there).
+        """
+        if ACCOMMODATION not in self.places:
+            return False
+        said = (self.day_ends.get(date) or {}).get(end)
+        if said in ("stay", "open"):
+            return said == "stay"
+        days = self.stay()
+        if days is None:
+            return False
+        return date == (days[0] if end == "start" else days[1])
+
     def clear_routes(self) -> None:
         """A new search: the old choice no longer belongs to the results."""
         self.routes.clear()
@@ -388,6 +418,11 @@ class Itinerary:
             "options": {kind: self.options.get(kind, []) for kind in WAYS},
             "items": list(self.items),
             "day_ways": {date: ways for date, ways in sorted(self.day_ways.items()) if ways},
+            # For every day with entries: whether it starts and ends at the accommodation.
+            "day_ends": {
+                date: {end: "stay" if self.at_stay(date, end) else "open" for end in DAY_ENDS}
+                for date in sorted({item["date"] for item in self.items})
+            },
             "airport_buffer_minutes": AIRPORT_BUFFER_MINUTES,
             "total_price": total_price(routes, travelers),
         }
@@ -457,6 +492,11 @@ def load_itinerary(session: PlanningSession) -> Itinerary:
         itinerary.awaiting_pick = dict(session.awaiting_pick)
     if isinstance(session.topic_notes, dict):
         itinerary.topic_notes = dict(session.topic_notes)
+    if isinstance(session.day_ends, dict):
+        itinerary.day_ends = {
+            date: {end: value for end, value in ends.items() if end in DAY_ENDS and value in ("stay", "open")}
+            for date, ends in session.day_ends.items() if isinstance(ends, dict)
+        }
     for place in session.places.all():
         itinerary.places[place.role] = {
             "role": place.role,
@@ -539,9 +579,10 @@ def save_itinerary(session: PlanningSession, itinerary: Itinerary) -> None:
     session.asked_topic = itinerary.asked_topic or ""
     session.awaiting_pick = itinerary.awaiting_pick
     session.topic_notes = itinerary.topic_notes
+    session.day_ends = itinerary.day_ends
     session.save(update_fields=[
         *(f"{kind}_mode" for kind in WAYS), "way_options", "day_ways", "awaiting_time", "talk_day",
-        "asked_topic", "awaiting_pick", "topic_notes",
+        "asked_topic", "awaiting_pick", "topic_notes", "day_ends",
     ])
 
     session.places.all().delete()

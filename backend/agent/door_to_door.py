@@ -100,6 +100,28 @@ def way_answers(chosen) -> dict:
     return found
 
 
+_CLICKED_WAY = {
+    ACCESS: "Zum Flughafen", EGRESS: "Zur Unterkunft",
+    RETURN_ACCESS: "Für den Rückweg zum Flughafen", RETURN_EGRESS: "Für den Rückweg nach Hause",
+}
+_CLICKED_MODE = {
+    "taxi": "nehme ich ein Taxi", "walk": "gehe ich zu Fuß",
+    "car": "fahre ich mit dem Auto", "transit": "fahre ich mit Bahn und Bus",
+}
+
+
+def click_text(chosen) -> str:
+    """What clicked ways say, in the user's words: the chat shows it as their message."""
+    answers = way_answers(chosen)
+    parts = []
+    for kind in WAYS:
+        if f"{kind}_mode" in answers:
+            parts.append(f"{_CLICKED_WAY[kind]} {_CLICKED_MODE[answers[f'{kind}_mode']]}.")
+        elif f"{kind}_option" in answers:
+            parts.append(f"{_CLICKED_WAY[kind]} nehme ich Möglichkeit {answers[f'{kind}_option']}.")
+    return " ".join(parts)
+
+
 def choices_for(itinerary: Itinerary, kinds) -> list[dict]:
     """The ways on offer for these kinds, with the one that is planned marked."""
     found = []
@@ -156,6 +178,9 @@ def describe(itinerary: Itinerary, state) -> dict:
     for route in data["routes"]:
         if route["mode"] == "taxi":
             route["contacts"] = local_info.taxi_contacts(city_of(route["kind"], state))
+    # Every way that has more than one answer, as it is planned right now: the
+    # plan can ask about a way again at any time, not only in the reply that planned it.
+    data["way_choices"] = choices_for(itinerary, WAYS)
     return data
 
 

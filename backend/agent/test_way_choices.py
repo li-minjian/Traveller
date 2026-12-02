@@ -92,6 +92,30 @@ class ChoiceTests(Conversation):
         self.assertEqual(routes["return_egress"]["mode"], "taxi")
         self.assertEqual(self.plan()["modes"]["return_egress"], "taxi")
 
+    def test_a_click_is_in_the_chat_as_a_sentence_of_the_user(self):
+        self.say(HOME)
+        body = self.post(way_choices={"access": "option:2", "return_egress": "mode:taxi"}).json()
+        self.assertEqual(
+            body["user_message"]["content"],
+            "Zum Flughafen nehme ich Möglichkeit 2. Für den Rückweg nach Hause nehme ich ein Taxi.",
+        )
+        body = self.post(way_choices={"access": "mode:transit"}).json()
+        self.assertEqual(body["user_message"]["content"], "Zum Flughafen fahre ich mit Bahn und Bus.")
+        # Stored like any other message: a reload shows the same conversation.
+        stored = [message["content"] for message in self.client.get(self.url).json()["results"]]
+        self.assertEqual(stored[-2], "Zum Flughafen fahre ich mit Bahn und Bus.")
+
+    def test_the_sentence_for_every_way_and_every_answer(self):
+        self.assertEqual(door_to_door.click_text({"egress": "mode:walk"}), "Zur Unterkunft gehe ich zu Fuß.")
+        self.assertEqual(
+            door_to_door.click_text({"return_access": "mode:taxi"}),
+            "Für den Rückweg zum Flughafen nehme ich ein Taxi.",
+        )
+        self.assertEqual(door_to_door.click_text({"access": "mode:car"}), "Zum Flughafen fahre ich mit dem Auto.")
+        # Nothing clicked, or something that is no way: no sentence.
+        self.assertEqual(door_to_door.click_text(None), "")
+        self.assertEqual(door_to_door.click_text({"somewhere": "mode:taxi"}), "")
+
     def test_a_click_together_with_a_message(self):
         self.say(HOME)
         reply = self.say(HOTEL, way_choices={"access": "mode:taxi"})

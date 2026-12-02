@@ -139,7 +139,9 @@ class EditConversationTests(Conversation):
     def test_an_entry_without_a_time_gets_one(self):
         self.day()
         reply = self.say("Verschieb das Miradouro de Santa Luzia auf 8 Uhr")
-        self.assertIn("jetzt Samstag, 22.05., 08:00–09:30 Uhr (vorher Samstag, 22.05.)", reply["content"])
+        # It had no time before: that is an entry with a time now, not a move.
+        self.assertIn("Eingetragen: Samstag, 22.05., 08:00–09:30 Uhr · Miradouro de Santa Luzia", reply["content"])
+        self.assertNotIn("Verschoben", reply["content"])
         # Now it is the first entry of the day, and has ways.
         self.assertEqual(self.titles(), ["Miradouro de Santa Luzia", "Konferenz", "Aqui há Peixe"])
         self.assertEqual(len(self.ways("2027-05-22")), 4)

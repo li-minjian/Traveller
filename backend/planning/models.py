@@ -39,6 +39,10 @@ class PlanningSession(models.Model):
     awaiting_pick = models.JSONField(null=True, blank=True)
     # What the user does not want to be asked about again: {"accommodation": "declined", …}.
     topic_notes = models.JSONField(default=dict, blank=True)
+    # Where a day of the stay starts and ends, as far as the user said so:
+    # {"2026-12-14": {"start": "stay", "end": "open"}}. Without an entry nothing
+    # is assumed, see planning.itinerary.Itinerary.at_stay.
+    day_ends = models.JSONField(default=dict, blank=True)
 
     class Meta:
         ordering = ["-created_at"]

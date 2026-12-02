@@ -1,10 +1,15 @@
-"""The ways of a day at the destination: accommodation -> first entry -> next
-entry -> … -> back to the accommodation.
+"""The ways of a day at the destination: from entry to entry, and from and to
+the accommodation where the user starts or ends the day there.
 
 A way is planned for every pair of neighbours in that chain that both have a
 place on the map and a time: the way arrives in time for the next entry, and
 the last one leaves when the last entry ends. The Journey Planner decides
 between walking and public transport (POST /local-route with mode "auto").
+
+Nothing is assumed about the ends of a day: the way from the accommodation to
+the first entry and the way back after the last one are planned only if the
+user said so (`Itinerary.at_stay`), or on the day of the arrival and the day
+of the flight home, where the accommodation is the fixed point anyway.
 
 Entries without a time or without a place are left out of the chain; the
 answer says so (`texts.day_ways`). If a way would have to start before the
@@ -92,15 +97,17 @@ def jobs(itinerary: Itinerary, date: str) -> list[dict]:
     if not stops:
         return []
     home = stay_point(itinerary)
+    from_home = home if itinerary.at_stay(date, "start") else None
+    to_home = home if itinerary.at_stay(date, "end") else None
 
     def moment(clock: str) -> str:
         return f"{date}T{clock}:00{offset}"
 
     wanted = []
     index, first, point = stops[0]
-    if home:
+    if from_home:
         wanted.append({
-            "origin": home, "destination": point, "arrive_by": moment(first["start"]),
+            "origin": from_home, "destination": point, "arrive_by": moment(first["start"]),
             "position": index, "free_from": None,
         })
     for (_, before, start), (index, after, end) in zip(stops, stops[1:]):
@@ -109,12 +116,29 @@ def jobs(itinerary: Itinerary, date: str) -> list[dict]:
             "position": index, "free_from": before.get("end") or before["start"],
         })
     _, last, point = stops[-1]
-    if home:
+    if to_home:
         wanted.append({
-            "origin": point, "destination": home, "depart_after": moment(last.get("end") or last["start"]),
+            "origin": point, "destination": to_home, "depart_after": moment(last.get("end") or last["start"]),
             "position": None, "free_from": None,
         })
     return [job for job in wanted if _metres(job["origin"], job["destination"]) > SAME_PLACE_METRES]
+
+
+def next_door(itinerary: Itinerary, date: str) -> list[str]:
+    """The entries the day starts or ends with that lie next to the accommodation.
+
+    No way is planned between them and the accommodation; the answer says so.
+    """
+    stops, _ = chain(itinerary, date)
+    home = stay_point(itinerary)
+    if not stops or home is None:
+        return []
+    names = []
+    for end, (_, item, point) in (("start", stops[0]), ("end", stops[-1])):
+        near = _metres(home, point) <= SAME_PLACE_METRES
+        if near and itinerary.at_stay(date, end) and item["title"] not in names:
+            names.append(item["title"])
+    return names
 
 
 def plan(itinerary: Itinerary, date: str, planner) -> bool:

@@ -60,10 +60,16 @@ class TripPlanner(DayPlanner):
         return sorted(asked, key=lambda way: way["arrive_by"] or way["depart_after"])
 
 
+STAY_DAYS = [f"2027-05-{day}" for day in range(20, 28)]
+
+
 class Conversation(TestCase):
     """A round trip from 20.05. to 27.05.2027 with the first connection chosen."""
 
     with_hotel = True
+    #: The user has said for every day that it starts and ends at the accommodation,
+    #: so the ways from and to it are planned. False: nothing is said, as in a new trip.
+    days_at_hotel = True
 
     def setUp(self):
         self.client = APIClient()
@@ -82,6 +88,9 @@ class Conversation(TestCase):
         if self.with_hotel:
             self.say(HOME)
             self.say(HOTEL)
+        if self.days_at_hotel:
+            self.session.day_ends = {date: {"start": "stay", "end": "stay"} for date in STAY_DAYS}
+            self.session.save(update_fields=["day_ends"])
 
     def post(self, text=None, **fields):
         body = {"text": text} if text else {}
@@ -188,7 +197,11 @@ class DayWayConversationTests(Conversation):
         self.planner.spots["Hotelbar"] = [dict(LISBON, source="dummy")]
         reply = self.say("Am 22.05.2027 habe ich von 20 bis 21 Uhr ein Treffen in der Hotelbar")
         self.assertIn("Eingetragen: Samstag, 22.05., 20:00–21:00 Uhr · Treffen (Hotelbar)", reply["content"])
-        self.assertNotIn("Wege am", reply["content"])
+        # The answer says why there is no way, instead of leaving a gap.
+        self.assertIn(
+            "Wege am Samstag, 22.05.: keiner nötig\n   Ohne Weg: „Treffen“ liegt direkt bei deiner Unterkunft.",
+            reply["content"],
+        )
         self.assertEqual(self.planner.short_ways(), [])
         self.assertEqual(self.ways("2027-05-22"), [])
 
@@ -323,11 +336,16 @@ class WarningWithoutAddressesTests(Conversation):
 class ChainTests(SimpleTestCase):
     """agent/day_ways.py on an itinerary in memory."""
 
-    def itinerary(self, *, hotel=True) -> Itinerary:
+    def itinerary(self, *, hotel=True, at_hotel=True) -> Itinerary:
         itinerary = Itinerary()
         itinerary.choose_main(example("response_round_trip.json")["journeys"][0])
         if hotel:
             itinerary.set_place("accommodation", "Rua Augusta 10", dict(LISBON, source="dummy"))
+        if at_hotel:
+            # The user said that these days start and end at the accommodation.
+            for date in ("2027-05-22", "2027-05-23"):
+                for end in ("start", "end"):
+                    itinerary.set_day_end(date, end, "stay")
         return itinerary
 
     def item(self, title, start, end, latitude, date="2027-05-22"):

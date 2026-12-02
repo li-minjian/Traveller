@@ -8,7 +8,7 @@ from django.shortcuts import get_object_or_404
 from rest_framework import generics, serializers, status
 from rest_framework.response import Response
 
-from agent import door_to_door, places
+from agent import day_plan, door_to_door, places
 from agent.main_agent import handle_message
 from agent.planner_client import PlannerClient
 from config.exceptions import ServiceUnavailable
@@ -98,6 +98,14 @@ class ItineraryView(generics.GenericAPIView):
         return Response(door_to_door.describe(load_itinerary(session), load_trip_state(session)))
 
 
+_PLAN_CLICKS = {
+    "day_ends": 'Must be {"date": "YYYY-MM-DD", "start": "stay" | "open", "end": "stay" | "open"} '
+                "with at least one of start and end, and nothing else in the same request.",
+    "entry": 'Must be {"date": "YYYY-MM-DD", "title": "…", "start": "HH:MM"} (optionally "end") '
+             'or {"date", "title", "remove": true}, and nothing else in the same request.',
+}
+
+
 def latest_journeys(session) -> list[dict]:
     """The connections the user can pick from: those of the last search."""
     message = (
@@ -167,6 +175,20 @@ class MessageListCreateView(generics.ListAPIView):
             raise serializers.ValidationError(
                 {"fields": {"way_choices": ["Must map ways to \"option:<number>\" or \"mode:<name>\"."]}}
             )
+        # Clicks in the plan: where a day starts and ends, a time for an entry, an entry to remove.
+        plan_click = None
+        for name, read in (("day_ends", day_plan.end_answers), ("entry", day_plan.entry_answers)):
+            value = fields.pop(name, None)
+            if value is None:
+                continue
+            answers = read(value)
+            if answers is None or plan_click is not None:
+                raise serializers.ValidationError({"fields": {name: [_PLAN_CLICKS[name]]}})
+            plan_click = answers
+        if plan_click is not None and text:
+            raise serializers.ValidationError(
+                {"fields": {"text": ["A click in the plan is sent without a text."]}}
+            )
         # The day the user has open in the plan: a message without a day is about it.
         focus = fields.pop("selected_day", None)
         if focus is not None:
@@ -208,6 +230,7 @@ class MessageListCreateView(generics.ListAPIView):
                 picked_place=picked,
                 focus_date=focus,
                 way_choices=clicked,
+                clicked=plan_click,
             )
         except LLMError as error:
             # Nothing is saved; the client can send the same message again.
@@ -217,9 +240,15 @@ class MessageListCreateView(generics.ListAPIView):
         save_trip_state(session, state)
         save_itinerary(session, itinerary)
         user_message = None
-        if text:
+        # A click in the plan or on a way appears in the chat as what it says in words.
+        said = (
+            text
+            or (day_plan.click_text(plan_click) if plan_click else "")
+            or door_to_door.click_text(clicked)
+        )
+        if said:
             user_message = Message.objects.create(
-                session=session, role=Message.Role.USER, content=text
+                session=session, role=Message.Role.USER, content=said
             )
         reply = Message.objects.create(
             session=session,

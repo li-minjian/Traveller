@@ -107,6 +107,7 @@ def handle_message(
     picked_place: str | None = None,
     focus_date: str | None = None,
     way_choices: dict | None = None,
+    clicked: dict | None = None,
     toolbox=None,
 ) -> Turn:
     """Process one user message. `state` is changed in place; saving is the caller's job.
@@ -124,6 +125,8 @@ def handle_message(
     agent offered (`suggestions_fresh`: with its latest reply), `picked_place`
     the ID of a place of that list the user clicked. `focus_date` is the day
     the user has open in the plan; a message that names no day is about it.
+    `clicked` is what the user did in the plan instead of writing it: day-plan
+    answers as `day_plan.end_answers` or `day_plan.entry_answers` return them.
     """
     today = today or datetime.date.today()
     before = previous_state if previous_state is not None else state.to_dict()
@@ -163,6 +166,10 @@ def handle_message(
         )
     # Ways the user clicked in the chat count like "Variante 2" or "Taxi" said in words.
     reading.extras.update(door_to_door.way_answers(way_choices))
+    # So do clicks in the plan: a time for an entry, where a day starts and ends.
+    reading.extras.update(clicked or {})
+    # A click reaches the LLM as the sentence the chat shows for it.
+    said = text or (day_plan.click_text(clicked) if clicked else "") or door_to_door.click_text(way_choices)
     after = state.to_dict()
     changed = after != before
     if itinerary is not None:
@@ -173,6 +180,7 @@ def handle_message(
                 if role == ACCOMMODATION:
                     # Another destination: the plans for the days there are gone too.
                     itinerary.items.clear()
+                    itinerary.day_ends.clear()
     if form_changes:
         # Tell the reply step what the user set in the form, so it confirms it.
         form_note = (
@@ -185,7 +193,7 @@ def handle_message(
     def reply(task: str, facts: dict, draft: str) -> str:
         """Let the LLM write the reply from facts; `draft` is the answer without an LLM."""
         instruction = prompts.reply_instruction(
-            task=task, facts=facts, user_text=text, note=reading.note, rejected=reading.rejected
+            task=task, facts=facts, user_text=said, note=reading.note, rejected=reading.rejected
         )
         if reading.rejected:
             draft = texts.rejected(list(reading.rejected)) + draft
@@ -277,10 +285,14 @@ def handle_message(
             """What the code shows for this turn: door to door first, then the days and their ways."""
             found = [*(step.details if step is not None else []), *(days.details if days is not None else [])]
             for date in sorted(days.dates if days is not None else []):
-                _, left_out = day_ways.chain(itinerary, date)
+                stops, left_out = day_ways.chain(itinerary, date)
                 ways = texts.day_ways(
                     date, itinerary.day_ways.get(date, []), left_out,
                     stay_known=ACCOMMODATION in itinerary.places,
+                    open_start=not itinerary.at_stay(date, "start"),
+                    open_end=not itinerary.at_stay(date, "end"),
+                    timed=len(stops),
+                    next_door=day_ways.next_door(itinerary, date),
                 )
                 if ways and itinerary.day_items(date):
                     found.append(ways)
@@ -293,7 +305,7 @@ def handle_message(
                 if part is not None:
                     reading.rejected.update(part.problems)
             led = _led_by_llm(
-                llm=llm, toolbox=toolbox, state=state, itinerary=itinerary, history=history, text=text,
+                llm=llm, toolbox=toolbox, state=state, itinerary=itinerary, history=history, text=said,
                 suggestions=suggestions, step=step, days=days, blocks=blocks(), rejected=reading.rejected,
                 tab_day=tab_day, talked=talked, asked_before=asked_topic,
             )

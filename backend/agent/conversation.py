@@ -46,12 +46,12 @@ SEARCH_KEYS = ("suggest_kind", "suggest_near", "suggest_cuisine", "stay_type")
 #: What the closing question can be about, and the field a bare answer then belongs to.
 ASK_FIELDS = {
     "accommodation": "accommodation_address", "home": "home_address", "time": "plan_time",
-    "day": "plan_date", "pick": "picked_place",
+    "day": "plan_date", "pick": "picked_place", "day_ends": "day_start",
 }
 #: The headings of the parts of a trip. A question about what is shown right
 #: above it (which of these places, at what time) needs none.
 HEADINGS = {"accommodation": "Unterkunft", "home": "Anreise", "day": "Deine Tage"}
-TOPICS = ("accommodation", "home", "airport_ways", "day_plans", "sights", "restaurants")
+TOPICS = ("accommodation", "home", "airport_ways", "day_plans", "sights", "restaurants", "day_ends", "entry_times")
 #: How many places one list shows.
 LIST_LENGTH = 6
 #: Coordinates of a search must lie this close to a point the code knows.
@@ -152,6 +152,9 @@ def situation(
                     for item in itinerary.day_items(iso)
                 ],
             }
+            if any(item.get("start") for item in itinerary.day_items(iso)):
+                entry["starts_at_accommodation"] = itinerary.at_stay(iso, "start")
+                entry["ends_at_accommodation"] = itinerary.at_stay(iso, "end")
             if main and iso == first:
                 entry["note"] = f"arrival day, the flight lands at {main['arrival'][11:16]}"
             if back and iso == last:
@@ -168,8 +171,22 @@ def situation(
             "what": "Where the user stays is not known. Ask whether they already have a place and offer to search for one.",
         })
     untimed = [f"{item['title']} ({item['date']})" for item in itinerary.items if not item.get("start")]
-    if untimed:
-        open_points.append({"topic": "time", "what": "Entries without a time, so no way can be planned: " + "; ".join(untimed)})
+    if untimed and notes.get("entry_times") != "declined":
+        open_points.append({
+            "topic": "time", "optional": True,
+            "what": "Open ideas without a time (shown apart from the timeline, no way is planned for them): "
+                    + "; ".join(untimed) + ". Offer to set a time; do not insist.",
+        })
+    loose = [
+        day["date"] for day in days
+        if "starts_at_accommodation" in day and not (day["starts_at_accommodation"] and day["ends_at_accommodation"])
+    ]
+    if stay and loose and notes.get("day_ends") != "declined":
+        open_points.append({
+            "topic": "day_ends", "optional": True,
+            "what": "On " + ", ".join(loose) + " it is not known whether the user starts at the accommodation "
+                    "and goes back there afterwards, so those ways are not planned. Ask once; do not insist.",
+        })
     empty = [day["date"] for day in days if not day["entries"]]
     if empty and notes.get("day_plans") != "declined":
         open_points.append({
