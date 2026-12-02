@@ -3,6 +3,7 @@
 import datetime
 import json
 import unittest
+from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
 
@@ -133,6 +134,19 @@ class StackSmokeTest(unittest.TestCase):
         api(messages, 201, {"text": "Nummer 1 um 19 Uhr", "fields": focus})
         trip = api(itinerary, 200)
         self.assertEqual([item["kind"] for item in trip["items"]], ["appointment", "restaurant"])
+        # Nothing is assumed about how the day starts and ends: only the way
+        # between the two entries is planned.
+        self.assertEqual(trip["day_ends"][day], {"start": "open", "end": "open"})
+        self.assertEqual([way["position"] for way in trip["day_ways"][day]], [1])
+        # A click in the plan says it; it appears in the chat as a sentence of the user.
+        turn = api(messages, 201, {"fields": {"day_ends": {"date": day, "start": "stay"}}})
+        self.assertIn("starte ich an der Unterkunft", turn["user_message"]["content"])
+        self.assertIn("Tagesablauf am", turn["reply"]["content"])
+        trip = api(itinerary, 200)
+        self.assertEqual(trip["day_ends"][day], {"start": "stay", "end": "open"})
+        self.assertEqual([way["position"] for way in trip["day_ways"][day]], [0, 1])
+        api(messages, 201, {"fields": {"day_ends": {"date": day, "end": "stay"}}})
+        trip = api(itinerary, 200)
         ways = trip["day_ways"][day]
         # Accommodation -> conference -> restaurant -> accommodation.
         self.assertEqual([way["position"] for way in ways], [0, 1, None])
@@ -149,6 +163,28 @@ class StackSmokeTest(unittest.TestCase):
         trip = api(itinerary, 200)
         self.assertEqual([item["kind"] for item in trip["items"]], ["appointment"])
         self.assertEqual(len(trip["day_ways"][day]), 2)
+
+        # An entry without a time is an open idea: no way, until a click gives it a time.
+        turn = api(messages, 201, {"text": "Welche Sehenswürdigkeiten gibt es?", "fields": focus})
+        sight = turn["reply"]["suggestions"]["places"][0]
+        api(messages, 201, {"fields": {"picked_place": sight["id"], **focus}})
+        trip = api(itinerary, 200)
+        idea = trip["items"][-1]
+        self.assertEqual((idea["title"], idea["start"]), (sight["name"], None))
+        self.assertEqual(len(trip["day_ways"][day]), 2)
+        # A click comes without a text: both together are refused.
+        with self.assertRaises(HTTPError) as refused:
+            api(messages, 201, {"text": "um 8", "fields": {"entry": {"date": day, "title": sight["name"], "start": "08:00"}}})
+        self.assertEqual(refused.exception.code, 400)
+        refused.exception.close()
+        turn = api(messages, 201, {"fields": {"entry": {"date": day, "title": sight["name"], "start": "08:00"}}})
+        self.assertIn("08:00", turn["user_message"]["content"])
+        self.assertIn("Eingetragen:", turn["reply"]["content"])
+        trip = api(itinerary, 200)
+        self.assertEqual([item["start"] for item in trip["items"]], ["08:00", "10:00"])
+        self.assertEqual(len(trip["day_ways"][day]), 3)
+        api(messages, 201, {"fields": {"entry": {"date": day, "title": sight["name"], "remove": True}}})
+        self.assertEqual([item["kind"] for item in api(itinerary, 200)["items"]], ["appointment"])
         api(messages, 201, {"text": "Mach den Tag wieder leer", "fields": focus})
         trip = api(itinerary, 200)
         self.assertEqual((trip["items"], trip["day_ways"]), ([], {}))
@@ -172,11 +208,16 @@ class StackSmokeTest(unittest.TestCase):
         self.assertIn("mode:taxi", [option["key"] for option in choice["options"]])
 
         turn = api(messages, 201, {"fields": {"way_choices": {"access": "mode:taxi"}}})
-        self.assertIsNone(turn["user_message"])
+        # The click is in the chat as a sentence of the user.
+        self.assertEqual(turn["user_message"]["content"], "Zum Flughafen nehme ich ein Taxi.")
         self.assertIn("Weg zum Flughafen (Taxi)", turn["reply"]["content"])
         trip = api(f"planning-sessions/{session['id']}/itinerary/", 200)
         self.assertEqual(trip["routes"][0]["mode"], "taxi")
         self.assertEqual(trip["modes"]["access"], "taxi")
+        # The plan carries the same question with the answer that is planned now.
+        (asked,) = trip["way_choices"]
+        self.assertEqual(asked["kind"], "access")
+        self.assertEqual([option["key"] for option in asked["options"] if option["chosen"]], ["mode:taxi"])
 
     def test_the_tool_server_answers_the_backend(self):
         """The MCP server, asked with the client the Main-Agent uses when the LLM leads."""
