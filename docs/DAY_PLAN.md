@@ -59,12 +59,21 @@ Warum keine Preise: Die Hotel-Schnittstelle von Travelpayouts (Hotellook) wurde 
 
 ## Wege am Tag
 
-Für jeden Tag bildet der Code eine Kette: **Unterkunft → Einträge in der Reihenfolge der Uhrzeit → Unterkunft** ([`backend/agent/day_ways.py`](../backend/agent/day_ways.py)).
+Für jeden Tag bildet der Code eine Kette aus den **Einträgen in der Reihenfolge der Uhrzeit** ([`backend/agent/day_ways.py`](../backend/agent/day_ways.py)). Die Unterkunft steht nur dann am Anfang oder am Ende der Kette, wenn der Nutzer das gesagt oder angeklickt hat:
+
+| | Anfang des Tags | Ende des Tags |
+| --- | --- | --- |
+| Ankunftstag | Unterkunft (dort kommt der Weg vom Flughafen an) | offen |
+| Tage dazwischen | offen | offen |
+| Tag des Rückflugs | offen | Unterkunft (dort startet der Weg zum Flughafen) |
+
+„Offen“ heißt: Es wird kein Weg von oder zur Unterkunft geplant, und der Plan zeigt einen Hinweis. Der Nutzer legt es fest mit „Ich gehe vom Hotel aus hin“, „Danach zurück ins Hotel“ oder per Klick (`fields.day_ends`); mit „Am 15. starte ich doch woanders“ nimmt er es zurück. Gespeichert wird es je Tag in `PlanningSession.day_ends`.
 
 - Ein Weg kommt pünktlich zum nächsten Eintrag an. Der letzte Weg startet, wenn der letzte Eintrag endet.
 - Der Journey Planner entscheidet zwischen **zu Fuß** und **Nahverkehr** (`POST /local-route` mit `mode: "auto"`): Bis 20 Minuten wird gelaufen. Bei längeren Strecken gewinnt der Nahverkehr nur, wenn er mehr als 5 Minuten spart.
 - Einträge **ohne Uhrzeit oder ohne Ort** stehen nicht in der Kette. Die Antwort nennt sie.
 - Ohne bekannte Unterkunft gibt es nur die Wege zwischen den Einträgen.
+- Liegt ein Eintrag höchstens 60 m von der Unterkunft entfernt, gibt es dorthin keinen Weg. Die Antwort sagt das: „Ohne Weg: ‚Desi Massala‘ liegt direkt bei deiner Unterkunft.“
 - Müsste ein Weg starten, bevor der Eintrag davor endet, wird er trotzdem geplant und mit **Achtung** markiert. Der User entscheidet, was weicht.
 - Die Wege werden neu geplant, wenn sich die Einträge des Tages oder die Unterkunft ändern. Antwortet der Planner nicht, wird es mit der nächsten Nachricht erneut versucht.
 - Wege zu Fuß kosten nichts; für Bus und Bahn gibt es keine Preise.
@@ -75,7 +84,7 @@ Zwei Schutzregeln:
 
 ## Ändern über den Chat
 
-Im Plan gibt es keine Knöpfe zum Löschen oder Verschieben. Der User schreibt, was sich ändern soll.
+Einträge mit Uhrzeit ändert der User über den Chat. Knöpfe gibt es im Plan nur für offene Ideen (Uhrzeit setzen, entfernen) und für die Hinweise, siehe [Oberfläche](#oberfläche).
 
 | Nachricht | Wirkung |
 | --- | --- |
@@ -95,6 +104,8 @@ Wird ein Ort ohne Uhrzeit übernommen, fragt der Agent: „Um wie viel Uhr möch
 - **Mehrere Einträge ohne Uhrzeit:** Die Antwort gilt dem Eintrag, nach dem gefragt wurde. Danach fragt der Agent nach dem nächsten.
 - **Eine Uhrzeit ohne offene Frage** wird nicht gespeichert. Der Agent sagt das und fragt, wofür sie gedacht ist.
 - **Keine falschen Bestätigungen:** Das LLM darf nur bestätigen, was der Code als erledigt meldet. Hat eine Nachricht nichts geändert, steht das ausdrücklich in seiner Anweisung.
+
+- **Keine Antwort ist auch in Ordnung.** „Weiß ich noch nicht“ oder eine Nachricht zu etwas anderem: Der Eintrag bleibt als **offene Idee** am Tag stehen. Die Uhrzeit lässt sich später im Plan wählen oder im Chat sagen.
 
 Tests: `backend/agent/test_day_time.py`. Jeder Test spielt Frage und Antwort.
 
@@ -170,11 +181,16 @@ Regeln gegen Verwechslungen:
 - **`POST …/messages/`**
   - `fields.picked_place`: ID eines Orts aus der letzten Liste; unbekannte ID → `400`.
   - `fields.selected_day`: der im Plan geöffnete Tag, `YYYY-MM-DD`; kein Datum → `400`. Kein Feld des Reise-States.
+  - `fields.day_ends`: `{"date": "2026-12-15", "start": "stay"}` oder `"end"`, Werte `stay` (Unterkunft) und `open`. Legt fest, wo der Tag beginnt oder endet.
+  - `fields.entry`: `{"date", "title", "start": "10:00", "end"?}` setzt die Uhrzeit eines Eintrags; `{"date", "title", "remove": true}` entfernt ihn.
+  - `day_ends` und `entry` sind **Klicks**: je Nachricht nur einer, ohne Text (sonst `400`). Das Backend speichert dazu eine Nachricht des Nutzers in Worten, zum Beispiel „Am Dienstag, 15.12. starte ich an der Unterkunft.“
   - Die Antwort (`reply`) hat das Feld `suggestions` (sonst `null`).
   - Führt das LLM das Gespräch, sucht es selbst über Werkzeuge; die Liste kann dann ohne Tag kommen (`date: null`) und nennt Suchradius und Fortsetzung. Siehe [CONVERSATION.md](CONVERSATION.md).
 - **`GET …/itinerary/`**
   - `items`: die Tageseinträge nach Tag und Uhrzeit.
   - `day_ways`: `{"2026-12-14": [Weg, …]}`; Tage ohne Wege fehlen.
+  - `day_ends`: `{"2026-12-15": {"start": "open", "end": "stay"}}` für jeden Tag mit Einträgen: was für den Tag gerade gilt.
+  - `way_choices`: alle Wege zum und vom Flughafen, für die es mehr als eine Möglichkeit gibt, mit dem aktuellen Stand (`chosen`). Aufbau wie `reply.choices`, siehe [CONVERSATION.md](CONVERSATION.md#wege-als-fragen-zum-anklicken).
   - `places.accommodation.info`: siehe oben.
   - `routes` und `options` kennen zusätzlich `return_access` und `return_egress`, siehe [DOOR_TO_DOOR.md](DOOR_TO_DOOR.md#rückreise).
 - **Journey Planner, intern**
@@ -196,7 +212,15 @@ Ob das Suchen von Orten auf Dauer über den Planner laufen soll, ist offen. Fach
 
 - **Chat:** Listen erscheinen als Karten. Bei Unterkünften: Art, Sterne, Entfernung, Adresse, Telefon, Website, **Check prices**, Knopf **Stay here**. Änderungen am Tag erscheinen als Blöcke „Eingetragen“, „Verschoben“, „Gestrichen“ und „Wege am …“; Warnungen mit Warnzeichen.
 - **Plan:** Im Zeitstrahl stehen Wege (gelb) zwischen den Einträgen: Sehenswürdigkeit türkis, Restaurant orange, eigener Termin grau. Ein Weg mit Zeitkonflikt hat einen Warnhinweis. Die gewählte Unterkunft zeigt Sterne, Adresse und Links.
-- **Karte:** zeigt den gewählten Tag mit den Linien der Wege. Fußwege sind gepunktet.
+- **Hinweise im Zeitstrahl:** Was noch fehlt, steht als blauer Punkt mit Info-Zeichen an der Stelle, an die es gehört, mit Knöpfen für die Antwort:
+  - über dem Flug: „The way to the airport is not planned yet“ mit **Enter my address** (setzt den Cursor ins Eingabefeld),
+  - nach dem Flug: „Where you stay is still open“ mit **Enter my address** und **Suggest places to stay**,
+  - an einem leeren Tag: „Nothing planned for this day yet“ mit **Suggest sights** und **Suggest restaurants**,
+  - vor dem ersten Eintrag: „How you get to … is open“ mit **From my accommodation** und **Somewhere else**,
+  - nach dem letzten Eintrag: „What comes after … is open“ mit **Back to my accommodation** und **Restaurants nearby**.
+  - Ein Eintrag mit Uhrzeit, aber ohne bekannten Ort, trägt die Warnung, dass kein Weg zu ihm geplant ist.
+- **Offene Ideen:** Einträge ohne Uhrzeit stehen nicht im Zeitstrahl, sondern darunter als Karten („Open ideas for this day“), mit Buchstaben A, B, … in Blau. Jede Karte hat ein Feld für die Uhrzeit, **Add to the day** und einen Knopf zum Entfernen. Der Klick geht als `fields.entry` an den Agenten, steht als Satz im Chat, und der Agent plant die Wege des Tags neu.
+- **Karte:** zeigt den gewählten Tag mit den Linien der Wege. Fußwege sind gepunktet. Offene Ideen haben blaue Stecknadeln mit ihrem Buchstaben, ohne Linie.
 
 ## Einstellungen
 
@@ -247,6 +271,7 @@ cd domain-services/services/places-service && python3 -m unittest
 - **Nur die nächsten 50 Orte** je Anfrage: ein Umkreis, kein Überblick über die ganze Stadt.
 - **Eine Auswahl je Nachricht:** „Nummer 1 um 10 Uhr und Nummer 3 um 14 Uhr“ übernimmt nur einen Ort.
 - **Wege am Tag nur zu Fuß oder mit Nahverkehr.** Ein Taxi lässt sich dafür nicht wählen.
+- **Ein Eintrag nach dem Rückflug** bekommt am Tag des Rückflugs trotzdem den Weg zur Unterkunft; er trägt eine Warnung.
 - **Öffnungszeiten werden nicht geprüft.** Sie stehen am Ort, aber der Agent warnt nicht, wenn ein Museum an dem Tag geschlossen ist.
 - **Antwortzeit:** Eine Nachricht braucht mit echtem LLM und echten Daten etwa 8 bis 15 Sekunden.
 

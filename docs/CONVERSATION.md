@@ -85,7 +85,7 @@ Das Backend spricht MCP mit einem kleinen eigenen Client (`backend/agent/toolbox
 
 ## Wege als Fragen zum Anklicken
 
-Plant der Agent einen Weg, schickt er die Möglichkeiten zusätzlich als Daten mit (`reply.choices`). Die Oberfläche zeigt sie als Fragefenster: eine Frage nach der anderen, der geplante Weg ist vorgewählt.
+Plant der Agent einen Weg, schickt er die Möglichkeiten zusätzlich als Daten mit (`reply.choices`). Dieselben Fragen stehen mit dem aktuellen Stand im Reiseplan (`itinerary.way_choices`). Die Oberfläche zeigt sie als **angeheftete Frage** über dem Eingabefeld: eine Frage nach der anderen, der geplante Weg ist vorgewählt.
 
 ```json
 "choices": [{
@@ -100,6 +100,29 @@ Plant der Agent einen Weg, schickt er die Möglichkeiten zusätzlich als Daten m
 ```
 
 Ein Klick geht als `fields.way_choices` zurück, zum Beispiel `{"access": "mode:taxi", "return_egress": "option:2"}`, und zählt wie „Taxi“ oder „Variante 2“ in Worten. Die Antwort bestätigt, was jetzt geplant ist. Ungültige Angaben lehnt das Backend als Ganzes mit 400 ab.
+
+### Die Frage geht nicht verloren
+
+- **Angeheftet statt im Verlauf.** Die Frage hängt über dem Eingabefeld und bleibt dort, auch wenn der Nutzer etwas anderes schreibt. Beim Schreiben klappt sie zu einer Zeile zusammen („2 open questions“).
+- **Nichts wartet auf die Antwort.** Der geplante Weg gilt, solange niemand etwas anderes wählt. Der Agent macht mit dem Gespräch weiter.
+- **Antworten:** eine Möglichkeit wählen und „Use this way“, oder „Keep as planned“. Beides erledigt die Frage.
+- **Schließen mit dem X:** alle offenen Fragen sind weg, der Plan bleibt, wie er ist. An der Nachricht im Chat steht dann „The plan stays as it is.“ mit dem Knopf **Ask again**; am Weg im Plan gibt es **Other ways**.
+- **Merken:** Welche Frage erledigt ist, merkt sich der Browser je Sitzung (`localStorage`, Schlüssel `traveller.questions.<Sitzung>`). Ändern sich die Möglichkeiten eines Wegs (andere Adresse, anderer Flug), ist es eine neue Frage und sie erscheint wieder.
+
+### Klicks stehen als Satz im Chat
+
+Jeder Klick, der den Plan ändert, wird als Nachricht des Nutzers gespeichert, in Worten: „Zum Flughafen nehme ich ein Taxi.“, „Am Dienstag, 15.12. starte ich an der Unterkunft.“, „‚Castelo de São Jorge‘ am Dienstag, 15.12. um 10:00 Uhr.“ So liest sich der Verlauf später wie ein Gespräch, und das LLM sieht im nächsten Zug, was geklickt wurde. Den Satz schreibt der Code (`door_to_door.click_text`, `day_plan.click_text`).
+
+## Wo ein Tag beginnt und endet
+
+Der Agent nimmt nicht mehr an, dass ein Tag an der Unterkunft beginnt und dort endet. Solange der Nutzer nichts dazu sagt, gibt es nur die Wege **zwischen** den Einträgen.
+
+- Der Plan zeigt dafür zwei Hinweise am Tag: „How you get to … is open“ und „What comes after … is open“.
+- Das LLM bekommt den Tag als offenen Punkt (`day_ends`) und darf **einmal** fragen, ob der Nutzer an der Unterkunft startet und danach dorthin zurückgeht.
+- Antworten im Chat: „Ich gehe vom Hotel aus hin“, „Danach gehe ich zurück ins Hotel“, „Am 15. starte ich doch woanders“. Oder ein Klick auf den Hinweis im Plan.
+- Ausnahme: Am Ankunftstag beginnt der Tag an der Unterkunft, am Tag des Rückflugs endet er dort. Das folgt aus den Wegen vom und zum Flughafen.
+
+Mehr dazu in [DAY_PLAN.md](DAY_PLAN.md#wege-am-tag).
 
 ## Zu Fuß statt Taxi
 
@@ -134,7 +157,9 @@ Ein Klick geht als `fields.way_choices` zurück, zum Beispiel `{"access": "mode:
 | `backend/agent/door_to_door.py` | `choices_for`, `way_answers`, Verkehrsart `walk` |
 | `backend/llm/base.py`, `gemini.py`, `fake.py` | `run_tools`, Funktionsaufrufe |
 | `mcp-server/` | die beiden Werkzeuge |
-| `frontend/src/features/chat/WayChoices.tsx` | Fragefenster |
+| `backend/agent/day_plan.py` | Klicks im Plan (`day_ends`, `entry`), `click_text` |
+| `frontend/src/features/chat/WayChoices.tsx` | angeheftete Frage |
+| `frontend/src/features/chat/route.ts` | Hinweise im Zeitstrahl (`addHints`), offene Ideen |
 | `frontend/src/features/chat/messageBlocks.ts` | Überschriften, Text ohne Wegliste |
 
 ## Tests
@@ -142,11 +167,13 @@ Ein Klick geht als `fields.way_choices` zurück, zum Beispiel `{"access": "mode:
 | Was | Wo |
 | --- | --- |
 | Geführtes Gespräch, Rückfall, MCP-Client, Werkzeugschleife | `backend/agent/test_conversation.py` |
-| Wege per Klick, Fußweg | `backend/agent/test_way_choices.py` |
+| Wege per Klick, Fußweg, Klick als Satz im Chat | `backend/agent/test_way_choices.py` |
+| Anfang und Ende eines Tags, Klicks im Plan | `backend/agent/test_day_ends.py` |
 | Nachfrage nach der Uhrzeit | `backend/agent/test_day_time.py` |
 | Werkzeuge | `mcp-server/tests/test_tools.py` |
 | Suche fortsetzen | `domain-services/services/places-service/tests/test_search.py` |
-| Fragefenster, Überschriften | `frontend/tests/wayChoices.test.tsx` |
+| Angeheftete Frage: wählen, zuklappen, schließen | `frontend/tests/wayChoices.test.tsx` |
+| Ignorierte Frage, offene Ideen, Hinweise, Klicks im Plan | `frontend/tests/chat.test.tsx`, `frontend/tests/route.hints.test.ts` |
 | Durchstich im ganzen Stack | `ci/stack-smoke.py` |
 
 Die automatischen Tests laufen ohne echtes LLM. Mit dem echten Modell wurden ganze Gespräche von Hand durchgespielt; das ersetzt keine Tests, weil das Modell jedes Mal etwas anders antwortet.
@@ -157,6 +184,7 @@ Die automatischen Tests laufen ohne echtes LLM. Mit dem echten Modell wurden gan
 - **Eigene Modelle** (`openai-compatible`) können noch keine Werkzeuge: dort gelten die festen Fragen.
 - **Keine Preise, freien Zimmer oder Bewertungen** in den Daten. „Check prices“ öffnet nur eine Suche bei Booking.com.
 - **Wege am Tag** laufen von Eintrag zu Eintrag, auch wenn dazwischen viele Stunden liegen.
+- **Erledigte Fragen merkt sich nur der Browser.** In einem anderen Browser sind die Fragen wieder offen.
 - **Antwortzeit:** zwei LLM-Aufrufe und bis zu vier Werkzeugrunden, meist 8 bis 20 Sekunden.
 - **Der Suchbereich** lässt sich auf der Karte ansehen, aber noch nicht dort verschieben.
 - Das LLM hält sich nicht immer an jede Stilregel (zum Beispiel wertende Wörter). Zahlen und Zeiten sind davon nicht betroffen, weil der Code sie prüft.
