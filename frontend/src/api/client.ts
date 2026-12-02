@@ -321,8 +321,22 @@ export type ChatInput = {
     selected_day?: string;
     /** Answers clicked in the question window of the ways: `{access: "mode:taxi"}`. */
     way_choices?: Record<string, string>;
+    /**
+     * A click in the plan: this day starts at the accommodation, or ends there.
+     * Sent without a text; the backend writes the click into the chat in words.
+     */
+    day_ends?: { date: string; start?: DayEnd; end?: DayEnd };
+    /**
+     * A click in the plan on an entry of a day: give it a time, or remove it.
+     * Sent without a text, like `day_ends`.
+     */
+    entry?:
+      | { date: string; title: string; start: string; end?: string }
+      | { date: string; title: string; remove: true };
   };
 };
+/** "stay": at the accommodation. "open": nothing is said, so no way is planned. */
+export type DayEnd = 'stay' | 'open';
 
 /** Where the user starts or stays, as the address search found it. */
 export type TripPlace = {
@@ -432,6 +446,17 @@ export type TripItinerary = {
   items?: DayItem[];
   /** The ways between the entries of a day, per date (YYYY-MM-DD). */
   day_ways?: Record<string, DayWay[]>;
+  /**
+   * For every day with entries: whether it starts and ends at the
+   * accommodation. Nothing is assumed: "open" until the user says so (the day
+   * of arrival starts there, the day of the flight home ends there).
+   */
+  day_ends?: Record<string, { start: DayEnd; end: DayEnd }>;
+  /**
+   * Every way to or from an airport that has more than one answer, as it is
+   * planned right now. The chat pins these as questions.
+   */
+  way_choices?: WayChoice[];
   airport_buffer_minutes: number;
   /** Everything that has a price; `unpriced` names the routes without one. */
   total_price:

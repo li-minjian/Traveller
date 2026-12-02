@@ -39,11 +39,12 @@ export type Block =
 
 /**
  * Lines the backend starts with a fixed label: a place, a flight, a way, an
- * entry of a day that was added, moved or removed, and the ways of a day
- * ("Wege am Samstag, 22.05.: 3 Wege geplant", with one indented line per way).
+ * entry of a day that was added, moved or removed, the ways of a day
+ * ("Wege am Samstag, 22.05.: 3 Wege geplant", with one indented line per way),
+ * and where a day starts and ends ("Tagesablauf am Samstag, 22.05.: …").
  */
 const FACT =
-  /^(Start|Unterkunft|Flug|Rückflug|Eingetragen|Verschoben|Gestrichen|Weg zum Flughafen \([^)]*\)|Weg zur Unterkunft \([^)]*\)|Rückweg zum Flughafen \([^)]*\)|Rückweg nach Hause \([^)]*\)|Wege am [^:]{1,30}):\s+(.+)$/;
+  /^(Start|Unterkunft|Flug|Rückflug|Eingetragen|Verschoben|Gestrichen|Weg zum Flughafen \([^)]*\)|Weg zur Unterkunft \([^)]*\)|Rückweg zum Flughafen \([^)]*\)|Rückweg nach Hause \([^)]*\)|Wege am [^:]{1,30}|Tagesablauf am [^:]{1,30}):\s+(.+)$/;
 /** Lines that are advice, not data. */
 const TIP = /^(Ehrlich gesagt|Bestell das Taxi)/;
 /** A small heading the backend sets before the next topic. */

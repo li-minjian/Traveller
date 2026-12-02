@@ -143,7 +143,16 @@ describe('planning chat', () => {
     expect(costs.getAllByText(/189,00/).length).toBe(2);
     expect(steps.getByText('Flight BER → LIS')).toBeTruthy();
     expect(steps.getByText('Be at Flughafen Berlin Brandenburg')).toBeTruthy();
-    expect(steps.getByText(/tell the assistant where you start/)).toBeTruthy();
+    // What is missing stands above the flight as a hint, not as an entry with a number.
+    const hint = within(steps.getByText('The way to the airport is not planned yet').closest('li')!);
+    expect(hint.getByText(/Tell the assistant where you start/)).toBeTruthy();
+    expect(hint.getByLabelText('Not planned yet')).toBeTruthy();
+    const rows = steps.getByRole('list', { name: 'Day 1' }).children;
+    expect(rows[0].textContent).toContain('The way to the airport is not planned yet');
+    expect(rows[1].textContent).toContain('Flight to Aeroporto de Lisboa');
+    // Its button leads to the message input: only the user knows the address.
+    await user.click(hint.getByRole('button', { name: 'Enter my address' }));
+    expect(document.activeElement).toBe(screen.getByRole('textbox', { name: 'Message' }));
     expect(screen.getByRole('button', { name: 'Chosen' })).toBeTruthy();
     expect(screen.getByRole('region', { name: 'Trip route map' })).toBeTruthy();
 
@@ -153,7 +162,10 @@ describe('planning chat', () => {
     expect(steps.getByText('Home → Flughafen Berlin Brandenburg')).toBeTruthy();
     expect(costs.getByText('no fares yet')).toBeTruthy();
     expect(steps.getByText('from Florastraße 10')).toBeTruthy();
-    expect(steps.queryByText(/tell the assistant where you start/)).toBeNull();
+    expect(steps.queryByText('The way to the airport is not planned yet')).toBeNull();
+    // Where the user stays is still open: a hint after the flight, with two ways to answer.
+    const stay = within(steps.getByText('Where you stay is still open').closest('li')!);
+    expect(stay.getByRole('button', { name: 'Suggest places to stay' })).toBeTruthy();
   });
 
   it('offers the ways as a question to click and sends the answer', async () => {
@@ -165,17 +177,143 @@ describe('planning chat', () => {
     await screen.findByText('Flight chosen. Where do you start?');
     await send('Florastraße 10');
 
-    // The newest answer carries the question window, the planned way selected.
-    const question = within(await screen.findByRole('region', { name: 'Choose your ways' }));
+    // The question is pinned above the input, not a part of the answer; the planned way is selected.
+    const pinned = await screen.findByRole('region', { name: 'Open questions' });
+    expect(within(screen.getByRole('log')).queryByRole('radio')).toBeNull();
+    const question = within(pinned);
+    expect(question.getByText('Open question 1 of 1')).toBeTruthy();
     expect(question.getByText('Wie möchtest du zum Flughafen kommen?')).toBeTruthy();
     expect(question.getByRole<HTMLInputElement>('radio', { name: /S9/ }).checked).toBe(true);
+    // The answer in the chat says where the question is.
+    expect(within(screen.getByRole('log')).getByText(/The question is pinned below/)).toBeTruthy();
     await user.click(question.getByRole('radio', { name: /Taxi/ }));
-    await user.click(question.getByRole('button', { name: /Confirm/ }));
+    await user.click(question.getByRole('button', { name: /Use this way/ }));
 
-    // The click went out as `fields.way_choices`; the agent says back what is set now.
+    // The click went out as `fields.way_choices`: it is in the chat as a sentence
+    // of the user, and the agent says back what is set now.
     await screen.findByText('Changed: access → mode:taxi.');
-    // Only the newest answer can be answered by a click.
-    expect(screen.queryByRole('region', { name: 'Choose your ways' })).toBeNull();
+    expect(within(screen.getByRole('log')).getByText('Zum Flughafen nehme ich ein Taxi.')).toBeTruthy();
+    // The question is answered: nothing is pinned any more.
+    await waitFor(() => expect(screen.queryByRole('region', { name: 'Open questions' })).toBeNull());
+    // It can be asked again, from the answer in the chat or from the way in the plan.
+    await user.click(screen.getByRole('button', { name: 'Ask again' }));
+    const again = within(screen.getByRole('region', { name: 'Open questions' }));
+    expect(again.getByRole<HTMLInputElement>('radio', { name: /Taxi/ }).checked).toBe(true);
+    await user.click(again.getByRole('button', { name: /Keep as planned/ }));
+    expect(screen.queryByRole('region', { name: 'Open questions' })).toBeNull();
+    const plan = within(screen.getByRole('region', { name: 'Trip steps' }));
+    await user.click(plan.getByRole('button', { name: 'Other ways' }));
+    expect(screen.getByRole('region', { name: 'Open questions' })).toBeTruthy();
+  });
+
+  /** A chat with the flight chosen and the start address given: one question is pinned. */
+  async function withQuestion() {
+    const chat = await openChat();
+    await chat.send('Berlin to Lissabon');
+    await screen.findByText(/Did you mean Lissabon/);
+    await chat.send('yes');
+    await chat.user.click(await screen.findByRole('button', { name: 'Choose this connection' }));
+    await screen.findByText('Flight chosen. Where do you start?');
+    await chat.send('Florastraße 10');
+    await screen.findByRole('region', { name: 'Open questions' });
+    return chat;
+  }
+
+  it('keeps an ignored question pinned while the user writes about something else', async () => {
+    const { send, user } = await withQuestion();
+    // The user does not answer and writes on: the question stays, as one line.
+    await send('Hotel Avenida');
+    await screen.findByText('Your accommodation is noted.');
+    const pinned = screen.getByRole('region', { name: 'Open questions' });
+    expect(within(pinned).getByText('1 open question')).toBeTruthy();
+    expect(within(pinned).getByText('Wie möchtest du zum Flughafen kommen?')).toBeTruthy();
+    expect(within(pinned).queryByRole('radio')).toBeNull();
+    await send('Castelo de São Jorge');
+    await screen.findByText(/Noted as an open idea/);
+    expect(screen.getByRole('region', { name: 'Open questions' })).toBeTruthy();
+
+    // A click opens it again; it can still be answered.
+    await user.click(within(screen.getByRole('region', { name: 'Open questions' })).getByRole('button', { expanded: false }));
+    const question = within(screen.getByRole('region', { name: 'Open questions' }));
+    expect(question.getAllByRole('radio')).toHaveLength(2);
+    await user.click(question.getByRole('button', { name: 'Minimise the question' }));
+    expect(within(screen.getByRole('region', { name: 'Open questions' })).queryByRole('radio')).toBeNull();
+  });
+
+  it('closes the question with the X and remembers that after a reload', async () => {
+    const { user, view } = await withQuestion();
+    await user.click(
+      within(screen.getByRole('region', { name: 'Open questions' })).getByRole('button', {
+        name: 'Close without answering',
+      }),
+    );
+    expect(screen.queryByRole('region', { name: 'Open questions' })).toBeNull();
+    // Nothing was sent: the answer before it is still the newest message.
+    const messages = within(screen.getByRole('log'));
+    expect(messages.queryByText(/Changed:/)).toBeNull();
+    expect(messages.getByText(/The plan stays as it is/)).toBeTruthy();
+
+    view.unmount();
+    render(<ChatPage />);
+    await screen.findByText('The way to the airport is planned. Where do you stay?');
+    await screen.findByText('Home → Flughafen Berlin Brandenburg');
+    expect(screen.queryByRole('region', { name: 'Open questions' })).toBeNull();
+    // The way in the plan still offers its other answers.
+    await user.click(screen.getByRole('button', { name: 'Other ways' }));
+    expect(screen.getByRole('region', { name: 'Open questions' })).toBeTruthy();
+  });
+
+  it('shows an entry without a time as an open idea and plans it by a click on a time', async () => {
+    const { send, user } = await withQuestion();
+    await send('Hotel Avenida');
+    await screen.findByText('Your accommodation is noted.');
+    await send('Castelo de São Jorge');
+    await screen.findByText(/Noted as an open idea/);
+
+    // The plan shows the day of the idea: nothing on the timeline, the idea below it.
+    const plan = within(screen.getByRole('region', { name: 'Trip steps' }));
+    await plan.findByRole('heading', { name: 'Day 2 · Friday, 21.05. · Ideas' });
+    expect(plan.getByText('0 entries · 1 open idea')).toBeTruthy();
+    expect(plan.getByText('Nothing has a time yet')).toBeTruthy();
+    const ideas = within(plan.getByRole('region', { name: 'Open ideas' }));
+    expect(ideas.getByText('Castelo de São Jorge')).toBeTruthy();
+    const add = ideas.getByRole<HTMLButtonElement>('button', { name: 'Add to the day' });
+    expect(add.disabled).toBe(true);
+
+    await user.type(ideas.getByLabelText('Time for Castelo de São Jorge'), '14:00');
+    await user.click(add);
+    // The click is in the chat as a sentence of the user, and the agent answers.
+    const messages = within(screen.getByRole('log'));
+    await messages.findByText('„Castelo de São Jorge“ um 14:00 Uhr.');
+    await messages.findByText('The day is planned again.');
+    // The entry is on the timeline now; how the day starts and ends is asked, not assumed.
+    await plan.findByRole('heading', { name: 'Day 2 · Friday, 21.05. · Plans' });
+    expect(plan.queryByRole('region', { name: 'Open ideas' })).toBeNull();
+    const rows = [...plan.getByRole('list', { name: 'Day 2' }).children].map((row) => row.textContent);
+    expect(rows).toHaveLength(3);
+    expect(rows[0]).toContain('How you get to Castelo de São Jorge is open');
+    expect(rows[1]).toContain('14:00');
+    expect(rows[2]).toContain('What comes after Castelo de São Jorge is open');
+
+    await user.click(plan.getByRole('button', { name: 'From my accommodation' }));
+    await messages.findByText('Ich starte an der Unterkunft.');
+    await waitFor(() => expect(plan.queryByText(/How you get to/)).toBeNull());
+    expect(plan.getByText(/What comes after/)).toBeTruthy();
+    await user.click(plan.getByRole('button', { name: 'Back to my accommodation' }));
+    await messages.findByText('Danach gehe ich zurück zur Unterkunft.');
+    await waitFor(() => expect(plan.queryByText(/What comes after/)).toBeNull());
+  });
+
+  it('removes an open idea by a click', async () => {
+    const { send, user } = await withQuestion();
+    await send('Hotel Avenida');
+    await screen.findByText('Your accommodation is noted.');
+    await send('Castelo de São Jorge');
+    const plan = within(screen.getByRole('region', { name: 'Trip steps' }));
+    const ideas = within(await plan.findByRole('region', { name: 'Open ideas' }));
+    await user.click(ideas.getByRole('button', { name: 'Remove Castelo de São Jorge' }));
+    await within(screen.getByRole('log')).findByText('Streich „Castelo de São Jorge“.');
+    await waitFor(() => expect(plan.queryByRole('region', { name: 'Open ideas' })).toBeNull());
   });
 
   it('shows a no-results reply without a flight card', async () => {

@@ -4,7 +4,7 @@ import { cleanup, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { WayChoice } from '../src/api/client';
-import { WayChoices } from '../src/features/chat/WayChoices';
+import { WayChoices, questionSignature } from '../src/features/chat/WayChoices';
 import { aroundChoices, parseMessage } from '../src/features/chat/messageBlocks';
 
 afterEach(cleanup);
@@ -39,14 +39,26 @@ const toHotel: WayChoice = {
   ],
 };
 
+/** The pinned questions with spies for everything they can do. */
+function pin(questions: WayChoice[], props: { collapsed?: boolean; disabled?: boolean } = {}) {
+  const spies = { onAnswer: vi.fn(), onKeep: vi.fn(), onDismiss: vi.fn(), onToggle: vi.fn() };
+  const view = render(
+    <WayChoices
+      questions={questions}
+      collapsed={props.collapsed ?? false}
+      disabled={props.disabled ?? false}
+      {...spies}
+    />,
+  );
+  return { ...spies, view, user: userEvent.setup() };
+}
+
 describe('WayChoices', () => {
-  it('asks one question after the other and sends only what was changed', async () => {
-    const onConfirm = vi.fn();
-    render(<WayChoices choices={[toAirport, backHome]} disabled={false} onConfirm={onConfirm} />);
-    const user = userEvent.setup();
+  it('asks one question at a time and sends the answer that differs from the plan', async () => {
+    const { onAnswer, onKeep, user } = pin([toAirport, backHome]);
 
     // Question 1: the planned way is selected already, the advice belongs to this question.
-    expect(screen.getByText('Question 1 of 2')).toBeTruthy();
+    expect(screen.getByText('Open question 1 of 2')).toBeTruthy();
     expect(screen.getByText(toAirport.title)).toBeTruthy();
     expect(screen.getAllByRole('radio')).toHaveLength(3);
     expect((screen.getAllByRole('radio')[0] as HTMLInputElement).checked).toBe(true);
@@ -55,60 +67,96 @@ describe('WayChoices', () => {
     // The means of transport is set apart from the times.
     expect(screen.getByText('Taxi')).toBeTruthy();
     expect(screen.getByText('03:30–04:00 Uhr')).toBeTruthy();
-    expect(screen.queryByRole('button', { name: /Confirm/ })).toBeNull();
+    // Nothing changed yet: the button keeps the plan.
+    expect(screen.getByRole('button', { name: /Keep as planned/ })).toBeTruthy();
 
     await user.click(screen.getByRole('radio', { name: /Taxi/ }));
-    await user.click(screen.getByRole('button', { name: /Next/ }));
-
-    // Question 2: no advice here; left as planned.
-    expect(screen.getByText('Question 2 of 2')).toBeTruthy();
+    // The other question can be looked at first; the selection stays.
+    await user.click(screen.getByRole('button', { name: 'Next question' }));
+    expect(screen.getByText('Open question 2 of 2')).toBeTruthy();
     expect(screen.getByText(backHome.title)).toBeTruthy();
     expect(screen.queryByText(/mitten in der Nacht/)).toBeNull();
     expect(screen.getAllByRole('radio')).toHaveLength(2);
-
-    // Back keeps the answer of question 1.
-    await user.click(screen.getByRole('button', { name: /Back/ }));
+    await user.click(screen.getByRole('button', { name: 'Previous question' }));
     expect((screen.getByRole('radio', { name: /Taxi/ }) as HTMLInputElement).checked).toBe(true);
-    await user.click(screen.getByRole('button', { name: /Next/ }));
 
-    await user.click(screen.getByRole('button', { name: /Confirm/ }));
-    expect(onConfirm).toHaveBeenCalledExactlyOnceWith({ access: 'mode:taxi' });
+    await user.click(screen.getByRole('button', { name: /Use this way/ }));
+    expect(onAnswer).toHaveBeenCalledExactlyOnceWith('access', 'mode:taxi');
+    expect(onKeep).not.toHaveBeenCalled();
   });
 
-  it('sends several changed ways in one go', async () => {
-    const onConfirm = vi.fn();
-    render(<WayChoices choices={[toAirport, backHome]} disabled={false} onConfirm={onConfirm} />);
-    const user = userEvent.setup();
-    await user.click(screen.getByRole('radio', { name: /M4, RE8/ }));
-    await user.click(screen.getByRole('button', { name: /Next/ }));
-    await user.click(screen.getByRole('radio', { name: /Taxi/ }));
-    await user.click(screen.getByRole('button', { name: /Confirm/ }));
-    expect(onConfirm).toHaveBeenCalledExactlyOnceWith({
-      access: 'option:2',
-      return_egress: 'mode:taxi',
-    });
-  });
-
-  it('keeps the plan without asking the backend when nothing was changed', async () => {
-    const onConfirm = vi.fn();
-    render(<WayChoices choices={[toHotel]} disabled={false} onConfirm={onConfirm} />);
-    const user = userEvent.setup();
-    // A single question is confirmed at once; the walk is what is planned.
-    expect(screen.getByText('Question 1 of 1')).toBeTruthy();
+  it('keeps the plan without a request when nothing was changed', async () => {
+    const { onAnswer, onKeep, user } = pin([toHotel]);
+    // A single question has no arrows; the walk is what is planned.
+    expect(screen.getByText('Open question 1 of 1')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Next question' })).toBeNull();
     expect((screen.getByRole('radio', { name: /Zu Fuß/ }) as HTMLInputElement).checked).toBe(true);
-    await user.click(screen.getByRole('button', { name: /Confirm/ }));
-    expect(onConfirm).not.toHaveBeenCalled();
-    // What stays planned is said back.
-    const kept = screen.getByRole('region', { name: 'Your ways' });
-    expect(within(kept).getByText('Kept as planned')).toBeTruthy();
-    expect(within(kept).getByText(toHotel.title)).toBeTruthy();
-    expect(within(kept).getByText('Zu Fuß: 13:50–13:58 Uhr · 8 min')).toBeTruthy();
+    await user.click(screen.getByRole('button', { name: /Keep as planned/ }));
+    expect(onKeep).toHaveBeenCalledExactlyOnceWith('egress');
+    expect(onAnswer).not.toHaveBeenCalled();
+  });
+
+  it('goes on with the next question when one is answered', () => {
+    const { view } = pin([toAirport, backHome]);
+    // The parent takes the answered question out of the list.
+    view.rerender(
+      <WayChoices
+        questions={[backHome]}
+        collapsed={false}
+        disabled={false}
+        onAnswer={vi.fn()}
+        onKeep={vi.fn()}
+        onDismiss={vi.fn()}
+        onToggle={vi.fn()}
+      />,
+    );
+    expect(screen.getByText('Open question 1 of 1')).toBeTruthy();
+    expect(screen.getByText(backHome.title)).toBeTruthy();
+  });
+
+  it('can be closed without an answer, and minimised', async () => {
+    const { onDismiss, onToggle, onAnswer, onKeep, user } = pin([toAirport, backHome]);
+    await user.click(screen.getByRole('button', { name: 'Minimise the question' }));
+    expect(onToggle).toHaveBeenCalledOnce();
+    await user.click(screen.getByRole('button', { name: 'Close without answering' }));
+    expect(onDismiss).toHaveBeenCalledOnce();
+    expect(onAnswer).not.toHaveBeenCalled();
+    expect(onKeep).not.toHaveBeenCalled();
+  });
+
+  it('is one line while the user writes about something else', async () => {
+    const { onToggle, onDismiss, user } = pin([toAirport, backHome], { collapsed: true });
+    const bar = within(screen.getByRole('region', { name: 'Open questions' }));
+    expect(bar.getByText('2 open questions')).toBeTruthy();
+    expect(bar.getByText(toAirport.title)).toBeTruthy();
     expect(screen.queryByRole('radio')).toBeNull();
+    await user.click(bar.getByRole('button', { expanded: false }));
+    expect(onToggle).toHaveBeenCalledOnce();
+    // The X is there in one line too.
+    await user.click(bar.getByRole('button', { name: 'Close without answering' }));
+    expect(onDismiss).toHaveBeenCalledOnce();
+  });
+
+  it('shows nothing when no question is open', () => {
+    pin([]);
+    expect(screen.queryByRole('region', { name: 'Open questions' })).toBeNull();
   });
 
   it('cannot be answered while a message is on its way', () => {
-    render(<WayChoices choices={[toAirport]} disabled onConfirm={vi.fn()} />);
+    pin([toAirport], { disabled: true });
     expect((screen.getByRole('group') as HTMLFieldSetElement).disabled).toBe(true);
+  });
+
+  it('tells a question from the same question with other answers', () => {
+    const chosen = { ...toAirport, options: toAirport.options.map((option) => ({ ...option, chosen: !option.chosen })) };
+    // What is planned does not make it another question; other times do.
+    expect(questionSignature(chosen)).toBe(questionSignature(toAirport));
+    const later = {
+      ...toAirport,
+      options: toAirport.options.map((option) => ({ ...option, label: option.label.replace('03:', '05:') })),
+    };
+    expect(questionSignature(later)).not.toBe(questionSignature(toAirport));
+    expect(questionSignature(backHome)).not.toBe(questionSignature(toAirport));
   });
 });
 
@@ -133,7 +181,7 @@ const ANSWER = [
 ].join('\n');
 
 describe('aroundChoices', () => {
-  it('leaves the lists of ways to the question window', () => {
+  it('leaves the lists of ways to the pinned question', () => {
     const { before, after } = aroundChoices(ANSWER, [toAirport.advice, backHome.advice]);
     // What was planned stays as facts; the window goes where the first list was.
     expect(before.map((block) => block.kind)).toEqual(['text', 'fact', 'fact']);

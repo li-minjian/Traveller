@@ -1,18 +1,33 @@
-import { Check, ChevronLeft, ChevronRight, Lightbulb } from 'lucide-react';
+import { Check, ChevronDown, ChevronLeft, ChevronRight, ChevronUp, Lightbulb, Pin, X } from 'lucide-react';
 import { useState } from 'react';
 import type { WayChoice } from '../../api/client';
 
 type Props = {
-  /** One question per way the planner offers several answers for. */
-  choices: WayChoice[];
+  /** The questions nobody answered or closed yet, in the order of the trip. */
+  questions: WayChoice[];
+  /** One line instead of the whole question: the user is writing about something else. */
+  collapsed: boolean;
+  onToggle: () => void;
   disabled: boolean;
-  /** The ways whose answer differs from what is planned: `{access: "option:2"}`. */
-  onConfirm: (changed: Record<string, string>) => void;
+  /** Another way than the planned one was chosen: `("access", "mode:taxi")`. */
+  onAnswer: (kind: WayChoice['kind'], key: string) => void;
+  /** The planned way stays; the question is answered without a request. */
+  onKeep: (kind: WayChoice['kind']) => void;
+  /** All questions are closed without an answer; the plan stays as it is. */
+  onDismiss: () => void;
 };
 
 /** The answer that is planned for a way: the one the backend marked, else the first. */
 function planned(choice: WayChoice): string {
   return (choice.options.find((option) => option.chosen) ?? choice.options[0]).key;
+}
+
+/**
+ * What tells one question from the same question after the way was planned
+ * again: its answers. A closed question comes back when they changed.
+ */
+export function questionSignature(choice: WayChoice): string {
+  return [choice.kind, ...choice.options.map((option) => `${option.key}=${option.label}`)].join('|');
 }
 
 /** "Taxi: 03:30–04:00 Uhr · 30 min" → the means of transport set apart from the rest. */
@@ -22,80 +37,120 @@ function splitLabel(label: string): { tag: string | null; main: string; parts: s
   return { tag: named ? named[1] : null, main, parts };
 }
 
+const iconButton =
+  'grid h-7 w-7 shrink-0 place-items-center rounded-md text-forest-deep hover:bg-forest-soft disabled:opacity-40';
+
 /**
- * The ways to choose from as questions with answers to click, one question
- * at a time: "How do you want to get to the airport?" The answer the planner
- * planned is selected already, so confirming without a change keeps the plan.
+ * The open questions about the ways, pinned above the message input: "How do
+ * you want to get to the airport?" They stay there while the user writes about
+ * something else, so no question is lost; the X closes them without an answer.
+ * The planned way is selected already, so answering without a change keeps it.
  */
-export function WayChoices({ choices, disabled, onConfirm }: Props) {
-  const [step, setStep] = useState(0);
-  const [answers, setAnswers] = useState<Record<string, string>>(() =>
-    Object.fromEntries(choices.map((choice) => [choice.kind, planned(choice)])),
+export function WayChoices({
+  questions,
+  collapsed,
+  onToggle,
+  disabled,
+  onAnswer,
+  onKeep,
+  onDismiss,
+}: Props) {
+  const [index, setIndex] = useState(0);
+  /** What is selected per way, where it differs from the plan. */
+  const [picked, setPicked] = useState<Record<string, string>>({});
+  if (questions.length === 0) return null;
+  const position = Math.min(index, questions.length - 1);
+  const choice = questions[position];
+  const selectedKey = choice.options.some((option) => option.key === picked[choice.kind])
+    ? picked[choice.kind]
+    : planned(choice);
+  const changed = selectedKey !== planned(choice);
+  const count = `${questions.length} open ${questions.length === 1 ? 'question' : 'questions'}`;
+
+  const close = (
+    <button
+      type="button"
+      className={iconButton}
+      aria-label="Close without answering"
+      title="Close without answering: the plan stays as it is"
+      onClick={onDismiss}
+    >
+      <X size={15} aria-hidden="true" />
+    </button>
   );
-  const [kept, setKept] = useState(false);
-  const choice = choices[Math.min(step, choices.length - 1)];
-  const last = step >= choices.length - 1;
 
-  function confirm() {
-    const changed = Object.fromEntries(
-      choices
-        .filter((item) => answers[item.kind] !== planned(item))
-        .map((item) => [item.kind, answers[item.kind]]),
-    );
-    if (Object.keys(changed).length === 0) setKept(true);
-    else onConfirm(changed);
-  }
-
-  if (kept)
+  if (collapsed)
     return (
-      <section className="rounded-lg border border-line bg-white" aria-label="Your ways">
-        <p className="m-0 flex items-center gap-1.5 border-b border-line/70 px-3 py-1.5 text-[0.74rem] font-bold text-forest-deep">
-          <Check size={13} aria-hidden="true" /> Kept as planned
-        </p>
-        <ul className="m-0 flex flex-col p-0">
-          {choices.map((item) => {
-            const option = item.options.find((candidate) => candidate.key === planned(item));
-            return (
-              <li key={item.kind} className="list-none px-3 py-1.5 not-first:border-t not-first:border-line/70">
-                <span className="block text-[0.72rem] leading-snug text-muted">{item.title}</span>
-                <span className="block text-[0.8rem] leading-snug text-forest-deep tabular-nums">
-                  {option?.label}
-                </span>
-              </li>
-            );
-          })}
-        </ul>
-        <p className="m-0 border-t border-line/70 px-3 py-1.5 text-[0.72rem] leading-snug text-muted">
-          You can still change a way by telling the assistant.
-        </p>
+      <section
+        className="mx-3.5 mt-2 flex shrink-0 items-center gap-1 rounded-xl border border-[#b3c1b8] bg-white py-1 pr-1 pl-1.5 shadow-sm"
+        aria-label="Open questions"
+      >
+        <button
+          type="button"
+          className="flex min-w-0 flex-1 items-center gap-2 rounded-md px-1.5 py-1 text-left hover:bg-forest-soft"
+          aria-expanded={false}
+          onClick={onToggle}
+        >
+          <Pin size={13} className="shrink-0 text-forest" aria-hidden="true" />
+          <span className="shrink-0 text-[0.74rem] font-bold text-forest-deep">{count}</span>
+          <span className="min-w-0 truncate text-[0.76rem] text-muted">{choice.title}</span>
+          <ChevronUp size={14} className="ml-auto shrink-0 text-forest-deep" aria-hidden="true" />
+        </button>
+        {close}
       </section>
     );
 
   return (
     <section
-      className="rounded-lg border border-[#b3c1b8] bg-white"
-      aria-label="Choose your ways"
+      className="mx-3.5 mt-2 flex max-h-[52%] min-h-0 shrink-0 flex-col rounded-xl border border-[#b3c1b8] bg-white shadow-[0_-4px_14px_rgb(13_59_44/0.08)]"
+      aria-label="Open questions"
     >
-      <header className="flex items-center justify-between gap-2 border-b border-line/70 px-3 py-1.5">
-        <span className="text-[0.64rem] font-bold tracking-[0.06em] text-muted uppercase">
-          Question {step + 1} of {choices.length}
+      <header className="flex shrink-0 items-center gap-1 border-b border-line/70 py-1 pr-1 pl-3">
+        <Pin size={13} className="shrink-0 text-forest" aria-hidden="true" />
+        <span className="mr-auto text-[0.64rem] font-bold tracking-[0.06em] text-muted uppercase">
+          Open question {position + 1} of {questions.length}
         </span>
-        <span className="flex gap-1" aria-hidden="true">
-          {choices.map((item, index) => (
-            <span
-              key={item.kind}
-              className={`h-1.5 w-5 rounded-full ${index <= step ? 'bg-forest' : 'bg-line'}`}
-            />
-          ))}
-        </span>
+        {questions.length > 1 && (
+          <>
+            <button
+              type="button"
+              className={iconButton}
+              aria-label="Previous question"
+              disabled={position === 0}
+              onClick={() => setIndex(position - 1)}
+            >
+              <ChevronLeft size={15} aria-hidden="true" />
+            </button>
+            <button
+              type="button"
+              className={iconButton}
+              aria-label="Next question"
+              disabled={position === questions.length - 1}
+              onClick={() => setIndex(position + 1)}
+            >
+              <ChevronRight size={15} aria-hidden="true" />
+            </button>
+          </>
+        )}
+        <button
+          type="button"
+          className={iconButton}
+          aria-label="Minimise the question"
+          title="Minimise: the question stays pinned"
+          aria-expanded
+          onClick={onToggle}
+        >
+          <ChevronDown size={15} aria-hidden="true" />
+        </button>
+        {close}
       </header>
-      <fieldset className="m-0 border-0 p-0" disabled={disabled}>
+      <fieldset className="m-0 min-h-0 overflow-y-auto border-0 p-0 [scrollbar-width:thin]" disabled={disabled}>
         <legend className="px-3 pt-2.5 pb-1.5 text-[0.86rem] font-bold leading-snug text-forest-deep">
           {choice.title}
         </legend>
         <ul className="m-0 flex flex-col p-0">
           {choice.options.map((option) => {
-            const selected = answers[choice.kind] === option.key;
+            const selected = selectedKey === option.key;
             const { tag, main, parts } = splitLabel(option.label);
             return (
               <li key={option.key} className="list-none border-t border-line/70">
@@ -111,7 +166,7 @@ export function WayChoices({ choices, disabled, onConfirm }: Props) {
                     value={option.key}
                     checked={selected}
                     onChange={() =>
-                      setAnswers((current) => ({ ...current, [choice.kind]: option.key }))
+                      setPicked((current) => ({ ...current, [choice.kind]: option.key }))
                     }
                   />
                   <span className="flex min-w-0 flex-col gap-0.5">
@@ -146,31 +201,19 @@ export function WayChoices({ choices, disabled, onConfirm }: Props) {
           </p>
         )}
         <footer className="flex items-center justify-between gap-2 border-t border-line/70 px-3 py-2">
+          <span className="min-w-0 text-[0.7rem] leading-snug text-muted">
+            {changed ? 'The plan changes with your answer.' : 'You can also just keep writing.'}
+          </span>
           <button
             type="button"
-            className="inline-flex items-center gap-1 rounded-full px-2 py-1 text-[0.74rem] font-semibold text-forest-deep hover:bg-forest-soft disabled:invisible"
-            disabled={step === 0}
-            onClick={() => setStep((current) => current - 1)}
+            className="inline-flex shrink-0 items-center gap-1 rounded-full bg-forest px-3 py-1 text-[0.74rem] font-semibold text-white hover:bg-forest-deep"
+            onClick={() => {
+              if (changed) onAnswer(choice.kind, selectedKey);
+              else onKeep(choice.kind);
+            }}
           >
-            <ChevronLeft size={13} aria-hidden="true" /> Back
+            <Check size={13} aria-hidden="true" /> {changed ? 'Use this way' : 'Keep as planned'}
           </button>
-          {last ? (
-            <button
-              type="button"
-              className="inline-flex items-center gap-1 rounded-full bg-forest px-3 py-1 text-[0.74rem] font-semibold text-white hover:bg-forest-deep"
-              onClick={confirm}
-            >
-              <Check size={13} aria-hidden="true" /> Confirm
-            </button>
-          ) : (
-            <button
-              type="button"
-              className="inline-flex items-center gap-1 rounded-full bg-forest px-3 py-1 text-[0.74rem] font-semibold text-white hover:bg-forest-deep"
-              onClick={() => setStep((current) => current + 1)}
-            >
-              Next <ChevronRight size={13} aria-hidden="true" />
-            </button>
-          )}
         </footer>
       </fieldset>
     </section>

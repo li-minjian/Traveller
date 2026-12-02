@@ -165,19 +165,27 @@ describe('day items in the plan', () => {
     ]);
     // The dinner comes after the flight of the same day.
     expect(route.days[0].sections.map((section) => section.id)).toEqual(['out', 'item-0']);
-    const [appointment, sight] = route.days[1].sections;
+    // An entry without a time is an open idea of its day, not a part of the timeline.
+    const [appointment] = route.days[1].sections;
+    const [sight] = route.days[1].ideas;
+    expect(route.days[1].sections).toHaveLength(1);
     expect(sight.summary).toBe('Sight');
     expect(route.days[0].sections[1].summary).toBe('italian, pizza');
     expect([appointment.kind, appointment.title, appointment.summary]).toEqual(['event', 'Konferenz', 'Kongresszentrum']);
     expect(appointment.badge?.text).toBe('Your appointment');
-    // No coordinates: nothing for the map, and nothing breaks.
+    // No coordinates: nothing for the map, and nothing breaks. The entry says why it has no ways.
     expect(appointment.steps).toEqual([]);
+    expect(appointment.warning).toMatch(/no way is planned to it/);
+    expect(route.days[0].sections[1].warning).toBeUndefined();
+    expect(sight.warning).toBeUndefined();
     expect(stepIdsOf(route, appointment.id)).toEqual([]);
-    // An entry without a time comes last and is marked.
     expect([sight.kind, sight.untimed]).toEqual(['sight', true]);
-    // Its pin on the map carries its number in the day.
-    expect(sight.steps[0].from.pin).toEqual({ text: '2', color: '#0d3b2c' });
-    expect(route.days[0].sections[1].steps[0].from.pin?.text).toBe('2');
+    // Its pin on the map carries a letter in the blue of the ideas; a click still finds it.
+    expect(sight.steps[0].from.pin).toEqual({ text: 'A', color: '#1d5fa8' });
+    expect(stepIdsOf(route, sight.id)).toEqual([sight.steps[0].id]);
+    expect(route.days[1].steps.map((step) => step.id)).toContain(sight.steps[0].id);
+    // An entry with a time carries its number in the day.
+    expect(route.days[0].sections[1].steps[0].from.pin).toEqual({ text: '2', color: '#0d3b2c' });
     // Entries have no price: the costs are still the flight.
     expect(route.costs?.total).toBe(189);
   });

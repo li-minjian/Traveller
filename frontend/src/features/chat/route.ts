@@ -64,6 +64,30 @@ export type SectionKind = 'ground' | 'flight' | 'stay' | 'sight' | 'food' | 'eve
 
 /** The colour of the numbers of a day, the same in the plan and on the map. */
 export const NUMBER_COLOR = '#0d3b2c';
+/** The blue of what is not an entry yet: hints on the timeline and open ideas. */
+export const INFO_COLOR = '#1d5fa8';
+
+/** What a click on a hint does. */
+export type HintAction =
+  /** The answer is something only the user knows: the chat input gets the focus. */
+  | { kind: 'write'; label: string }
+  /** A sentence the user could have typed; it is sent as their message. */
+  | { kind: 'say'; label: string; text: string }
+  /** This day starts ("start") or ends ("end") at the accommodation. */
+  | { kind: 'day_end'; label: string; date: string; end: 'start' | 'end' };
+
+/**
+ * Something that is not planned, shown on the timeline where it belongs:
+ * an info sign instead of a number. Nothing is assumed in its place.
+ */
+export type DayHint = {
+  id: string;
+  /** The section the hint stands above; null: at the end of the day. */
+  before: string | null;
+  title: string;
+  text: string | null;
+  actions: HintAction[];
+};
 
 /**
  * One numbered entry of a day: the way to the airport, the flight, the way
@@ -98,11 +122,17 @@ export type RouteSection = {
 export type RouteDay = {
   /** YYYY-MM-DD, local date. */
   date: string;
-  label: 'Outbound' | 'Return' | 'Travel day' | 'Free' | 'Plans';
+  /** "Ideas": nothing has a time yet, but there are open ideas. */
+  label: 'Outbound' | 'Return' | 'Travel day' | 'Free' | 'Plans' | 'Ideas';
   /** Only in a preview: a day between the flights, before a connection is chosen. */
   locked: boolean;
+  /** The timeline: everything that has a time. */
   sections: RouteSection[];
-  /** All steps of the sections, in order. */
+  /** Entries of the day without a time: shown apart from the timeline. */
+  ideas: RouteSection[];
+  /** What is not planned on this day, at its place on the timeline. */
+  hints: DayHint[];
+  /** All steps of the sections and of the ideas, in order. */
   steps: RouteStep[];
   /** Everything on this day that has a price, for all travellers. */
   cost: number | null;
@@ -134,8 +164,10 @@ export type TripRoute = {
   simulated: boolean;
   /** False while the route only previews a search result nobody chose yet. */
   chosen: boolean;
-  /** What is still missing or not included, for the note under the steps. */
+  /** What is still missing or not included. The plan shows the missing parts as hints. */
   notes: string[];
+  /** Of the notes, those that belong under the plan and not to a place on a day. */
+  footnotes: string[];
   costs: TripCosts | null;
 };
 
@@ -293,17 +325,22 @@ function buildDays(sections: RouteSection[], open = false): RouteDay[] {
   const days: RouteDay[] = [];
   // The limit only guards against a broken date; a trip is not a year long.
   for (let date = dates[0]; date <= lastDate && days.length < 366; date = nextDate(date)) {
-    // In the order of the day; a flight after midnight and entries without a time come last.
+    // In the order of the day; a flight after midnight comes last.
     const own = sections
       .filter((section) => dateOf(section) === date)
       .sort((first, second) => first.start.slice(0, 16).localeCompare(second.start.slice(0, 16)));
+    // An entry without a time is an idea for the day: it has no place on the timeline.
+    const timed = own.filter((section) => !section.untimed);
+    const ideas = own.filter((section) => section.untimed);
     const costs = own.map((section) => section.cost).filter((cost) => cost !== null);
     days.push({
       date,
-      label: own.length > 0 ? 'Plans' : 'Free',
+      label: timed.length > 0 ? 'Plans' : ideas.length > 0 ? 'Ideas' : 'Free',
       locked: own.length === 0 && !open,
-      sections: own,
-      steps: own.flatMap((section) => section.steps),
+      sections: timed,
+      ideas,
+      hints: [],
+      steps: [...timed, ...ideas].flatMap((section) => section.steps),
       cost: costs.length > 0 ? costs.reduce((sum, cost) => sum + cost, 0) : null,
     });
   }
@@ -365,10 +402,136 @@ export function dayOfChange(
 export function stepIdsOf(route: TripRoute, id: string | null): string[] {
   if (id === null) return [];
   for (const day of route.days) {
-    const section = day.sections.find((candidate) => candidate.id === id);
+    const section = [...day.sections, ...day.ideas].find((candidate) => candidate.id === id);
     if (section) return section.steps.map((step) => step.id);
   }
   return [id];
+}
+
+/** The section after `id` on the timeline of a day; null if it is the last one. */
+function sectionAfter(day: RouteDay, id: string): string | null {
+  const index = day.sections.findIndex((section) => section.id === id);
+  return day.sections[index + 1]?.id ?? null;
+}
+
+/**
+ * What is not planned, at its place on the timeline of its day: a way to or
+ * from an airport, a day without plans, and how a day with entries starts and
+ * ends. Nothing is assumed about those; the hint says so and offers the answer.
+ */
+function addHints(days: RouteDay[], itinerary: TripItinerary, kinds: Set<string>): void {
+  const dayOf = (id: string) =>
+    days.find((day) => day.sections.some((section) => section.id === id));
+  const { home, accommodation: stay } = itinerary.places;
+
+  const out = dayOf('out');
+  if (out && !kinds.has('access'))
+    out.hints.push({
+      id: 'hint-access',
+      before: 'out',
+      title: 'The way to the airport is not planned yet',
+      text: home
+        ? 'It could not be planned from your address yet.'
+        : 'Tell the assistant where you start, and it plans the way to your flight.',
+      actions: home ? [] : [{ kind: 'write', label: 'Enter my address' }],
+    });
+  if (out && !kinds.has('egress'))
+    out.hints.push({
+      id: 'hint-egress',
+      before: sectionAfter(out, 'out'),
+      title: stay
+        ? 'The way to your accommodation is not planned yet'
+        : 'Where you stay is still open',
+      text: stay
+        ? 'It could not be planned from the airport yet.'
+        : 'Tell the assistant your address, or let it list places to stay. The way from the airport is planned then.',
+      actions: stay
+        ? []
+        : [
+            { kind: 'write', label: 'Enter my address' },
+            { kind: 'say', label: 'Suggest places to stay', text: 'Zeig mir Unterkünfte' },
+          ],
+    });
+
+  const back = dayOf('back');
+  if (back && !kinds.has('return_access'))
+    back.hints.push({
+      id: 'hint-return-access',
+      before: 'back',
+      title: 'The way back to the airport is not planned yet',
+      text: stay
+        ? 'It could not be planned from your accommodation yet.'
+        : 'It is planned as soon as the assistant knows where you stay.',
+      actions: [],
+    });
+  if (back && !kinds.has('return_egress'))
+    back.hints.push({
+      id: 'hint-return-egress',
+      before: sectionAfter(back, 'back'),
+      title: 'The way home from the airport is not planned yet',
+      text: home
+        ? 'It could not be planned to your address yet.'
+        : 'It is planned as soon as the assistant knows where you start.',
+      actions: [],
+    });
+
+  for (const day of days) {
+    if (day.sections.length === 0) {
+      day.hints.push(
+        day.ideas.length > 0
+          ? {
+              id: `hint-untimed-${day.date}`,
+              before: null,
+              title: 'Nothing has a time yet',
+              text: 'Give one of the open ideas below a time: it moves up here, and its ways are planned.',
+              actions: [],
+            }
+          : {
+              id: `hint-empty-${day.date}`,
+              before: null,
+              title: 'Nothing planned for this day yet',
+              text: 'Ask the assistant what to see or where to eat, or tell it your own appointments.',
+              actions: [
+                { kind: 'say', label: 'Suggest sights', text: 'Welche Sehenswürdigkeiten gibt es?' },
+                { kind: 'say', label: 'Suggest restaurants', text: 'Welche Restaurants gibt es?' },
+              ],
+            },
+      );
+      continue;
+    }
+    // How a day with entries starts and ends is asked, not assumed.
+    const ends = itinerary.day_ends?.[day.date];
+    const entries = day.sections.filter((section) => section.item);
+    if (!stay || !ends || entries.length === 0) continue;
+    const first = entries[0];
+    const last = entries[entries.length - 1];
+    if (ends.start !== 'stay')
+      day.hints.push({
+        id: `hint-start-${day.date}`,
+        before: first.id,
+        title: `How you get to ${first.title} is open`,
+        text: 'Nothing is assumed here. Do you start from your accommodation, or from somewhere else?',
+        actions: [
+          { kind: 'day_end', label: 'From my accommodation', date: day.date, end: 'start' },
+          { kind: 'write', label: 'Somewhere else' },
+        ],
+      });
+    if (ends.end !== 'stay')
+      day.hints.push({
+        id: `hint-end-${day.date}`,
+        before: sectionAfter(day, last.id),
+        title: `What comes after ${last.title} is open`,
+        text: 'Back to your accommodation, on to another place, or something to eat nearby? Tell the assistant.',
+        actions: [
+          { kind: 'day_end', label: 'Back to my accommodation', date: day.date, end: 'end' },
+          {
+            kind: 'say',
+            label: 'Restaurants nearby',
+            text: `Welche Restaurants gibt es in der Nähe von ${last.title}?`,
+          },
+        ],
+      });
+  }
 }
 
 /** The route of a journey, or null if its legs carry no coordinates. */
@@ -379,13 +542,21 @@ export function routeFromJourney(journey: Journey, travelers = 1): TripRoute | n
   if (!inbound) return null;
 
   const offers = [...journey.offers, ...(journey.inbound?.offers ?? [])];
-  const preview: RouteSection['badge'] = { text: 'Preview', tone: 'preview' };
-  const sections = [flightSection('out', outbound, journey.price, travelers, preview)];
+  const badge: RouteSection['badge'] = { text: 'Preview', tone: 'preview' };
+  const sections = [flightSection('out', outbound, journey.price, travelers, badge)];
   if (inbound.length > 0)
     sections.push(
-      flightSection('back', inbound, journey.inbound?.price ?? null, travelers, preview),
+      flightSection('back', inbound, journey.inbound?.price ?? null, travelers, badge),
     );
   const days = buildDays(sections);
+  const preview = 'This is a preview. Choose a connection to plan the way to the airport.';
+  days[0]?.hints.push({
+    id: 'hint-preview',
+    before: null,
+    title: 'This is a preview',
+    text: 'Choose a connection in the chat. The way to the airport is planned after that.',
+    actions: [],
+  });
   const first = journey.legs[0];
   const last = journey.legs.at(-1);
   return {
@@ -397,7 +568,8 @@ export function routeFromJourney(journey: Journey, travelers = 1): TripRoute | n
     bookingUrl: offers.find((offer) => offer.booking_url)?.booking_url ?? null,
     simulated: offers.some((offer) => offer.provider === 'dummy'),
     chosen: false,
-    notes: ['This is a preview. Choose a connection to plan the way to the airport.'],
+    notes: [preview],
+    footnotes: [],
     costs: tripCosts(sections, travelers),
   };
 }
@@ -594,6 +766,10 @@ function itemSection(item: DayItem, index: number): RouteSection {
       : [],
     item,
     untimed: item.start === null,
+    // On the timeline, but nowhere on the map: no way can lead there.
+    ...(point === null && item.start !== null
+      ? { warning: 'Where this is, is not known, so no way is planned to it. Tell the assistant the address.' }
+      : {}),
   };
 }
 
@@ -643,6 +819,11 @@ function dayWaySection(way: DayWay, index: number): RouteSection {
         }
       : {}),
   };
+}
+
+/** "A", "B", … for the open ideas of a day: letters, because numbers are the timeline. */
+export function ideaLetter(index: number): string {
+  return String.fromCharCode(65 + (index % 26));
 }
 
 /** A way on the ground as one section: "Home → airport" with its legs. */
@@ -767,8 +948,9 @@ export function routeFromItinerary(
     });
   // A chosen trip has no locked days: every day of the stay can be planned.
   const days = buildDays(sections, true);
-  // The pin of a place on the map carries its number in the plan of its day.
-  for (const day of days)
+  // The pin of a place on the map carries its number in the plan of its day;
+  // an open idea carries its letter, in the blue of the ideas.
+  for (const day of days) {
     day.sections.forEach((section, index) => {
       if (section.item && section.steps[0])
         section.steps[0].from.pin = {
@@ -776,8 +958,14 @@ export function routeFromItinerary(
           color: NUMBER_COLOR,
         };
     });
+    day.ideas.forEach((section, index) => {
+      if (section.steps[0])
+        section.steps[0].from.pin = { text: ideaLetter(index), color: INFO_COLOR };
+    });
+  }
 
   const kinds = new Set(usable.map((route) => route.kind));
+  addHints(days, itinerary, kinds);
   const notes: string[] = [];
   if (!kinds.has('access'))
     notes.push(
@@ -799,8 +987,10 @@ export function routeFromItinerary(
       notes.push('The way home from the airport could not be planned yet.');
   }
   const total = itinerary.total_price;
+  const footnotes: string[] = [];
   if (total && total.unpriced.some((kind) => kinds.has(kind)))
-    notes.push('The price does not include tickets for local transport.');
+    footnotes.push('The price does not include tickets for local transport.');
+  notes.push(...footnotes);
 
   return {
     journeyId: main.journey_id ?? 'trip',
@@ -814,6 +1004,7 @@ export function routeFromItinerary(
     simulated: main.source === 'dummy',
     chosen: true,
     notes,
+    footnotes,
     costs: tripCosts(sections, travelers),
   };
 }

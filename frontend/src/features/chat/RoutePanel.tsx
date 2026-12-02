@@ -7,14 +7,20 @@ import {
   Clock,
   ExternalLink,
   Footprints,
+  Info,
+  Lightbulb,
   Lock,
   MapPin,
   Plane,
+  Shuffle,
+  Trash2,
 } from 'lucide-react';
+import { useState } from 'react';
+import type { DayItem } from '../../api/client';
 import { formatAmount, formatMoney, localTime } from './format';
 import { placeFee } from './placeText';
-import { NUMBER_COLOR } from './route';
-import type { RouteDay, RouteSection, RouteStep, TripRoute } from './route';
+import { INFO_COLOR, NUMBER_COLOR, ideaLetter } from './route';
+import type { DayHint, HintAction, RouteDay, RouteSection, RouteStep, TripRoute } from './route';
 
 type Props = {
   /** Null until a search found connections. */
@@ -28,6 +34,18 @@ type Props = {
   activeId: string | null;
   onHover: (id: string | null) => void;
   onSelect: (id: string) => void;
+  /** True while a request is on its way: nothing in the plan can be clicked then. */
+  busy?: boolean;
+  /** A click on what a hint offers: "From my accommodation", "Suggest sights". */
+  onAction?: (action: HintAction) => void;
+  /** An open idea gets a time, HH:MM. */
+  onSetTime?: (item: DayItem, start: string) => void;
+  /** An open idea is taken out of the day. */
+  onRemove?: (item: DayItem) => void;
+  /** The ways to and from an airport that have other answers: section IDs. */
+  changeable?: string[];
+  /** The question about a way is shown again. */
+  onOtherWays?: (sectionId: string) => void;
 };
 
 const stepIcons = {
@@ -191,6 +209,7 @@ function SectionRow({
   activeId,
   onHover,
   onSelect,
+  onOtherWays,
 }: {
   section: RouteSection;
   number: number;
@@ -198,12 +217,14 @@ function SectionRow({
   activeId: string | null;
   onHover: (id: string | null) => void;
   onSelect: (id: string) => void;
+  /** Set if this way has other answers to choose from. */
+  onOtherWays?: () => void;
 }) {
   const isActive = activeId === section.id;
   return (
     <li className="grid list-none grid-cols-[44px_30px_minmax(0,1fr)] gap-x-2">
       <span className="pt-3 text-right text-[0.78rem] font-semibold tabular-nums text-muted">
-        {section.untimed ? '–' : localTime(section.start)}
+        {localTime(section.start)}
       </span>
       <span className="relative flex justify-center">
         {/* The line of the timeline runs behind the numbers. */}
@@ -297,7 +318,200 @@ function SectionRow({
             ))}
           </ol>
         )}
+        {onOtherWays && (
+          <p className="m-0 border-t border-line/70 px-4 py-1.5">
+            <button
+              type="button"
+              className="inline-flex items-center gap-1.5 rounded-full px-2 py-1 text-[0.74rem] font-semibold text-forest hover:bg-forest-soft"
+              onClick={onOtherWays}
+            >
+              <Shuffle size={12} aria-hidden="true" /> Other ways
+            </button>
+          </p>
+        )}
       </div>
+    </li>
+  );
+}
+
+const hintButton =
+  'inline-flex items-center gap-1 rounded-full border border-[#9dbfe3] bg-white px-2.5 py-1 text-[0.74rem] font-semibold text-[#17497f] hover:bg-[#e3effb] disabled:opacity-50';
+
+/**
+ * Something that is not planned, at its place on the timeline: an info sign
+ * where an entry has its number, and a dashed line, because nothing is fixed.
+ */
+function HintRow({
+  hint,
+  isLast,
+  disabled,
+  onAction,
+}: {
+  hint: DayHint;
+  isLast: boolean;
+  disabled: boolean;
+  onAction?: (action: HintAction) => void;
+}) {
+  return (
+    <li className="grid list-none grid-cols-[44px_30px_minmax(0,1fr)] gap-x-2" data-hint-id={hint.id}>
+      <span />
+      <span className="relative flex justify-center">
+        {!isLast && (
+          <span
+            className="absolute top-9 bottom-[-12px] border-l border-dashed border-[#9dbfe3]"
+            aria-hidden="true"
+          />
+        )}
+        <span
+          className="relative mt-2 grid h-[26px] w-[26px] place-items-center rounded-full text-white shadow-sm ring-4 ring-[#fbfbf9]"
+          style={{ backgroundColor: INFO_COLOR }}
+        >
+          <Info size={15} aria-label="Not planned yet" />
+        </span>
+      </span>
+      <div
+        role="note"
+        className="mb-3 flex flex-col gap-1 rounded-xl border border-[#c4dbf3] bg-[#f1f7fd] px-4 py-2.5"
+      >
+        <p className="m-0 text-[0.86rem] font-bold leading-snug text-[#17497f]">{hint.title}</p>
+        {hint.text && (
+          <p className="m-0 text-[0.78rem] leading-snug text-[#3c5a78]">{hint.text}</p>
+        )}
+        {onAction && hint.actions.length > 0 && (
+          <p className="m-0 mt-1 flex flex-wrap gap-1.5">
+            {hint.actions.map((action) => (
+              <button
+                key={action.label}
+                type="button"
+                className={hintButton}
+                disabled={disabled}
+                onClick={() => onAction(action)}
+              >
+                {action.label}
+              </button>
+            ))}
+          </p>
+        )}
+      </div>
+    </li>
+  );
+}
+
+/**
+ * An entry of the day without a time: a card with what is known about the
+ * place and a time to pick. The time goes to the assistant as a message, which
+ * puts the entry on the timeline and plans its ways.
+ */
+function IdeaCard({
+  section,
+  letter,
+  isActive,
+  disabled,
+  onHover,
+  onSelect,
+  onSetTime,
+  onRemove,
+}: {
+  section: RouteSection;
+  letter: string;
+  isActive: boolean;
+  disabled: boolean;
+  onHover: (id: string | null) => void;
+  onSelect: (id: string) => void;
+  onSetTime?: (item: DayItem, start: string) => void;
+  onRemove?: (item: DayItem) => void;
+}) {
+  const [time, setTime] = useState('');
+  const item = section.item;
+  if (!item) return null;
+  return (
+    <li
+      className={`list-none rounded-xl border bg-white transition ${
+        isActive ? 'border-[#1d5fa8] shadow-md' : 'border-[#c4dbf3]'
+      }`}
+    >
+      <button
+        type="button"
+        className="flex w-full cursor-pointer items-start gap-2.5 rounded-t-xl px-3.5 pt-2.5 pb-2 text-left hover:bg-[#f6fafe]"
+        data-section-id={section.id}
+        aria-pressed={isActive}
+        onMouseEnter={() => onHover(section.id)}
+        onMouseLeave={() => onHover(null)}
+        onFocus={() => onHover(section.id)}
+        onBlur={() => onHover(null)}
+        onClick={() => onSelect(section.id)}
+      >
+        <span
+          className="mt-0.5 grid h-[22px] w-[22px] shrink-0 place-items-center rounded-full text-[0.7rem] font-bold text-white"
+          style={{ backgroundColor: INFO_COLOR }}
+          aria-hidden="true"
+        >
+          {letter}
+        </span>
+        <span className="flex min-w-0 flex-col gap-0.5">
+          <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
+            <span className="text-[0.9rem] font-bold leading-snug text-forest-deep">
+              {section.title}
+            </span>
+            {section.badge && (
+              <span
+                className={`rounded px-1.5 py-0.5 text-[0.64rem] font-semibold ${badgeStyles[section.badge.tone]}`}
+              >
+                {section.badge.text}
+              </span>
+            )}
+          </span>
+          {section.summary && (
+            <span className="text-[0.76rem] leading-snug text-muted">{section.summary}</span>
+          )}
+        </span>
+      </button>
+      <PlaceBody section={section} />
+      {(onSetTime || onRemove) && (
+        <form
+          className="flex flex-wrap items-center gap-2 border-t border-[#dbe8f6] px-3.5 py-2"
+          onSubmit={(event) => {
+            event.preventDefault();
+            if (time && onSetTime) onSetTime(item, time);
+          }}
+        >
+          {onSetTime && (
+            <>
+              <label className="flex items-center gap-1.5 text-[0.74rem] font-semibold text-[#3c5a78]">
+                <Clock size={13} aria-hidden="true" />
+                <span>When?</span>
+                <input
+                  type="time"
+                  value={time}
+                  onChange={(event) => setTime(event.target.value)}
+                  disabled={disabled}
+                  aria-label={`Time for ${section.title}`}
+                  className="min-h-7 rounded-md border border-[#c4dbf3] bg-white px-1.5 py-0.5 text-[0.78rem] tabular-nums text-forest-deep outline-none focus:border-[#1d5fa8]"
+                />
+              </label>
+              <button
+                type="submit"
+                disabled={disabled || time === ''}
+                className="inline-flex min-h-7 items-center gap-1 rounded-full px-3 py-1 text-[0.74rem] font-semibold text-white disabled:opacity-45"
+                style={{ backgroundColor: INFO_COLOR }}
+              >
+                Add to the day
+              </button>
+            </>
+          )}
+          {onRemove && (
+            <button
+              type="button"
+              disabled={disabled}
+              className="ml-auto inline-flex min-h-7 items-center gap-1 rounded-full px-2 py-1 text-[0.74rem] font-semibold text-muted hover:bg-mist hover:text-ink disabled:opacity-45"
+              aria-label={`Remove ${section.title}`}
+              onClick={() => onRemove(item)}
+            >
+              <Trash2 size={12} aria-hidden="true" /> Remove
+            </button>
+          )}
+        </form>
+      )}
     </li>
   );
 }
@@ -365,19 +579,6 @@ function PlaceBody({ section }: { section: RouteSection }) {
   );
 }
 
-/** What is not planned yet, as a dashed card at the end of the timeline. */
-function Missing({ text }: { text: string }) {
-  return (
-    <li className="grid list-none grid-cols-[44px_30px_minmax(0,1fr)] gap-x-2">
-      <span />
-      <span />
-      <p className="m-0 mb-3 rounded-xl border border-dashed border-[#c5ccc4] bg-white/60 px-4 py-2.5 text-center text-[0.78rem] text-muted">
-        {text}
-      </p>
-    </li>
-  );
-}
-
 const firstSteps = [
   'Tell the assistant where you want to go and when',
   'Choose one of the flights it finds',
@@ -433,12 +634,35 @@ export function RoutePanel({
   activeId,
   onHover,
   onSelect,
+  busy = false,
+  onAction,
+  onSetTime,
+  onRemove,
+  changeable = [],
+  onOtherWays,
 }: Props) {
   const currency = route?.costs?.currency ?? route?.price?.currency ?? 'EUR';
   const roundTrip = route?.days.some((item) => item.label === 'Return') ?? false;
   const number =
     route && day ? route.days.filter((item) => !item.locked).indexOf(day) + 1 : 0;
   const parts = day ? dateParts(day.date) : null;
+  // The timeline: the entries with their numbers, and each hint above the entry it belongs to.
+  const rows = day
+    ? [
+        ...day.sections.flatMap((section, index) => [
+          ...day.hints
+            .filter((hint) => hint.before === section.id)
+            .map((hint) => ({ hint, section: null, number: 0 })),
+          { hint: null, section, number: index + 1 },
+        ]),
+        ...day.hints
+          .filter(
+            (hint) =>
+              hint.before === null || !day.sections.some((section) => section.id === hint.before),
+          )
+          .map((hint) => ({ hint, section: null, number: 0 })),
+      ]
+    : [];
 
   return (
     <section
@@ -507,33 +731,81 @@ export function RoutePanel({
               <p className="m-0 text-[0.78rem] text-muted">
                 {day.sections.length}{' '}
                 {day.sections.length === 1 ? 'entry' : 'entries'}
+                {day.ideas.length > 0 &&
+                  ` · ${day.ideas.length} open ${day.ideas.length === 1 ? 'idea' : 'ideas'}`}
                 {day.cost !== null && ` · ${formatAmount(day.cost, currency)}`}
               </p>
             </div>
             <ol className="m-0 flex flex-col p-0" aria-label={`Day ${number}`}>
-              {day.sections.map((section, index) => (
-                <SectionRow
-                  key={section.id}
-                  section={section}
-                  number={index + 1}
-                  isLast={index === day.sections.length - 1}
-                  activeId={activeId}
-                  onHover={onHover}
-                  onSelect={onSelect}
-                />
-              ))}
-              {/* What is missing belongs to the day of the outbound flight. */}
-              {(day.label === 'Outbound' || day.label === 'Travel day') &&
-                route.notes.map((note) => <Missing key={note} text={note} />)}
-              {day.label === 'Return' && (
-                <Missing text="The ways on the return day are not planned yet." />
-              )}
-              {day.label === 'Free' && (
-                <Missing text="Nothing planned for this day yet. Ask the assistant what to see or where to eat, or tell it your own appointments." />
+              {rows.map((row, index) =>
+                row.section ? (
+                  <SectionRow
+                    key={row.section.id}
+                    section={row.section}
+                    number={row.number}
+                    isLast={index === rows.length - 1}
+                    activeId={activeId}
+                    onHover={onHover}
+                    onSelect={onSelect}
+                    onOtherWays={
+                      onOtherWays && changeable.includes(row.section.id)
+                        ? () => onOtherWays(row.section.id)
+                        : undefined
+                    }
+                  />
+                ) : (
+                  <HintRow
+                    key={row.hint.id}
+                    hint={row.hint}
+                    isLast={index === rows.length - 1}
+                    disabled={busy}
+                    onAction={onAction}
+                  />
+                ),
               )}
             </ol>
+            {day.ideas.length > 0 && (
+              <section
+                className="mt-2 mb-4 rounded-2xl border border-[#c4dbf3] bg-[#f1f7fd] p-3"
+                aria-label="Open ideas"
+              >
+                <header className="mb-2.5 flex items-start gap-2 px-1">
+                  <Lightbulb
+                    size={16}
+                    className="mt-0.5 shrink-0"
+                    style={{ color: INFO_COLOR }}
+                    aria-hidden="true"
+                  />
+                  <div className="min-w-0">
+                    <h4 className="m-0 font-sans text-[0.9rem] font-bold text-[#17497f]">
+                      Open ideas for this day · {day.ideas.length}
+                    </h4>
+                    <p className="m-0 text-[0.76rem] leading-snug text-[#3c5a78]">
+                      No time yet, so they are not on the timeline and no way is planned for
+                      them. Pick a time, or tell the assistant when.
+                    </p>
+                  </div>
+                </header>
+                <ul className="m-0 flex flex-col gap-2 p-0">
+                  {day.ideas.map((section, index) => (
+                    <IdeaCard
+                      key={section.id}
+                      section={section}
+                      letter={ideaLetter(index)}
+                      isActive={activeId === section.id}
+                      disabled={busy}
+                      onHover={onHover}
+                      onSelect={onSelect}
+                      onSetTime={onSetTime}
+                      onRemove={onRemove}
+                    />
+                  ))}
+                </ul>
+              </section>
+            )}
             <p className="mt-1 text-[0.72rem] leading-relaxed text-muted">
               Times are local. Nothing is booked here.
+              {route.footnotes.map((note) => ` ${note}`)}
             </p>
           </div>
         )}

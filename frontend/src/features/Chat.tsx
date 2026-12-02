@@ -4,6 +4,7 @@ import {
   Check,
   ChevronDown,
   Menu,
+  Pin,
   Plus,
   RefreshCw,
   Share2,
@@ -19,8 +20,10 @@ import {
 import type { FormEvent, ReactNode } from 'react';
 import { ApiError, backend } from '../api/client';
 import type {
+  ChatInput,
   ChatMessage,
   ChatTurn,
+  DayItem,
   Journey,
   PlaceInfo,
   TripFieldsInput,
@@ -33,12 +36,13 @@ import { Results } from './chat/Results';
 import { CostPanel } from './chat/CostPanel';
 import { MessageBody } from './chat/MessageBody';
 import { PlaceCards } from './chat/PlaceCards';
-import { WayChoices } from './chat/WayChoices';
+import { WayChoices, questionSignature } from './chat/WayChoices';
 import { aroundChoices, aroundResults, parseMessage } from './chat/messageBlocks';
 import { ColumnDivider, useColumns } from './chat/useColumns';
 import { RouteMap } from './chat/RouteMap';
 import { RoutePanel } from './chat/RoutePanel';
 import { dayOfChange, routeFromItinerary, routeFromJourney, stepIdsOf } from './chat/route';
+import type { HintAction } from './chat/route';
 import { emptyTripState, requiredFields } from './chat/tripDraft';
 
 /**
@@ -75,6 +79,31 @@ function storeSessionId(id: string) {
     localStorage.setItem(chatSessionKey, id);
   } catch {
     // The chat keeps working when storage is disabled.
+  }
+}
+
+/**
+ * The questions about ways the user answered or closed, per conversation:
+ * `{access: "<signature>"}`. A question whose answers changed since is open again.
+ */
+const seenQuestionsKey = (sessionId: string) => `traveller.questions.${sessionId}`;
+
+function readSeenQuestions(sessionId: string): Record<string, string> {
+  try {
+    const stored: unknown = JSON.parse(localStorage.getItem(seenQuestionsKey(sessionId)) ?? '{}');
+    return typeof stored === 'object' && stored !== null && !Array.isArray(stored)
+      ? (stored as Record<string, string>)
+      : {};
+  } catch {
+    return {};
+  }
+}
+
+function storeSeenQuestions(sessionId: string, seen: Record<string, string>) {
+  try {
+    localStorage.setItem(seenQuestionsKey(sessionId), JSON.stringify(seen));
+  } catch {
+    // Without storage the questions are open again after a reload.
   }
 }
 
@@ -187,6 +216,7 @@ export function ChatPage() {
   const inputId = useId();
   const { container, columns, dragging, handle } = useColumns();
   const list = useRef<HTMLDivElement>(null);
+  const input = useRef<HTMLInputElement>(null);
   const previousMessageCount = useRef(0);
   const [start, setStart] = useState<Start>({ fresh: false });
   const [sessionId, setSessionId] = useState<string | null>(null);
@@ -216,6 +246,10 @@ export function ChatPage() {
   const [details, setDetails] = useState<DetailsForm>(emptyDetails);
   const [detailsBusy, setDetailsBusy] = useState(false);
   const [detailsError, setDetailsError] = useState<string | null>(null);
+  /** The questions about ways that are answered or closed: way → signature. */
+  const [seenQuestions, setSeenQuestions] = useState<Record<string, string>>({});
+  /** The pinned questions as one line, while the user writes about something else. */
+  const [questionsCollapsed, setQuestionsCollapsed] = useState(false);
 
   // Open the conversation: reuse the remembered session or create a new one.
   useEffect(() => {
@@ -231,6 +265,8 @@ export function ChatPage() {
       setMessages(history);
       setTrip(loaded);
       setStored(plan);
+      setSeenQuestions(readSeenQuestions(id));
+      setQuestionsCollapsed(false);
       setSessionId(id);
     }
 
@@ -331,11 +367,34 @@ export function ChatPage() {
     }
   }
 
+  /** Marks questions as answered or closed, as they are asked right now. */
+  function markSeen(kinds: string[], plan: TripItinerary | null = stored) {
+    if (!sessionId) return;
+    const next = { ...seenQuestions };
+    for (const choice of plan?.way_choices ?? [])
+      if (kinds.includes(choice.kind)) next[choice.kind] = questionSignature(choice);
+    setSeenQuestions(next);
+    storeSeenQuestions(sessionId, next);
+  }
+
+  /** Pins questions again that were answered or closed. */
+  function reopenQuestions(kinds: string[]) {
+    if (!sessionId) return;
+    const next = Object.fromEntries(
+      Object.entries(seenQuestions).filter(([kind]) => !kinds.includes(kind)),
+    );
+    setSeenQuestions(next);
+    storeSeenQuestions(sessionId, next);
+    setQuestionsCollapsed(false);
+  }
+
   async function submit(message: string) {
     if (!sessionId || pending !== null) return;
     setPending({ text: message });
     setText('');
     setError(null);
+    // The user writes about something else: the open questions stay pinned, as one line.
+    setQuestionsCollapsed(true);
     try {
       adopt(await backend.sendMessage(sessionId, { text: message, ...focus() }));
       // The answer may have chosen a flight, planned a way or filled a day.
@@ -402,16 +461,18 @@ export function ChatPage() {
   }
 
   /**
-   * Changes ways by the answers clicked in the question window. The agent
-   * answers with the ways as they are planned now.
+   * Changes a way by the answer clicked in the pinned question. The agent
+   * answers with the way as it is planned now; the question is answered.
    */
-  async function chooseWays(changed: Record<string, string>) {
+  async function chooseWay(kind: string, key: string) {
     if (!sessionId || pending !== null || detailsBusy) return;
     setPending({ text: null });
     setError(null);
     try {
-      adopt(await backend.sendMessage(sessionId, { fields: { way_choices: changed } }));
-      setStored(await loadItinerary(sessionId));
+      adopt(await backend.sendMessage(sessionId, { fields: { way_choices: { [kind]: key } } }));
+      const next = await loadItinerary(sessionId);
+      setStored(next);
+      markSeen([kind], next);
       setSelectedRouteStepId(null);
     } catch (reason) {
       setError(describeError(reason));
@@ -419,6 +480,40 @@ export function ChatPage() {
       setPending(null);
     }
   }
+
+  /**
+   * A click in the plan that changes it: where a day starts or ends, a time
+   * for an open idea, an idea to remove. The backend writes the click into the
+   * chat as a sentence of the user, and the agent answers it.
+   */
+  async function planClick(fields: NonNullable<ChatInput['fields']>) {
+    if (!sessionId || pending !== null || detailsBusy) return;
+    setPending({ text: null });
+    setError(null);
+    try {
+      adopt(await backend.sendMessage(sessionId, { fields: { ...fields, ...focus().fields } }));
+      await refreshPlan(sessionId);
+    } catch (reason) {
+      setError(describeError(reason));
+    } finally {
+      setPending(null);
+    }
+  }
+
+  /** What a hint in the plan offers. */
+  function runHint(action: HintAction) {
+    if (action.kind === 'write') {
+      // Only the user knows the answer: the message input is where it goes.
+      input.current?.focus();
+      input.current?.scrollIntoView?.({ block: 'nearest' });
+    } else if (action.kind === 'say') void submit(action.text);
+    else void planClick({ day_ends: { date: action.date, [action.end]: 'stay' } });
+  }
+
+  const setIdeaTime = (item: DayItem, start: string) =>
+    void planClick({ entry: { date: item.date, title: item.title, start } });
+  const removeIdea = (item: DayItem) =>
+    void planClick({ entry: { date: item.date, title: item.title, remove: true } });
 
   /**
    * Sends only the changed dates/travellers as structured fields through the
@@ -530,7 +625,7 @@ export function ChatPage() {
   // A section or a single leg the user points at; the map zooms to its steps.
   const activeRouteId = hoveredRouteStepId ?? selectedRouteStepId;
   const activeStepIds = route ? stepIdsOf(route, activeRouteId) : [];
-  const activeSection = shownDay?.sections.find(
+  const activeSection = [...(shownDay?.sections ?? []), ...(shownDay?.ideas ?? [])].find(
     (section) =>
       section.id === activeRouteId ||
       section.steps.some((step) => step.id === activeRouteId),
@@ -546,6 +641,23 @@ export function ChatPage() {
     }
     return null;
   }, [messages]);
+  // The ways with several answers, as they are planned now: questions that stay
+  // pinned above the input until they are answered or closed.
+  const wayQuestions = useMemo(() => stored?.way_choices ?? [], [stored]);
+  const openQuestions = useMemo(
+    () =>
+      wayQuestions.filter((choice) => seenQuestions[choice.kind] !== questionSignature(choice)),
+    [wayQuestions, seenQuestions],
+  );
+  // A question that is new, or open again, is shown in full.
+  const openKinds = openQuestions.map((choice) => choice.kind).join(',');
+  const previousOpenKinds = useRef('');
+  useEffect(() => {
+    const before = new Set(previousOpenKinds.current.split(','));
+    previousOpenKinds.current = openKinds;
+    if (openKinds.split(',').some((kind) => kind && !before.has(kind)))
+      setQuestionsCollapsed(false);
+  }, [openKinds]);
   // On the map while it is the answer the user is looking at, on its own day.
   const lastMessage = messages[messages.length - 1];
   const candidates =
@@ -855,14 +967,17 @@ export function ChatPage() {
                   {message.role === 'assistant' ? (
                     <AssistantMessage
                       content={message.content}
-                      choices={
-                        // Only the newest answer can still be answered by a click.
-                        message.choices?.length && message.id === lastMessage?.id
-                          ? message.choices
-                          : null
+                      choices={message.choices?.length ? message.choices : null}
+                      pinned={
+                        // The ways of this answer that still have a question, and whether it is open.
+                        (message.choices ?? [])
+                          .map((choice) => choice.kind)
+                          .filter((kind) => wayQuestions.some((choice) => choice.kind === kind))
                       }
-                      choicesDisabled={busy}
-                      onChoose={(changed) => void chooseWays(changed)}
+                      pinnedOpen={(message.choices ?? []).some((choice) =>
+                        openQuestions.some((open) => open.kind === choice.kind),
+                      )}
+                      onShowQuestions={reopenQuestions}
                       places={
                         message.suggestions && (
                           <PlaceCards
@@ -965,6 +1080,18 @@ export function ChatPage() {
             </div>
           )}
 
+          <WayChoices
+            // A new conversation, and questions that are asked again, start with the first one.
+            key={`${sessionId ?? 'none'}-${openQuestions.length > 0}`}
+            questions={openQuestions}
+            collapsed={questionsCollapsed}
+            onToggle={() => setQuestionsCollapsed((value) => !value)}
+            disabled={busy}
+            onAnswer={(kind, key) => void chooseWay(kind, key)}
+            onKeep={(kind) => markSeen([kind])}
+            onDismiss={() => markSeen(openQuestions.map((choice) => choice.kind))}
+          />
+
           <form
             className="mx-3.5 mt-2 mb-3.5 flex shrink-0 items-center gap-1.5 rounded-2xl border-[1.5px] border-[#1e6b49] bg-white p-2 transition focus-within:border-forest focus-within:ring-2 focus-within:ring-forest/10"
             onSubmit={send}
@@ -982,6 +1109,7 @@ export function ChatPage() {
             </button>
             <input
               id={inputId}
+              ref={input}
               value={text}
               onChange={(event) => setText(event.target.value)}
               placeholder='Ask anything or type "/" to see options'
@@ -1013,6 +1141,12 @@ export function ChatPage() {
           activeId={activeRouteId}
           onHover={setHoveredRouteStepId}
           onSelect={handleRouteStepClick}
+          busy={busy || sessionId === null}
+          onAction={runHint}
+          onSetTime={setIdeaTime}
+          onRemove={removeIdea}
+          changeable={wayQuestions.map((choice) => choice.kind)}
+          onOtherWays={(kind) => reopenQuestions([kind])}
         />
         <RouteMap
           steps={shownDay?.steps ?? []}
@@ -1061,21 +1195,25 @@ function AssistantMessage({
   results,
   places,
   choices,
-  choicesDisabled,
-  onChoose,
+  pinned,
+  pinnedOpen,
+  onShowQuestions,
 }: {
   content: string;
   results: ReactNode;
   /** Cards for a list of sights or restaurants. */
   places: ReactNode;
-  /** Ways to choose from by a click, while this is the newest answer. */
+  /** The ways this answer planned that have several answers. */
   choices: WayChoice[] | null;
-  choicesDisabled: boolean;
-  onChoose: (changed: Record<string, string>) => void;
+  /** Of those, the ways that still have a question: they can be pinned again. */
+  pinned: string[];
+  /** True while one of them is pinned above the input. */
+  pinnedOpen: boolean;
+  onShowQuestions: (kinds: string[]) => void;
 }) {
   const cards = results || places;
   const { before, after } = useMemo(() => {
-    // The question window takes the place of the lists of ways in the text.
+    // The pinned question shows the ways to choose from: the text leaves their lists out.
     if (choices) return aroundChoices(content, choices.map((choice) => choice.advice));
     const blocks = parseMessage(content);
     return cards ? aroundResults(blocks) : { before: blocks, after: [] };
@@ -1085,8 +1223,25 @@ function AssistantMessage({
       <MessageBody blocks={before} />
       {results}
       {places}
-      {choices && (
-        <WayChoices choices={choices} disabled={choicesDisabled} onConfirm={onChoose} />
+      {pinned.length > 0 && (
+        <p className="m-0 flex flex-wrap items-center gap-x-2 gap-y-1 rounded-lg border border-line bg-white px-3 py-1.5 text-[0.78rem] leading-snug text-forest-deep">
+          <Pin size={13} className="shrink-0 text-forest" aria-hidden="true" />
+          <span className="min-w-0 flex-1">
+            {pinned.length === 1
+              ? 'There are other options for this way.'
+              : `There are other options for ${pinned.length} of these ways.`}{' '}
+            {pinnedOpen ? 'The question is pinned below.' : 'The plan stays as it is.'}
+          </span>
+          {!pinnedOpen && (
+            <button
+              type="button"
+              className="shrink-0 rounded-full px-2 py-0.5 text-[0.74rem] font-semibold text-forest hover:bg-forest-soft"
+              onClick={() => onShowQuestions(pinned)}
+            >
+              Ask again
+            </button>
+          )}
+        </p>
       )}
       <MessageBody blocks={after} />
     </div>
