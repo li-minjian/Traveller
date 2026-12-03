@@ -1,5 +1,5 @@
 import { Clock, Info, Lightbulb, Lock, Shuffle, Trash2 } from 'lucide-react';
-import { useId, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import type { DayItem } from '../../api/client';
 import { formatAmount, localTime } from './format';
 import type {
@@ -9,6 +9,7 @@ import type {
   RouteSection,
   TripRoute,
 } from './route';
+import { timelineScrollLeft } from './timelineScroll';
 
 type Props = {
   route: TripRoute | null;
@@ -61,10 +62,39 @@ function DayTimeline({
   onSelect: (date: string) => void;
 }) {
   const arrowId = `plan-arrow-${useId().replace(/[^a-zA-Z0-9_-]/g, '')}`;
+  const scrollerRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const scroller = scrollerRef.current;
+    if (!scroller) return;
+    // A plain vertical wheel scrolls the timeline sideways, so it never needs
+    // Shift. React registers `onWheel` as a passive listener, which makes
+    // preventDefault() a no-op, hence the native listener.
+    const onWheel = (event: WheelEvent) => {
+      const next = timelineScrollLeft({
+        deltaX: event.deltaX,
+        deltaY: event.deltaY,
+        deltaMode: event.deltaMode,
+        shiftKey: event.shiftKey,
+        ctrlKey: event.ctrlKey,
+        scrollLeft: scroller.scrollLeft,
+        scrollWidth: scroller.scrollWidth,
+        clientWidth: scroller.clientWidth,
+      });
+      if (next === null) return;
+      scroller.scrollLeft = next;
+      event.preventDefault();
+    };
+    scroller.addEventListener('wheel', onWheel, { passive: false });
+    return () => scroller.removeEventListener('wheel', onWheel);
+  }, []);
 
   return (
     <footer className={`shrink-0 pt-3 pb-6 ${panelPadding}`}>
-      <div className="overflow-x-auto pb-2 [scrollbar-color:#b7cec6_transparent] [scrollbar-width:thin] [&::-webkit-scrollbar]:h-1.5 [&::-webkit-scrollbar-thumb]:rounded-full [&::-webkit-scrollbar-thumb]:bg-[#b7cec6] [&::-webkit-scrollbar-track]:rounded-full [&::-webkit-scrollbar-track]:bg-[#edf3f0]">
+      <div
+        ref={scrollerRef}
+        className="overflow-x-auto pb-2 [scrollbar-color:#b7cec6_transparent] [scrollbar-width:thin] [&::-webkit-scrollbar]:h-1.5 [&::-webkit-scrollbar-thumb]:rounded-full [&::-webkit-scrollbar-thumb]:bg-[#b7cec6] [&::-webkit-scrollbar-track]:rounded-full [&::-webkit-scrollbar-track]:bg-[#edf3f0]"
+      >
         <div
           className="relative flex w-max min-w-full items-center gap-[10px] p-[5px]"
           role="tablist"
@@ -119,12 +149,12 @@ function DayTimeline({
                 aria-selected={isSelected}
                 disabled={day.locked}
                 onClick={() => onSelect(day.date)}
-                className={`relative z-10 flex h-[78px] w-[77px] shrink-0 flex-col items-start justify-start gap-[3px] rounded-[13px] border-2 p-2.5 text-left transition-colors ${
+                className={`timeline-day relative z-10 flex h-[78px] w-[77px] shrink-0 flex-col items-start justify-start gap-[3px] rounded-[13px] border-2 p-2.5 text-left transition-colors ${
                   day.locked
                     ? 'cursor-not-allowed border-dashed border-line bg-mist/60 text-muted'
                     : isSelected
                       ? 'border-[#b2ebdf] bg-mint'
-                      : 'border-transparent bg-mint hover:bg-[#cff0e8]'
+                      : 'border-transparent bg-mint hover:bg-[#d4fdf4]'
                 }`}
                 title={day.locked ? 'Planning single days comes later' : undefined}
               >

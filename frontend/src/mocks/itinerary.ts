@@ -114,6 +114,8 @@ export function withHome(itinerary: TripItinerary, address: string): TripItinera
         operator: null,
         number: null,
         distance_km: 31.2,
+        // The mock has no real routing data: only the endpoints are known.
+        // The production backend supplies the actual transit geometry.
         geometry: [
           [home.latitude, home.longitude],
           [ber.latitude, ber.longitude],

@@ -42,6 +42,16 @@
   outline-offset: 3px;
 }
 
+/* The Penpot timeline uses the light mint accent for its hover/focus highlight. */
+.chat-workspace .timeline-day:focus-visible {
+  outline-color: #b2ebdf;
+  outline-offset: 2px;
+}
+
+.chat-workspace .timeline-day[aria-selected='true']:focus-visible {
+  outline: none;
+}
+
 /*
  * Leaflet builds its controls, tooltips and marker wrappers itself, so those
  * few third-party selectors cannot be expressed as JSX utility classes.

@@ -707,6 +707,9 @@ function flightSteps(route: StoredRoute, buffer: number): RouteStep[] {
       end: leg.arrival,
       from,
       to,
+      // A flight service may provide the actual track; when it does, the map
+      // draws it instead of the great-circle fallback.
+      line: leg.geometry.length > 1 ? leg.geometry : undefined,
     });
   });
   return steps;
