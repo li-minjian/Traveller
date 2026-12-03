@@ -1,8 +1,6 @@
 import {
   ArrowUp,
-  CalendarDays,
   Check,
-  ChevronDown,
   PanelLeft,
   Pin,
   Plus,
@@ -40,9 +38,11 @@ import { WayChoices, questionSignature } from './chat/WayChoices';
 import { aroundChoices, aroundResults, parseMessage } from './chat/messageBlocks';
 import { ColumnDivider, useColumns } from './chat/useColumns';
 import { RouteMap } from './chat/RouteMap';
-import { RoutePanel } from './chat/RoutePanel';
+import { TripPlanPanel } from './chat/TripPlanPanel';
+import { TripDetailsDialog } from './chat/TripDetailsDialog';
 import { dayOfChange, routeFromItinerary, routeFromJourney, stepIdsOf } from './chat/route';
 import type { HintAction } from './chat/route';
+import { formatAmount, formatTripDates, formatTravellers } from './chat/format';
 import { emptyTripState, requiredFields } from './chat/tripDraft';
 
 /**
@@ -189,29 +189,6 @@ type Start = { fresh: boolean };
 /** The running chat request; a click on a connection has no text. */
 type Pending = { text: string | null };
 
-type DetailsForm = {
-  departure: string;
-  return: string;
-  travelers: string;
-  oneWay: boolean;
-};
-
-const emptyDetails: DetailsForm = {
-  departure: '',
-  return: '',
-  travelers: '',
-  oneWay: false,
-};
-
-function detailsFromState(state: TripState): DetailsForm {
-  return {
-    departure: state.departure.value?.earliest ?? '',
-    return: state.return.value?.earliest ?? '',
-    travelers: state.travelers.value?.toString() ?? '',
-    oneWay: state.trip_type.value === 'one_way',
-  };
-}
-
 export function ChatPage() {
   const inputId = useId();
   const { container, columns, dragging, handle } = useColumns();
@@ -240,10 +217,9 @@ export function ChatPage() {
     string | null
   >(null);
   const [menuOpen, setMenuOpen] = useState(false);
-  const [datesOpen, setDatesOpen] = useState(false);
   /** The day shown in the plan; null means the first day of the trip. */
   const [selectedDate, setSelectedDate] = useState<string | null>(null);
-  const [details, setDetails] = useState<DetailsForm>(emptyDetails);
+  const [detailsOpen, setDetailsOpen] = useState(false);
   const [detailsBusy, setDetailsBusy] = useState(false);
   const [detailsError, setDetailsError] = useState<string | null>(null);
   /** The questions about ways that are answered or closed: way → signature. */
@@ -318,16 +294,12 @@ export function ChatPage() {
     if (element) element.scrollTop = element.scrollHeight;
   }, [messages, pending, error]);
 
-  // The compact details form mirrors the server-side trip state.
-  useEffect(() => {
-    setDetails(detailsFromState(trip.state));
-  }, [trip.state]);
 
   function restart(fresh: boolean) {
     setSessionId(null);
     setError(null);
     setDetailsError(null);
-    setDatesOpen(false);
+    setDetailsOpen(false);
     if (fresh) {
       setMessages([]);
       setTrip(emptyTrip);
@@ -335,7 +307,6 @@ export function ChatPage() {
       setPicked(null);
       setSelectedRouteStepId(null);
       setSelectedDate(null);
-      setDetails(emptyDetails);
     }
     setStart({ fresh });
   }
@@ -515,35 +486,20 @@ export function ChatPage() {
   const removeIdea = (item: DayItem) =>
     void planClick({ entry: { date: item.date, title: item.title, remove: true } });
 
+  function openDetails() {
+    setMenuOpen(false);
+    setDetailsError(null);
+    setDetailsOpen(true);
+  }
+
   /**
-   * Sends only the changed dates/travellers as structured fields through the
-   * same message endpoint. The agent then answers and updates the trip state.
+   * Sends only the changed trip fields through the message endpoint. The agent
+   * then answers and updates the trip state and the plan.
    */
-  async function submitDetails(event: FormEvent) {
-    event.preventDefault();
+  async function submitFields(fields: TripFieldsInput) {
     if (!sessionId || detailsBusy) return;
-
-    const current = detailsFromState(trip.state);
-    const fields: TripFieldsInput = {};
-    if (details.departure !== current.departure)
-      fields.departure = details.departure || null;
-
-    if (details.oneWay !== current.oneWay)
-      fields.trip_type = details.oneWay ? 'one_way' : 'round_trip';
-
-    if (details.oneWay) {
-      if (current.return) fields.return = null;
-    } else if (details.return !== current.return) {
-      fields.return = details.return || null;
-    }
-
-    if (details.travelers !== current.travelers)
-      fields.travelers = details.travelers.trim()
-        ? Number(details.travelers)
-        : null;
-
     if (Object.keys(fields).length === 0) {
-      setDatesOpen(false);
+      setDetailsOpen(false);
       return;
     }
 
@@ -552,7 +508,7 @@ export function ChatPage() {
     try {
       adopt(await backend.sendMessage(sessionId, { fields }));
       setStored(await loadItinerary(sessionId));
-      setDatesOpen(false);
+      setDetailsOpen(false);
     } catch (reason) {
       setDetailsError(describeError(reason));
     } finally {
@@ -687,21 +643,27 @@ export function ChatPage() {
     setSelectedRouteStepId(null);
     setHoveredRouteStepId(null);
   }, []);
-  // "01.–04.12.2026 · 3 nights · 1 traveller" next to the title.
-  const meta = useMemo(() => {
+  // The Penpot preference chips above the plan.
+  const routeDatesLabel = useMemo(() => {
     if (!route || route.days.length === 0) return null;
     const first = route.days[0].date;
     const last = route.days[route.days.length - 1].date;
-    const short = (date: string) => `${date.slice(8, 10)}.${date.slice(5, 7)}.`;
-    const nights = route.days.length - 1;
-    return [
-      first === last
-        ? `${short(first)}${first.slice(0, 4)}`
-        : `${short(first)}–${short(last)}${last.slice(0, 4)}`,
-      ...(nights > 0 ? [`${nights} ${nights === 1 ? 'night' : 'nights'}`] : []),
-      `${travelers} ${travelers === 1 ? 'traveller' : 'travellers'}`,
-    ].join(' · ');
-  }, [route, travelers]);
+    const format = (date: string) =>
+      new Intl.DateTimeFormat('en-GB', {
+        day: 'numeric',
+        month: 'short',
+        timeZone: 'UTC',
+      }).format(new Date(`${date}T00:00:00Z`));
+    return first === last ? format(first) : `${format(first)} – ${format(last)}`;
+  }, [route]);
+  const datesLabel = routeDatesLabel ?? formatTripDates(trip.state);
+  const travellersLabel =
+    formatTravellers(trip.state.travelers.value) ??
+    `${travelers} ${travelers === 1 ? 'traveller' : 'travellers'}`;
+  const budgetValue = trip.state.budget.value;
+  const budgetLabel = budgetValue
+    ? `${formatAmount(budgetValue.amount, budgetValue.currency)} budget`
+    : null;
 
   return (
     <div className="h-dvh w-full overflow-hidden bg-canvas font-sans text-ink max-[1000px]:h-auto max-[1000px]:min-h-dvh max-[1000px]:overflow-visible">
@@ -768,7 +730,7 @@ export function ChatPage() {
                 aria-expanded={menuOpen}
                 onClick={() => {
                   setMenuOpen((open) => !open);
-                  setDatesOpen(false);
+                  setDetailsOpen(false);
                 }}
               >
                 <PanelLeft size={14} />
@@ -811,140 +773,6 @@ export function ChatPage() {
               </div>
             )}
           </div>
-
-          <button
-            type="button"
-            className="flex min-h-[46px] w-full shrink-0 items-center gap-2 border-b border-line bg-paper px-4 py-2.5 text-left text-[11.5px] font-semibold text-[#253b37] transition-colors hover:bg-tint"
-            aria-expanded={datesOpen}
-            onClick={() => {
-              setDatesOpen((open) => !open);
-              setMenuOpen(false);
-              setDetailsError(null);
-            }}
-          >
-            <CalendarDays size={15} />
-            <span>Dates &amp; travelers</span>
-            <ChevronDown
-              size={15}
-              className={`ml-0.5 transition-transform ${datesOpen ? 'rotate-180' : ''}`}
-            />
-          </button>
-
-          {datesOpen && (
-            <form
-              className="grid shrink-0 gap-2 border-b border-line bg-paper px-4 pt-2.5 pb-3 text-[11px]"
-              onSubmit={submitDetails}
-            >
-              <div className="grid gap-1">
-                <label
-                  htmlFor="chat-departure"
-                  className="font-semibold text-[#64736d]"
-                >
-                  Departure
-                </label>
-                <input
-                  id="chat-departure"
-                  type="date"
-                  value={details.departure}
-                  onChange={(event) =>
-                    setDetails((current) => ({
-                      ...current,
-                      departure: event.target.value,
-                    }))
-                  }
-                  disabled={detailsBusy}
-                  className="min-h-8 min-w-0 rounded-md border border-line bg-white px-2 py-1 text-[0.76rem] text-forest-deep outline-none focus:border-forest"
-                />
-              </div>
-              <div className="grid gap-1">
-                <label
-                  htmlFor="chat-return"
-                  className="font-semibold text-[#64736d]"
-                >
-                  Return
-                </label>
-                <input
-                  id="chat-return"
-                  type="date"
-                  value={details.return}
-                  onChange={(event) =>
-                    setDetails((current) => ({
-                      ...current,
-                      return: event.target.value,
-                    }))
-                  }
-                  disabled={detailsBusy || details.oneWay}
-                  className="min-h-8 min-w-0 rounded-md border border-line bg-white px-2 py-1 text-[0.76rem] text-forest-deep outline-none focus:border-forest disabled:bg-mist disabled:opacity-60"
-                />
-              </div>
-              <div className="flex items-end gap-2">
-                <div className="grid flex-1 gap-1">
-                  <label
-                    htmlFor="chat-travelers"
-                    className="font-semibold text-[#64736d]"
-                  >
-                    Travelers
-                  </label>
-                  <input
-                    id="chat-travelers"
-                    type="number"
-                    min={1}
-                    inputMode="numeric"
-                    value={details.travelers}
-                    onChange={(event) =>
-                      setDetails((current) => ({
-                        ...current,
-                        travelers: event.target.value,
-                      }))
-                    }
-                    disabled={detailsBusy}
-                    className="min-h-8 min-w-0 rounded-md border border-line bg-white px-2 py-1 text-[0.76rem] text-forest-deep outline-none focus:border-forest"
-                  />
-                </div>
-                <label className="flex min-h-8 items-center gap-1.5 pb-1 font-medium text-[#1d3a34]">
-                  <input
-                    type="checkbox"
-                    checked={details.oneWay}
-                    onChange={(event) =>
-                      setDetails((current) => ({
-                        ...current,
-                        oneWay: event.target.checked,
-                      }))
-                    }
-                    disabled={detailsBusy}
-                    className="size-3.5 accent-forest"
-                  />
-                  One-way
-                </label>
-              </div>
-
-              <div className="flex items-center gap-2">
-                <button
-                  type="submit"
-                  disabled={detailsBusy || sessionId === null}
-                  className="inline-flex h-9 items-center gap-1.5 rounded-full bg-ink px-4 text-[11.5px] font-semibold text-white transition hover:bg-[#0b2b33] active:translate-y-px active:bg-[#071e24] disabled:opacity-60"
-                >
-                  {detailsBusy ? (
-                    <>
-                      <RefreshCw size={13} className="animate-spin" /> Updating…
-                    </>
-                  ) : (
-                    <>
-                      <Check size={13} /> Update trip
-                    </>
-                  )}
-                </button>
-                {detailsError && (
-                  <p
-                    className="min-w-0 text-[0.7rem] leading-snug text-[#7a2e1c]"
-                    role="alert"
-                  >
-                    {detailsError}
-                  </p>
-                )}
-              </div>
-            </form>
-          )}
 
           <div
             className="min-h-0 flex-1 overflow-y-auto bg-paper [scrollbar-width:thin]"
@@ -1145,16 +973,19 @@ export function ChatPage() {
           </form>
         </section>
 
-        {/* ─── CENTER: the trip as a plan; RIGHT: the map of the chosen day and the costs ─── */}
-        <RoutePanel
+        {/* ─── CENTER: the Penpot plan; RIGHT: the map of the chosen day and the costs ─── */}
+        <TripPlanPanel
           route={route}
-          meta={meta}
           day={shownDay}
-          onSelectDay={handleSelectDay}
           activeId={activeRouteId}
+          onSelectDay={handleSelectDay}
           onHover={setHoveredRouteStepId}
           onSelect={handleRouteStepClick}
           busy={busy || sessionId === null}
+          datesLabel={datesLabel}
+          travellersLabel={travellersLabel}
+          budgetLabel={budgetLabel}
+          onOpenDetails={openDetails}
           onAction={runHint}
           onSetTime={setIdeaTime}
           onRemove={removeIdea}
@@ -1195,6 +1026,15 @@ export function ChatPage() {
           }
         />
       </div>
+
+      <TripDetailsDialog
+        open={detailsOpen}
+        state={trip.state}
+        busy={detailsBusy}
+        error={detailsError}
+        onClose={() => setDetailsOpen(false)}
+        onSubmit={(fields) => void submitFields(fields)}
+      />
     </div>
   );
 }

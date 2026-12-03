@@ -34,8 +34,10 @@ const TILES = 'https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png';
 const ATTRIBUTION =
   '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors';
 /** The colours of the sections in the plan: flights blue, ways on the ground amber. */
-const FLIGHT = '#2f6db5';
-const GROUND = '#c98a04';
+const FLIGHT = '#087e78';
+const GROUND = '#087e78';
+const PIN_INK = '#00151a';
+const PIN_ACTIVE = '#087e78';
 const STATIONARY = new Set(['airport', 'change', 'stay', 'place']);
 
 function escapeHtml(text: string): string {
@@ -52,7 +54,7 @@ function pinIcon(text: string, active: boolean, color: string): L.DivIcon {
     : 'h-7 min-w-7 border-2 text-[10px]';
   return L.divIcon({
     className: 'map-pin',
-    html: `<span class="flex items-center justify-center whitespace-nowrap rounded-full border-white px-1.5 font-bold leading-none text-white shadow-md ${size}" style="background:${color}">${escapeHtml(text)}</span>`,
+    html: `<span class="flex items-center justify-center whitespace-nowrap rounded-full border-white px-1.5 font-bold leading-none text-white shadow-md ${size}" style="background:${active ? PIN_ACTIVE : color}">${escapeHtml(text)}</span>`,
     iconSize: [active ? 44 : 36, active ? 36 : 28],
     iconAnchor: [active ? 22 : 18, active ? 18 : 14],
   });
@@ -65,9 +67,9 @@ function key(place: RoutePoint): string {
 /** The pin of a place: its text and colour, or null for a plain stop on the way. */
 function pin(place: RoutePoint): { text: string; color: string } | null {
   if (place.pin) return place.pin;
-  if (place.role === 'home') return { text: 'Start', color: '#0d3b2c' };
-  if (place.role === 'stay') return { text: 'Stay', color: '#1f7a4d' };
-  return place.code ? { text: place.code, color: FLIGHT } : null;
+  if (place.role === 'home') return { text: 'Start', color: PIN_INK };
+  if (place.role === 'stay') return { text: 'Stay', color: PIN_INK };
+  return place.code ? { text: place.code, color: PIN_INK } : null;
 }
 
 function stepLine(step: RouteStep): [number, number][] {
@@ -177,7 +179,7 @@ export function RouteMap({
       const flight = step.kind === 'flight';
       L.polyline(stepLine(step), {
         color: flight ? FLIGHT : GROUND,
-        weight: isActive ? 6 : 4,
+        weight: isActive ? 3.5 : 2.5,
         opacity: anyActive && !isActive ? 0.35 : 0.95,
         // Flights: the direct path. Walks and estimates: not an exact line either.
         dashArray: flight ? '2 10' : step.kind === 'walk' || step.estimated ? '1 8' : undefined,
@@ -325,6 +327,11 @@ export function RouteMap({
         expanded ? 'fixed inset-0 z-[60] h-dvh' : 'h-full'
       }`}
     >
+      <div className="flex shrink-0 items-center justify-between gap-3 pb-4">
+        <p className="truncate font-ui text-[10px] font-semibold tracking-[1.4px] text-teal uppercase">
+          Route overview
+        </p>
+      </div>
       <div className="relative min-h-[280px] flex-1 overflow-hidden rounded-lg bg-map max-[1000px]:h-[60dvh] max-[1000px]:flex-none">
         <div
           // `isolate`: Leaflet's own layers must not cover the label and the button.

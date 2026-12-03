@@ -63,12 +63,12 @@ describe('planning chat', () => {
     // No demo trip and no buttons with prepared answers.
     expect(screen.queryByText(/barcelona/i)).toBeNull();
     expect(screen.queryByLabelText('Suggested replies')).toBeNull();
-    const plan = within(screen.getByRole('region', { name: 'Trip steps' }));
+    const plan = within(screen.getByRole('region', { name: 'Trip plan' }));
     expect(plan.getByRole('heading', { name: 'Your trip' })).toBeTruthy();
-    expect(plan.getByText('Choose one of the flights it finds')).toBeTruthy();
+    expect(plan.getByText('Choose one of the connections it finds')).toBeTruthy();
     expect(screen.getByRole('region', { name: 'Trip route map' })).toBeTruthy();
     expect(
-      within(screen.getByRole('region', { name: 'Trip costs' })).getByText(/Costs appear here/),
+      within(screen.getByRole('region', { name: 'Trip costs' })).getByText(/Kosten erscheinen hier/),
     ).toBeTruthy();
   });
 
@@ -83,7 +83,7 @@ describe('planning chat', () => {
     const messages = within(screen.getByRole('log'));
     expect(messages.getByText('I want to travel')).toBeTruthy();
     expect(messages.getByText('Still needed: origin.')).toBeTruthy();
-    expect(screen.getByRole('region', { name: 'Trip steps' })).toBeTruthy();
+    expect(screen.getByRole('region', { name: 'Trip plan' })).toBeTruthy();
     expect(screen.getByRole('region', { name: 'Trip route map' })).toBeTruthy();
   });
 
@@ -133,16 +133,16 @@ describe('planning chat', () => {
 
     await user.click(screen.getByRole('button', { name: 'Choose this connection' }));
     await screen.findByText('Flight chosen. Where do you start?');
-    const steps = within(await screen.findByRole('region', { name: 'Trip steps' }));
+    const steps = within(await screen.findByRole('region', { name: 'Trip plan' }));
     expect(steps.getByRole('heading', { name: /Berlin → Lissabon/ })).toBeTruthy();
     // One day, one numbered section with the legs of the flight.
     expect(steps.getByRole('tab', { name: /Thu 20\..*Travel day.*189,00/ })).toBeTruthy();
-    expect(steps.getByRole('heading', { name: 'Day 1 · Thursday, 20.05. · Travel day' })).toBeTruthy();
+    expect(steps.getByRole('heading', { name: 'Day 1' })).toBeTruthy();
     expect(steps.getByText('Flight to Aeroporto de Lisboa')).toBeTruthy();
     const costs = within(screen.getByRole('region', { name: 'Trip costs' }));
     expect(costs.getAllByText(/189,00/).length).toBe(2);
-    expect(steps.getByText('Flight BER → LIS')).toBeTruthy();
-    expect(steps.getByText('Be at Flughafen Berlin Brandenburg')).toBeTruthy();
+    expect(steps.getByText(/Flight BER → LIS/)).toBeTruthy();
+    expect(steps.getByText(/Be at Flughafen Berlin Brandenburg/)).toBeTruthy();
     // What is missing stands above the flight as a hint, not as an entry with a number.
     const hint = within(steps.getByText('The way to the airport is not planned yet').closest('li')!);
     expect(hint.getByText(/Tell the assistant where you start/)).toBeTruthy();
@@ -158,10 +158,9 @@ describe('planning chat', () => {
 
     await send('Florastraße 10');
     await screen.findByText('The way to the airport is planned. Where do you stay?');
-    await steps.findByText('Public transport to Flughafen Berlin Brandenburg');
+    await steps.findByText(/Public transport to Flughafen Berlin Brandenburg/);
     expect(steps.getByText('Home → Flughafen Berlin Brandenburg')).toBeTruthy();
-    expect(costs.getByText('no fares yet')).toBeTruthy();
-    expect(steps.getByText('from Florastraße 10')).toBeTruthy();
+    expect(costs.getByText(/ohne Preis/)).toBeTruthy();
     expect(steps.queryByText('The way to the airport is not planned yet')).toBeNull();
     // Where the user stays is still open: a hint after the flight, with two ways to answer.
     const stay = within(steps.getByText('Where you stay is still open').closest('li')!);
@@ -201,7 +200,7 @@ describe('planning chat', () => {
     expect(again.getByRole<HTMLInputElement>('radio', { name: /Taxi/ }).checked).toBe(true);
     await user.click(again.getByRole('button', { name: /Keep as planned/ }));
     expect(screen.queryByRole('region', { name: 'Open questions' })).toBeNull();
-    const plan = within(screen.getByRole('region', { name: 'Trip steps' }));
+    const plan = within(screen.getByRole('region', { name: 'Trip plan' }));
     await user.click(plan.getByRole('button', { name: 'Other ways' }));
     expect(screen.getByRole('region', { name: 'Open questions' })).toBeTruthy();
   });
@@ -271,10 +270,9 @@ describe('planning chat', () => {
     await screen.findByText(/Noted as an open idea/);
 
     // The plan shows the day of the idea: nothing on the timeline, the idea below it.
-    const plan = within(screen.getByRole('region', { name: 'Trip steps' }));
-    await plan.findByRole('heading', { name: 'Day 2 · Friday, 21.05. · Ideas' });
-    expect(plan.getByText('0 entries · 1 open idea')).toBeTruthy();
-    expect(plan.getByText('Nothing has a time yet')).toBeTruthy();
+    const plan = within(screen.getByRole('region', { name: 'Trip plan' }));
+    await plan.findByRole('heading', { name: 'Day 2' });
+    expect(plan.getByText(/No time yet/)).toBeTruthy();
     const ideas = within(plan.getByRole('region', { name: 'Open ideas' }));
     expect(ideas.getByText('Castelo de São Jorge')).toBeTruthy();
     const add = ideas.getByRole<HTMLButtonElement>('button', { name: 'Add to the day' });
@@ -287,7 +285,7 @@ describe('planning chat', () => {
     await messages.findByText('„Castelo de São Jorge“ um 14:00 Uhr.');
     await messages.findByText('The day is planned again.');
     // The entry is on the timeline now; how the day starts and ends is asked, not assumed.
-    await plan.findByRole('heading', { name: 'Day 2 · Friday, 21.05. · Plans' });
+    await plan.findByRole('heading', { name: 'Day 2' });
     expect(plan.queryByRole('region', { name: 'Open ideas' })).toBeNull();
     const rows = [...plan.getByRole('list', { name: 'Day 2' }).children].map((row) => row.textContent);
     expect(rows).toHaveLength(3);
@@ -309,7 +307,7 @@ describe('planning chat', () => {
     await send('Hotel Avenida');
     await screen.findByText('Your accommodation is noted.');
     await send('Castelo de São Jorge');
-    const plan = within(screen.getByRole('region', { name: 'Trip steps' }));
+    const plan = within(screen.getByRole('region', { name: 'Trip plan' }));
     const ideas = within(await plan.findByRole('region', { name: 'Open ideas' }));
     await user.click(ideas.getByRole('button', { name: 'Remove Castelo de São Jorge' }));
     await within(screen.getByRole('log')).findByText('Streich „Castelo de São Jorge“.');
