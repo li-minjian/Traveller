@@ -1,6 +1,6 @@
 # Schnittstelle Transportservices
 
-Dieses Dokument legt fest, wie der Journey Planner **jeden** Transportservice (Flug, Bahn, Taxi/Ride-Hailing, später Bus, Fähre) anfragt. Der Journey Planner kennt nur diesen Vertrag, keine Anbieter-APIs. Wie ein Service intern seine Anbieter anbindet kann unterschiedlich sein
+Dieses Dokument legt fest, wie der Journey Planner **jeden** Transportservice (Flug, Bahn, Taxi/Ride-Hailing, Routen mit Nahverkehr, Auto und zu Fuß, später Bus, Fähre) anfragt. Der Journey Planner kennt nur diesen Vertrag, keine Anbieter-APIs. Wie ein Service intern seine Anbieter anbindet kann unterschiedlich sein
 
 ```text
 Journey Planner
@@ -9,6 +9,7 @@ Journey Planner
 flight-service  ──  Provider-Adapter  ──  Flug-APIs
 train-service   ──  Provider-Adapter  ──  Bahn-APIs
 taxi-service    ──  Provider-Adapter  ──  Taxi-/Uber-APIs
+routes-service  ──  Provider-Adapter  ──  Routen-APIs (z. B. Google Routes)
 …               (später Bus, Fähre)
 ```
 
@@ -69,7 +70,7 @@ Gekürzt aus [`examples/result-success.json`](examples/result-success.json) (2 R
 
 ```json
 {
-  "contract_version": "1.0",
+  "contract_version": "1.1",
   "service_id": "flight",
   "status": "success",
   "journeys": [
@@ -95,7 +96,8 @@ Gekürzt aus [`examples/result-success.json`](examples/result-success.json) (2 R
           "arrival_at": "2026-12-15T08:15:00+01:00",
           "operator": "Mock Air",
           "service_number": "MA 100",
-          "is_on_demand": false
+          "is_on_demand": false,
+          "geometry": null
         }
       ],
       "offers": [
@@ -131,9 +133,9 @@ JourneySearchResult ─┬─ journeys: Journey[]  ─┬─ legs:   Leg[]   (�
 
 | Objekt      | Felder                                                                                                       | Regeln                                                                                                                                                                                                                                                                                                                                                                                                   |
 | ----------- | ------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Journey** | `id`, `provider_id`, `legs`, `offers`                                                                        | Eine vollständige Verbindung vom Start zum Ziel. **Mehrere Legs** = Umstiege. `id` ist im Ergebnis eindeutig.                                                                                                                                                                                                                                                                                            |
-| **Leg**     | `mode`, `origin`, `destination`, `departure_at`, `arrival_at`, `operator`, `service_number`, `is_on_demand`  | Eine Fahrt in einem Fahrzeug. `mode`: `flight`, `train`, `bus`, `ferry`, `taxi`. Zeiten in Ortszeit mit Offset. Jedes Leg fährt nicht vor der Ankunft des vorigen ab. `is_on_demand: true` = kein Fahrplan, das Fahrzeug kommt bei Buchung (Taxi): `departure_at` ist die früheste Abholung, `arrival_at` eine Schätzung.                                                                                |
-| **Stop**    | `location_id`, `name`, `code`, `coordinates`                                                                 | `location_id`: Orts-ID aus dem Request (`origin_id`/`destination_id`), falls angegeben, sonst `null`. `name`/`code` für den konkreten Bahnhof oder Flughafen (`BER`), `coordinates` für den genauen Punkt, falls bekannt (bei Taxi immer).                                                                                                                                                                                                                               |
+| **Journey** | `id`, `provider_id`, `legs`, `offers`                                                                        | Eine vollständige Verbindung vom Start zum Ziel. **Mehrere Fahrzeug-Legs** = Umstiege; `walk`-Legs zählen nicht als Umstieg. `id` ist im Ergebnis eindeutig.                                                                                                                                                                                                                                                                                            |
+| **Leg**     | `mode`, `origin`, `destination`, `departure_at`, `arrival_at`, `operator`, `service_number`, `is_on_demand`, `geometry`  | Eine Fahrt in einem Fahrzeug oder ein Stück zu Fuß. `mode`: `flight`, `train`, `bus`, `ferry`, `taxi`, `walk`, `car` (siehe [Zu Fuß und mit dem Auto](#zu-fuß-und-mit-dem-auto)). `geometry`: Verlauf für die Karte (siehe [Streckenverlauf](#streckenverlauf)). Zeiten in Ortszeit mit Offset. Jedes Leg fährt nicht vor der Ankunft des vorigen ab. `is_on_demand: true` = kein Fahrplan, das Fahrzeug kommt bei Buchung (Taxi): `departure_at` ist die früheste Abholung, `arrival_at` eine Schätzung.                                                                                |
+| **Stop**    | `location_id`, `name`, `code`, `coordinates`                                                                 | `location_id`: Orts-ID aus dem Request (`origin_id`/`destination_id`), falls angegeben, sonst `null` (auch bei Umstiegshaltestellen unterwegs). `name`/`code` für den konkreten Bahnhof oder Flughafen (`BER`), `coordinates` für den genauen Punkt, falls bekannt (bei Taxi und bei Legs mit `geometry` immer).                                                                                                                                                                                                                               |
 | **Offer**   | `id`, `provider_id`, `price`, `price_upper`, `availability`, `is_price_estimate`, `fare_name`, `booking_url` | Ein Tarif für die ganze Journey, bei Taxi eine Fahrzeugklasse (`Standard`, `XL`). `availability`: `available`, `sold_out`, `unknown`. `is_price_estimate: true` = Preis aus Fahrplan-/Tarifdaten oder Fahrpreisschätzung, kein bestätigtes, buchbares Angebot. `price_upper`: Obergrenze, wenn der Anbieter nur eine Spanne nennt (typisch bei Uber & Co., „23–29 €“); `price` ist dann die Untergrenze. |
 | **Money**   | `amount`, `currency`, `basis`                                                                                | Wie API-Konventionen §7. `basis`: `trip_total` (alle Reisenden) oder `per_person`.                                                                                                                                                                                                                                                                                                                       |
 
@@ -149,6 +151,30 @@ Taxi und Uber-artige Dienste laufen über denselben Vertrag, als Service `taxi` 
 - Angebote gibt es nur für Fahrzeugklassen mit genug Plätzen für alle Reisenden. Passt keine, ist `offers: []`.
 - Der Journey Planner kann Taxi-Journeys als Zubringer mit anderen Journeys kombinieren (z. B. Hotel → Flughafen); das ist Aufgabe des Journey Planners, nicht des Services.
 
+### Zu Fuß und mit dem Auto
+
+Seit Version 1.1. Routen-Services (z. B. auf Basis von Google Routes) liefern nicht nur Fahrten in öffentlichen Verkehrsmitteln, sondern auch die Wege dazwischen und Fahrten mit dem eigenen Auto. Beispiel: [`examples/result-success-routes.json`](examples/result-success-routes.json).
+
+- **`walk`**: ein Stück zu Fuß, z. B. von der Adresse zur ersten Haltestelle, beim Umstieg zwischen zwei Haltestellen oder von der letzten Haltestelle zum Ziel. Aufeinanderfolgende Fußwege werden zu einem Leg zusammengefasst. Eine Journey darf nur aus einem `walk`-Leg bestehen (kurze Wege).
+- **`car`**: selbst mit dem eigenen oder einem gemieteten Auto fahren. Ein Taxi oder Uber ist dagegen `taxi`.
+- Beide haben `is_on_demand: false`, `service_number: null` und in der Regel `operator: null`. `departure_at` ist die gewählte Abfahrt, `arrival_at` die geschätzte Ankunft.
+- Reine Fuß- oder Autowege haben keinen Fahrpreis: `offers: null`. Enthält eine Journey Fahrten mit Fahrpreis (Bus, Bahn), gilt das Offer wie immer für die ganze Journey.
+
+### Streckenverlauf
+
+Seit Version 1.1 kann jedes Leg seinen Verlauf mitbringen, damit der Weg auf der Karte so gezeichnet werden kann, wie er gefahren oder gegangen wird.
+
+```json
+"geometry": [[52.5249, 13.3696], [52.5096, 13.3758], [52.3649, 13.5101]]
+```
+
+- **Format:** Liste von Punkten `[latitude, longitude]` (WGS 84) in Fahrtrichtung, mindestens 2 Punkte. Achtung: Die Reihenfolge ist Breite, Länge; GeoJSON verwendet die umgekehrte Reihenfolge. Encoded Polylines (Google) dekodiert der Service selbst.
+- **Pro Leg**, nicht pro Journey: So lassen sich Fußweg, Bus und Bahn unterschiedlich darstellen.
+- **Freier Verlauf:** Die Linie darf so verlaufen, wie der Anbieter sie liefert (wie in einer Karten-App). Anfang und Ende müssen die Stop-Koordinaten nicht genau treffen.
+- **Stops mit Koordinaten:** Ist `geometry` gesetzt, haben `origin` und `destination` immer `coordinates`. Die Stops bleiben die festen Punkte (Pins, Umstiege, Verknüpfung mit anderen Journeys), die Linie ist nur die Zeichnung des Wegs.
+- **`null`**: Verlauf unbekannt. Flüge liefern immer `null`; der Aufrufer zeichnet dann eine gerade Linie oder einen Bogen zwischen den Stops.
+- **Anzahl der Punkte:** Der Vertrag legt keine Obergrenze fest. Empfehlung: Services dünnen lange Linien auf etwa 500 Punkte pro Leg aus und behalten dabei den ersten und letzten Punkt.
+
 ### Fehlende Informationen
 
 Jedes dokumentierte Feld ist immer vorhanden (API-Konventionen §5). Fehlendes wird so dargestellt:
@@ -158,6 +184,7 @@ Jedes dokumentierte Feld ist immer vorhanden (API-Konventionen §5). Fehlendes w
 | Preis unbekannt                                                | `"price": null`, **nie** `amount: 0` |
 | Preis ist keine Spanne                                         | `"price_upper": null`                |
 | genauer Punkt unbekannt                                        | `"coordinates": null`                |
+| Streckenverlauf unbekannt (z. B. Flug)                         | `"geometry": null`                   |
 | Alter eines Reisenden nicht angegeben (Request)                | `"age": null` oder Feld weglassen    |
 | Quelle liefert gar keine Tarife (z. B. nur Fahrplan)           | `"offers": null`                     |
 | Bekanntermaßen keine Angebote (z. B. Buchung noch nicht offen) | `"offers": []`                       |
@@ -199,6 +226,13 @@ Beispiele für alle Fälle liegen in [`examples/`](examples/).
 ## 5. Versionierung
 
 `contract_version` steht in jeder Antwort. Neue optionale Felder oder neue Enum-Werte, die der Aufrufer ignorieren kann, erhöhen die Nebenversion (`1.1`). Entfernen, Umbenennen oder Bedeutungsänderungen erhöhen die Hauptversion und den Pfad (`/api/v2/`). Der Aufrufer lehnt Antworten mit anderer Hauptversion ab.
+
+Ein Aufrufer muss Antworten aller Nebenversionen derselben Hauptversion verstehen. Fehlt ein Feld, das erst eine spätere Nebenversion eingeführt hat, gilt es als `null`.
+
+| Version | Änderung |
+| ------- | -------- |
+| `1.0`   | erste Fassung |
+| `1.1`   | `Leg.geometry` (Streckenverlauf), neue Modi `walk` und `car`. Klargestellt: `Stop.location_id` ist bei Umstiegshaltestellen `null`. Ein 1.1-Service sendet `geometry` immer (`null`, wenn unbekannt); in 1.0-Antworten fehlt es. |
 
 ## 6. Offene Punkte zur Abstimmung
 

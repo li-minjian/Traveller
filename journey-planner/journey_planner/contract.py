@@ -27,7 +27,7 @@ from decimal import Decimal, InvalidOperation
 from enum import StrEnum
 from typing import Any, Protocol, runtime_checkable
 
-CONTRACT_VERSION = "1.0"
+CONTRACT_VERSION = "1.1"
 
 #: Location IDs and service IDs: lowercase slug, e.g. "berlin", "frankfurt-am-main".
 ID_PATTERN = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
@@ -47,6 +47,12 @@ class TransportMode(StrEnum):
     BUS = "bus"
     FERRY = "ferry"
     TAXI = "taxi"  # taxi and ride-hailing (Uber, Bolt, ...); ``Leg.operator`` names the company
+    WALK = "walk"  # on foot, e.g. to the first stop or between two stops of a change (since 1.1)
+    CAR = "car"  # driving oneself, own or rented car (since 1.1)
+
+
+#: Modes without a vehicle of their own: a leg on foot is not a transfer.
+NON_VEHICLE_MODES = frozenset({TransportMode.WALK})
 
 
 class SearchStatus(StrEnum):
@@ -526,19 +532,21 @@ class Money:
 class Stop:
     """Where a leg starts or ends.
 
-    ``location_id`` uses the same IDs as the request (city level). ``name`` and
+    ``location_id`` uses the same IDs as the request (city level), ``None`` if not
+    known (e.g. a stop where travellers change on the way). ``name`` and
     ``code`` describe the concrete station or airport, e.g. "Berlin Brandenburg"/"BER".
     ``coordinates`` is the exact point if known (always set for taxi pickups/drop-offs).
     """
 
-    location_id: str
+    location_id: str | None
     name: str | None = None
     code: str | None = None
     coordinates: Coordinates | None = None
 
     def __post_init__(self) -> None:
         errors = _Errors()
-        _check_id(errors, "location_id", self.location_id)
+        if self.location_id is not None:
+            _check_id(errors, "location_id", self.location_id)
         errors.raise_if_any()
 
     def to_dict(self) -> dict[str, Any]:
@@ -555,7 +563,9 @@ class Stop:
         mapping = _require_mapping(data, errors)
         errors.raise_if_any()
         assert mapping is not None
-        location_id = _get_str(mapping, "location_id", errors)
+        if "location_id" not in mapping:
+            errors.add("location_id", "This field is required.")
+        location_id = _get_str(mapping, "location_id", errors, nullable=True)
         name = _get_str(mapping, "name", errors, nullable=True)
         code = _get_str(mapping, "code", errors, nullable=True)
         coordinates = _get_object(mapping, "coordinates", Coordinates.from_dict, errors, nullable=True)
@@ -565,11 +575,16 @@ class Stop:
 
 @dataclass(frozen=True, slots=True)
 class Leg:
-    """One ride in one vehicle (a single flight, a single train, a single taxi ride).
+    """One ride in one vehicle (a single flight, a single train, a single taxi ride),
+    or one stretch on foot (``walk``) or by own car (``car``).
 
     ``is_on_demand``: no timetable; the vehicle comes when booked (taxi, Uber).
     ``departure_at`` is then the earliest expected pickup and ``arrival_at`` an
     estimate from the expected driving time.
+
+    ``geometry``: course of the leg for the map, points (latitude, longitude) in
+    travel order, at least two; ``None`` = unknown (e.g. flights). If set, both
+    stops have coordinates. The line need not hit them exactly.
     """
 
     mode: TransportMode
@@ -580,9 +595,15 @@ class Leg:
     operator: str | None = None
     service_number: str | None = None
     is_on_demand: bool = False
+    geometry: tuple[tuple[float, float], ...] | None = None
 
     def __post_init__(self) -> None:
         errors = _Errors()
+        if self.geometry is not None:
+            _check_geometry(errors, self.geometry)
+            for key, stop in (("origin", self.origin), ("destination", self.destination)):
+                if stop.coordinates is None:
+                    errors.add(f"{key}.coordinates", "Must be set when the leg has a geometry.")
         _check_aware(errors, "departure_at", self.departure_at)
         _check_aware(errors, "arrival_at", self.arrival_at)
         if _is_aware(self.departure_at) and _is_aware(self.arrival_at) and self.arrival_at < self.departure_at:
@@ -603,6 +624,7 @@ class Leg:
             "operator": self.operator,
             "service_number": self.service_number,
             "is_on_demand": self.is_on_demand,
+            "geometry": None if self.geometry is None else [[lat, lng] for lat, lng in self.geometry],
         }
 
     @classmethod
@@ -619,6 +641,8 @@ class Leg:
         operator = _get_str(mapping, "operator", errors, nullable=True)
         service_number = _get_str(mapping, "service_number", errors, nullable=True)
         is_on_demand = _get_bool(mapping, "is_on_demand", errors)
+        # Since 1.1; a 1.0 service does not send it, which means unknown.
+        geometry = _parse_geometry(mapping.get("geometry"), errors)
         errors.raise_if_any()
         return cls(
             mode=mode,  # type: ignore[arg-type]
@@ -629,7 +653,36 @@ class Leg:
             operator=operator,
             service_number=service_number,
             is_on_demand=is_on_demand,  # type: ignore[arg-type]
+            geometry=geometry,
         )
+
+
+def _check_geometry(errors: _Errors, geometry: Sequence[tuple[float, float]]) -> None:
+    if len(geometry) < 2:
+        errors.add("geometry", "Needs at least two points.")
+    for index, (latitude, longitude) in enumerate(geometry):
+        if not -90 <= latitude <= 90 or not -180 <= longitude <= 180:
+            errors.add(f"geometry.{index}", "Must be [latitude, longitude] within -90..90 and -180..180.")
+
+
+def _parse_geometry(value: Any, errors: _Errors) -> tuple[tuple[float, float], ...] | None:
+    """``[[latitude, longitude], ...]`` -> tuple of points; ``None``/missing -> ``None``."""
+    if value is None:
+        return None
+    if not isinstance(value, list):
+        errors.add("geometry", "Must be a list of [latitude, longitude] points or null.")
+        return None
+    points: list[tuple[float, float]] = []
+    for index, point in enumerate(value):
+        if (
+            not isinstance(point, list)
+            or len(point) != 2
+            or any(isinstance(n, bool) or not isinstance(n, int | float) for n in point)
+        ):
+            errors.add(f"geometry.{index}", "Must be [latitude, longitude].")
+            continue
+        points.append((float(point[0]), float(point[1])))
+    return tuple(points)
 
 
 @dataclass(frozen=True, slots=True)
@@ -758,7 +811,9 @@ class Journey:
 
     @property
     def transfer_count(self) -> int:
-        return len(self.legs) - 1
+        """Changes between vehicles; legs on foot do not count."""
+        rides = [leg for leg in self.legs if leg.mode not in NON_VEHICLE_MODES]
+        return max(len(rides) - 1, 0)
 
     @property
     def modes(self) -> frozenset[TransportMode]:

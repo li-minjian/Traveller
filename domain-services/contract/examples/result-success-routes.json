@@ -1,0 +1,238 @@
+{
+  "contract_version": "1.1",
+  "service_id": "routes",
+  "status": "success",
+  "journeys": [
+    {
+      "id": "mock-routes-transit-20261215T0530",
+      "provider_id": "mock-routes",
+      "legs": [
+        {
+          "mode": "walk",
+          "origin": {
+            "location_id": "berlin",
+            "name": null,
+            "code": null,
+            "coordinates": {
+              "latitude": 52.5251,
+              "longitude": 13.3694
+            }
+          },
+          "destination": {
+            "location_id": null,
+            "name": "Berlin Hbf (tief)",
+            "code": null,
+            "coordinates": {
+              "latitude": 52.5249,
+              "longitude": 13.3696
+            }
+          },
+          "departure_at": "2026-12-15T05:30:00+01:00",
+          "arrival_at": "2026-12-15T05:36:00+01:00",
+          "operator": null,
+          "service_number": null,
+          "is_on_demand": false,
+          "geometry": [
+            [
+              52.5251,
+              13.3694
+            ],
+            [
+              52.5252,
+              13.3699
+            ],
+            [
+              52.5249,
+              13.3696
+            ]
+          ]
+        },
+        {
+          "mode": "train",
+          "origin": {
+            "location_id": null,
+            "name": "Berlin Hbf (tief)",
+            "code": null,
+            "coordinates": {
+              "latitude": 52.5249,
+              "longitude": 13.3696
+            }
+          },
+          "destination": {
+            "location_id": null,
+            "name": "Flughafen BER",
+            "code": null,
+            "coordinates": {
+              "latitude": 52.3649,
+              "longitude": 13.5101
+            }
+          },
+          "departure_at": "2026-12-15T05:42:00+01:00",
+          "arrival_at": "2026-12-15T06:12:00+01:00",
+          "operator": "Mock Rail",
+          "service_number": "FEX",
+          "is_on_demand": false,
+          "geometry": [
+            [
+              52.5249,
+              13.3696
+            ],
+            [
+              52.5096,
+              13.3758
+            ],
+            [
+              52.4754,
+              13.3653
+            ],
+            [
+              52.451,
+              13.389
+            ],
+            [
+              52.418,
+              13.438
+            ],
+            [
+              52.3905,
+              13.471
+            ],
+            [
+              52.372,
+              13.496
+            ],
+            [
+              52.3649,
+              13.5101
+            ]
+          ]
+        },
+        {
+          "mode": "walk",
+          "origin": {
+            "location_id": null,
+            "name": "Flughafen BER",
+            "code": null,
+            "coordinates": {
+              "latitude": 52.3649,
+              "longitude": 13.5101
+            }
+          },
+          "destination": {
+            "location_id": "berlin",
+            "name": null,
+            "code": null,
+            "coordinates": {
+              "latitude": 52.3667,
+              "longitude": 13.5033
+            }
+          },
+          "departure_at": "2026-12-15T06:12:00+01:00",
+          "arrival_at": "2026-12-15T06:20:00+01:00",
+          "operator": null,
+          "service_number": null,
+          "is_on_demand": false,
+          "geometry": [
+            [
+              52.3649,
+              13.5101
+            ],
+            [
+              52.3658,
+              13.5069
+            ],
+            [
+              52.3667,
+              13.5033
+            ]
+          ]
+        }
+      ],
+      "offers": [
+        {
+          "id": "mock-routes-transit-20261215T0530-0",
+          "provider_id": "mock-routes",
+          "price": {
+            "amount": 4.7,
+            "currency": "EUR",
+            "basis": "per_person"
+          },
+          "price_upper": null,
+          "availability": "unknown",
+          "is_price_estimate": true,
+          "fare_name": "Einzelfahrschein ABC",
+          "booking_url": null
+        }
+      ]
+    },
+    {
+      "id": "mock-routes-car-20261215T0530",
+      "provider_id": "mock-routes",
+      "legs": [
+        {
+          "mode": "car",
+          "origin": {
+            "location_id": "berlin",
+            "name": null,
+            "code": null,
+            "coordinates": {
+              "latitude": 52.5251,
+              "longitude": 13.3694
+            }
+          },
+          "destination": {
+            "location_id": "berlin",
+            "name": null,
+            "code": null,
+            "coordinates": {
+              "latitude": 52.3667,
+              "longitude": 13.5033
+            }
+          },
+          "departure_at": "2026-12-15T05:30:00+01:00",
+          "arrival_at": "2026-12-15T06:04:00+01:00",
+          "operator": null,
+          "service_number": null,
+          "is_on_demand": false,
+          "geometry": [
+            [
+              52.5251,
+              13.3694
+            ],
+            [
+              52.515,
+              13.379
+            ],
+            [
+              52.493,
+              13.386
+            ],
+            [
+              52.47,
+              13.408
+            ],
+            [
+              52.442,
+              13.44
+            ],
+            [
+              52.41,
+              13.47
+            ],
+            [
+              52.385,
+              13.49
+            ],
+            [
+              52.3667,
+              13.5033
+            ]
+          ]
+        }
+      ],
+      "offers": null
+    }
+  ],
+  "errors": [],
+  "retrieved_at": "2026-11-16T09:30:00Z"
+}
