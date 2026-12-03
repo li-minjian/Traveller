@@ -248,7 +248,34 @@ export function RouteMap({
     const current = stepsRef.current;
     const activeSet = new Set(activeRef.current);
     const anyActive = current.some((step) => activeSet.has(step.id));
-    const layer = L.layerGroup().addTo(map);
+    const layer = L.layerGroup();
+    let revealTimer: ReturnType<typeof setTimeout> | null = null;
+    let cancelReveal = () => {};
+
+    /** Add the route only once the camera has reached its final position. */
+    const revealAfterMove = () => {
+      let done = false;
+      const show = () => {
+        if (done) return;
+        done = true;
+        map.off('moveend', show);
+        map.off('zoomend', show);
+        if (revealTimer !== null) clearTimeout(revealTimer);
+        revealTimer = null;
+        layer.addTo(map);
+      };
+      map.on('moveend', show);
+      map.on('zoomend', show);
+      // A click on an already visible step may not move the map at all.
+      revealTimer = setTimeout(show, 1000);
+      cancelReveal = () => {
+        done = true;
+        map.off('moveend', show);
+        map.off('zoomend', show);
+        if (revealTimer !== null) clearTimeout(revealTimer);
+        revealTimer = null;
+      };
+    };
 
     for (const step of current) {
       if (STATIONARY.has(step.kind)) continue;
@@ -375,16 +402,32 @@ export function RouteMap({
       placedRef.current = true;
       boundsRef.current = single ? null : bounds;
       // A walk of 200 m needs a closer view than a ride across the city.
-      if (single) map.setView(bounds.getCenter(), 14, { animate, duration: 0.6 });
-      else if (animate) map.flyToBounds(bounds, { padding: [56, 56], maxZoom: 16, duration: 0.6 });
-      else map.fitBounds(bounds, { padding: [56, 56], maxZoom: 16, animate: false });
-    } else if (placedRef.current) {
-      // A new chat: nothing to show any more, back to the wide view.
-      placedRef.current = false;
-      boundsRef.current = null;
-      map.setView([50, 10], 4, { animate: false });
+      if (single) {
+        if (animate) revealAfterMove();
+        map.setView(bounds.getCenter(), 14, { animate, duration: 0.6 });
+        if (!animate) layer.addTo(map);
+      } else if (animate) {
+        revealAfterMove();
+        map.flyToBounds(bounds, {
+          padding: [56, 56],
+          maxZoom: 16,
+          duration: 0.6,
+        });
+      } else {
+        map.fitBounds(bounds, { padding: [56, 56], maxZoom: 16, animate: false });
+        layer.addTo(map);
+      }
+    } else {
+      layer.addTo(map);
+      if (placedRef.current) {
+        // A new chat: nothing to show any more, back to the wide view.
+        placedRef.current = false;
+        boundsRef.current = null;
+        map.setView([50, 10], 4, { animate: false });
+      }
     }
     return () => {
+      cancelReveal();
       layer.remove();
     };
   }, [stepsKey, activeKey, candidatesKey, candidatesOnly, areaKey, onStepClick]);
