@@ -647,7 +647,7 @@ export function TripPlanPanel({
         )}
       </header>
 
-      <div className="min-h-0 flex-1 overflow-y-auto pb-5 [scrollbar-gutter:stable] max-[1000px]:overflow-visible">
+      <div className="min-h-0 flex-1 overflow-y-auto pb-5 max-[1000px]:overflow-visible">
         {issue && (
           <div className={`sticky top-0 z-20 bg-canvas pt-1 pb-3 ${panelPadding}`}>
             <div
