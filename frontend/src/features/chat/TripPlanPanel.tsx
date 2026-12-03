@@ -119,12 +119,12 @@ function DayTimeline({
                 aria-selected={isSelected}
                 disabled={day.locked}
                 onClick={() => onSelect(day.date)}
-                className={`relative z-10 flex h-[78px] w-[77px] shrink-0 flex-col items-start justify-start gap-[3px] rounded-[13px] p-2.5 text-left transition-colors ${
+                className={`relative z-10 flex h-[78px] w-[77px] shrink-0 flex-col items-start justify-start gap-[3px] rounded-[13px] border-2 p-2.5 text-left transition-colors ${
                   day.locked
-                    ? 'cursor-not-allowed border border-dashed border-line bg-mist/60 text-muted'
+                    ? 'cursor-not-allowed border-dashed border-line bg-mist/60 text-muted'
                     : isSelected
-                      ? 'bg-[#b2ebdf]'
-                      : 'bg-mint hover:bg-[#cff0e8]'
+                      ? 'border-[#b2ebdf] bg-mint'
+                      : 'border-transparent bg-mint hover:bg-[#cff0e8]'
                 }`}
                 title={day.locked ? 'Planning single days comes later' : undefined}
               >

@@ -5,6 +5,7 @@ import { useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { greatCircle } from './route';
 import type { RoutePoint, RouteStep } from './route';
+import { loadCachedTile, precacheTiles } from './tileCache';
 
 type Props = {
   /** The steps of the chosen day; empty before any search. */
@@ -30,7 +31,7 @@ type Props = {
 export type SearchArea = { lat: number; lng: number; radiusKm: number; label: string };
 export type Candidate = { id: string; number: number; name: string; lat: number; lng: number };
 
-const TILES = 'https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png';
+const TILES = 'https://tile.openstreetmap.org/{z}/{x}/{y}.png';
 const ATTRIBUTION =
   '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors';
 /** The colours of the sections in the plan: flights blue, ways on the ground amber. */
@@ -73,13 +74,60 @@ function pin(place: RoutePoint): { text: string; color: string } | null {
 }
 
 function stepLine(step: RouteStep): [number, number][] {
-  if (step.kind === 'flight') return greatCircle(step.from, step.to);
+  // The backend's exact path wins for every mode. Flights currently have no
+  // shape, so they fall back to the great-circle arc.
   if (step.line && step.line.length > 1) return step.line;
+  if (step.kind === 'flight') return greatCircle(step.from, step.to);
   return [
     [step.from.lat, step.from.lng],
     [step.to.lat, step.to.lng],
   ];
 }
+
+/**
+ * Leaflet tile layer backed by Cache Storage. When a tile is cached it is
+ * loaded from a local blob; otherwise it is fetched, stored and then shown.
+ * Without Cache Storage (e.g. jsdom) the normal image URL is used.
+ */
+type TileLayerConstructor = new (
+  url: string,
+  options?: L.TileLayerOptions,
+) => L.TileLayer;
+
+const CachedTileLayer = L.TileLayer.extend({
+  createTile(this: L.TileLayer, coords: L.Coords, done: L.DoneCallback) {
+    const tile = document.createElement('img');
+    tile.alt = '';
+    tile.setAttribute('role', 'presentation');
+    const url = this.getTileUrl(coords);
+
+    const fallback = () => {
+      tile.onload = () => done(undefined, tile);
+      tile.onerror = () => done(new Error('Tile failed to load'), tile);
+      tile.src = url;
+    };
+
+    void loadCachedTile(url)
+      .then((blob) => {
+        if (!blob) {
+          fallback();
+          return;
+        }
+        const objectUrl = URL.createObjectURL(blob);
+        tile.onload = () => {
+          URL.revokeObjectURL(objectUrl);
+          done(undefined, tile);
+        };
+        tile.onerror = () => {
+          URL.revokeObjectURL(objectUrl);
+          fallback();
+        };
+        tile.src = objectUrl;
+      })
+      .catch(fallback);
+    return tile;
+  },
+}) as unknown as TileLayerConstructor;
 
 /**
  * Right panel: one map with the places and lines of the chosen day. It shows
@@ -121,6 +169,31 @@ export function RouteMap({
     areaRef.current = area;
   });
 
+  // Warm the tile cache around the places of this day in the background.
+  // The tile layer still fetches anything else on demand.
+  useEffect(() => {
+    const points = [
+      ...stepsRef.current.flatMap((step) => [step.from, step.to]),
+      ...candidatesRef.current.map((candidate) => ({
+        lat: candidate.lat,
+        lng: candidate.lng,
+      })),
+    ];
+    const unique = [
+      ...new Map(
+        points.map((point) => [
+          `${point.lat.toFixed(4)},${point.lng.toFixed(4)}`,
+          point,
+        ]),
+      ).values(),
+    ];
+    if (unique.length === 0) return;
+    const timer = setTimeout(() => {
+      void precacheTiles(unique);
+    }, 1200);
+    return () => clearTimeout(timer);
+  }, [stepsKey, candidatesKey]);
+
   // Create the map once; StrictMode mounts effects twice in development.
   useEffect(() => {
     const container = containerRef.current;
@@ -132,7 +205,11 @@ export function RouteMap({
       minZoom: 2,
       maxZoom: 19,
     }).setView([50, 10], 4);
-    L.tileLayer(TILES, { attribution: ATTRIBUTION, subdomains: 'abc', maxZoom: 19 }).addTo(map);
+    const tiles =
+      typeof caches !== 'undefined'
+        ? new CachedTileLayer(TILES, { attribution: ATTRIBUTION, maxZoom: 19 })
+        : L.tileLayer(TILES, { attribution: ATTRIBUTION, maxZoom: 19 });
+    tiles.addTo(map);
     L.control.zoom({ position: 'topright' }).addTo(map);
     mapRef.current = map;
 
