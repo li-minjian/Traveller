@@ -15,6 +15,7 @@ Basis-URLs in der lokalen Entwicklung:
 | `GET` | [`/api/v1/planning-sessions/{id}/trip-state/`](#get-apiv1planning-sessionsidtrip-state) | Reise-State einer Planungssitzung abrufen |
 | `POST` | [`/api/v1/planning-sessions/{id}/messages/`](#post-apiv1planning-sessionsidmessages) | Nachricht oder Formularwerte an den Main-Agent senden, Antwort erhalten |
 | `GET` | [`/api/v1/planning-sessions/{id}/messages/`](#get-apiv1planning-sessionsidmessages) | Gesprächsverlauf einer Planungssitzung abrufen |
+| `GET` | [`/api/v1/planning-sessions/{id}/itinerary/`](#get-apiv1planning-sessionsiditinerary) | gespeicherte Reise von Tür zu Tür abrufen (Versuch) |
 | `GET` | [`/api/v1/reference-cases/`](#get-apiv1reference-cases) | historische Benchmark-Fälle auflisten |
 | `GET` | [`/api/v1/reference-cases/{id}/`](#get-apiv1reference-casesid) | einzelnen Benchmark-Fall mit Referenzinformationen abrufen |
 
@@ -466,6 +467,35 @@ Bei `400` und `503` wird nichts gespeichert, weder Nachrichten noch Reise-State.
 Kein Fehler ist ein einzelner Ort in `fields`, der dem jeweils anderen bekannten Wert gleicht: Der Ort wechselt die Rolle, siehe [oben](#post-apiv1planning-sessionsidmessages).
 
 **Kein Fehlerstatus** ist ein Ausfall der Suche: Ist der Journey Planner nicht erreichbar oder meldet er selbst einen Fehler, antwortet der Endpunkt mit `201`. `reply.content` erklärt den Ausfall, `reply.result.status` ist `error`, und die Angaben bleiben im Reise-State gespeichert.
+
+---
+
+## `GET /api/v1/planning-sessions/{id}/itinerary/`
+
+> Versuch auf dem Testbranch, noch nicht abgestimmt. Alles dazu steht in [DOOR_TO_DOOR.md](DOOR_TO_DOOR.md).
+
+Liefert die gespeicherte Reise der Sitzung: den gewählten Flug, die Adressen von Start und Unterkunft und die Wege dazwischen, jeweils mit Abschnitten, Zeiten und der Linie für die Karte. Solange keine Verbindung gewählt ist, ist `status` `empty` und `routes` leer. Aufbau, Beispielantwort und Regeln: [DOOR_TO_DOOR.md](DOOR_TO_DOOR.md#schnittstellen).
+
+Dazu gehören zwei Ergänzungen an `POST …/messages/`:
+
+- `fields` darf `selected_journey` enthalten, die ID einer Verbindung aus dem letzten Suchergebnis der Sitzung. Der Agent übernimmt sie als gewählten Flug und antwortet mit der nächsten Frage. Eine unbekannte ID ergibt `400` mit `fields.selected_journey`. `selected_journey` ist kein Feld des Reise-States.
+- Hat die Sitzung ein Suchergebnis und ändert die Nachricht den Reise-State nicht, prüft der Agent vor Fall 3 zuerst, ob die Nachricht eine Verbindung wählt, eine Adresse nennt oder ein Verkehrsmittel für den Weg zum Flughafen. Dann plant er weiter, statt neu zu suchen; `result` ist `null`.
+
+| Fall | Status | `error.code` |
+| --- | --- | --- |
+| Sitzung unbekannt oder aus einem anderen Browser | `404` | `not_found` |
+
+Für die Tage am Ziel kommen dazu: die Felder `items` und `day_ways` in dieser Antwort, `places.accommodation.info` für eine Unterkunft aus der Liste, das Feld `suggestions` an jeder Antwort des Agenten sowie `fields.picked_place` und `fields.selected_day` beim Senden. Beschrieben in [DAY_PLAN.md](DAY_PLAN.md#schnittstellen).
+
+Für das Gespräch kommen dazu: das Feld `choices` an einer Antwort des Agenten (die Wege zum Anklicken, sonst `null`), `fields.way_choices` beim Senden (zum Beispiel `{"access": "mode:taxi"}`), die Verkehrsart `walk` und an `suggestions` die Felder `radius_km`, `query`, `offset`, `total` und `has_more`; `suggestions.date` kann auch bei Sehenswürdigkeiten und Restaurants `null` sein. Beschrieben in [CONVERSATION.md](CONVERSATION.md).
+
+Für Klicks im Plan kommen dazu: `fields.day_ends` (wo ein Tag beginnt und endet) und `fields.entry` (Uhrzeit einer offenen Idee setzen oder sie entfernen) beim Senden, sowie `day_ends` und `way_choices` im Reiseplan. Ein Klick (`way_choices`, `day_ends`, `entry`) wird ohne Text geschickt; das Backend speichert dazu eine Nachricht des Nutzers in Worten und gibt sie als `user_message` zurück. Beschrieben in [DAY_PLAN.md](DAY_PLAN.md#schnittstellen).
+
+Bei Hin- und Rückflug enthält `routes` bis zu sechs Einträge in Reisereihenfolge: `access`, `main`, `egress`, `return_access`, `return`, `return_egress`. `modes` und `options` haben einen Schlüssel je Weg. Siehe [DOOR_TO_DOOR.md](DOOR_TO_DOOR.md#rückreise).
+
+**Zwei Nachrichten gleichzeitig:** Schickt ein Client zwei Nachrichten derselben Sitzung zur selben Zeit, wartet die zweite, bis die erste gespeichert ist. Keine überschreibt, was die andere über die Reise gelernt hat.
+
+**Wenn das LLM ausfällt:** Ein einzelnes Rate-Limit wird nach kurzer Wartezeit einmal wiederholt. Scheitert das LLM danach nur beim Formulieren der Antwort, kommt `201` mit dem Text, den der Code selbst schreibt; die Angaben sind gespeichert. Scheitert es schon beim Lesen der Nachricht, kommt `503` und nichts ist gespeichert.
 
 ---
 

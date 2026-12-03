@@ -151,3 +151,13 @@ export function dayTabLabel(departure: string | null, offset: number): string {
   }).format(date);
   return `${weekday} ${date.getDate()}.`;
 }
+
+/** 85 → "85,00 €": an amount without "per person" or "total". */
+export function formatAmount(amount: number, currency: string) {
+  try {
+    return new Intl.NumberFormat('de-DE', { style: 'currency', currency }).format(amount);
+  } catch {
+    // Unknown currency code.
+    return `${amount} ${currency}`;
+  }
+}

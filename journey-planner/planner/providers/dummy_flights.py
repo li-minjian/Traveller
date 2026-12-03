@@ -14,6 +14,8 @@ import zlib
 from functools import lru_cache
 from zoneinfo import ZoneInfo
 
+from planner.providers.hubs import airport_stop
+
 # key -> (display name, time zone, further names the search accepts)
 PLACES = {
     "berlin": ("Berlin", "Europe/Berlin", ("ber",)),
@@ -213,6 +215,8 @@ class DummyFlightProvider:
                 "arrival": arrival.isoformat(),
                 "carrier": "Example Air",
                 "number": number,
+                "origin_stop": airport_stop(start),
+                "destination_stop": airport_stop(end),
             })
         return {
             "id": journey_id,
@@ -221,6 +225,8 @@ class DummyFlightProvider:
                 "id": f"{journey_id}-a",
                 "provider": self.name,
                 "price": {"amount": price, "currency": "EUR", "basis": "per_person"},
+                "is_price_estimate": False,
+                "booking_url": None,
             }],
         }
 
