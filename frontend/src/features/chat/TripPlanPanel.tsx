@@ -57,7 +57,7 @@ const issueCopy: Record<PlanIssue['reason'], { title: string; text: string }> = 
   },
 };
 
-const panelPadding = 'pl-9 pr-8 max-[1280px]:px-6 max-[700px]:px-4';
+const panelPadding = 'px-5 max-[1280px]:px-4 max-[700px]:px-4';
 const chipBase =
   'inline-flex h-[28px] max-w-full items-center whitespace-nowrap rounded-[18px] border px-3 font-ui text-[10px] font-medium leading-none transition-colors';
 const chipButton = `${chipBase} border-[#e3e9e7] bg-white text-[#08252a] hover:border-[#b7d5cb] hover:bg-tint`;
@@ -119,13 +119,13 @@ function DayTimeline({
   }, []);
 
   return (
-    <footer className={`shrink-0 pt-3 pb-6 ${panelPadding}`}>
+    <footer className={`shrink-0 pt-3 pb-[25px] ${panelPadding}`}>
       <div
         ref={scrollerRef}
         className="overflow-x-auto pb-2 [scrollbar-color:#b7cec6_transparent] [scrollbar-width:thin] [&::-webkit-scrollbar]:h-1.5 [&::-webkit-scrollbar-thumb]:rounded-full [&::-webkit-scrollbar-thumb]:bg-[#b7cec6] [&::-webkit-scrollbar-track]:rounded-full [&::-webkit-scrollbar-track]:bg-[#edf3f0]"
       >
         <div
-          className="relative flex w-max min-w-full items-center gap-[10px] p-[5px]"
+          className="relative flex w-max min-w-full items-center gap-[10px] p-[5px] pr-10"
           role="tablist"
           aria-label="Days of the trip"
         >
@@ -610,7 +610,7 @@ export function TripPlanPanel({
       className="flex h-full min-h-0 min-w-0 flex-col overflow-hidden border-r border-line bg-canvas max-[1000px]:h-auto max-[1000px]:min-h-[70dvh] max-[1000px]:border-b max-[1000px]:border-r-0"
       aria-label="Trip plan"
     >
-      <header className={`shrink-0 pt-[34px] pb-4 ${panelPadding}`}>
+      <header className={`shrink-0 pt-[25px] pb-4 ${panelPadding}`}>
         <h2 className="truncate font-ui text-[10px] font-semibold tracking-[1.5px] text-teal uppercase">
           {route ? route.title : 'Your trip'}
         </h2>
@@ -647,30 +647,29 @@ export function TripPlanPanel({
         )}
       </header>
 
-      {issue && (
-        <div className={`shrink-0 pb-3 ${panelPadding}`}>
-          <div
-            className="flex items-start gap-2.5 rounded-[9px] border border-[#e7c4ba] bg-[#fdf4f1] px-3 py-2.5"
-            role="alert"
-          >
-            <TriangleAlert
-              size={14}
-              className="mt-px shrink-0 text-[#a4462c]"
-              aria-hidden="true"
-            />
-            <div className="min-w-0">
-              <p className="m-0 font-ui text-[11px] font-semibold text-[#7a2e1c]">
-                {issueCopy[issue.reason].title}
-              </p>
-              <p className="mt-0.5 mb-0 font-ui text-[10px] leading-snug text-[#8a4a35]">
-                {issueCopy[issue.reason].text}
-              </p>
+      <div className="min-h-0 flex-1 overflow-y-auto pb-5 [scrollbar-gutter:stable] max-[1000px]:overflow-visible">
+        {issue && (
+          <div className={`sticky top-0 z-20 bg-canvas pt-1 pb-3 ${panelPadding}`}>
+            <div
+              className="flex items-start gap-2.5 rounded-[9px] border border-[#e7c4ba] bg-[#fdf4f1] px-3 py-2.5"
+              role="alert"
+            >
+              <TriangleAlert
+                size={14}
+                className="mt-px shrink-0 text-[#a4462c]"
+                aria-hidden="true"
+              />
+              <div className="min-w-0">
+                <p className="m-0 font-ui text-[11px] font-semibold text-[#7a2e1c]">
+                  {issueCopy[issue.reason].title}
+                </p>
+                <p className="mt-0.5 mb-0 font-ui text-[10px] leading-snug text-[#8a4a35]">
+                  {issueCopy[issue.reason].text}
+                </p>
+              </div>
             </div>
           </div>
-        </div>
-      )}
-
-      <div className="min-h-0 flex-1 overflow-y-auto pb-5 [scrollbar-gutter:stable] max-[1000px]:overflow-visible">
+        )}
         {!route || !day ? (
           <EmptyPlan />
         ) : (

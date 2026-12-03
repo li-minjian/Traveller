@@ -988,7 +988,7 @@ export function ChatPage() {
           />
 
           <form
-            className="m-3.5 mt-2 flex shrink-0 items-center gap-1.5 rounded-xl border border-[#dfe8e4] bg-white p-2.5 shadow-[0_2px_10px_rgb(0_21_26/0.05)] transition focus-within:border-[#8cc7bd] focus-within:ring-2 focus-within:ring-teal/10"
+            className="m-4 mt-2 flex shrink-0 items-center gap-1.5 rounded-xl border border-[#dfe8e4] bg-white p-2.5 shadow-[0_2px_10px_rgb(0_21_26/0.05)] transition focus-within:border-[#8cc7bd] focus-within:ring-2 focus-within:ring-teal/10"
             onSubmit={send}
           >
             <label htmlFor={inputId} className="sr-only">

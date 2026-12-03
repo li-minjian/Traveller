@@ -412,11 +412,11 @@ export function RouteMap({
 
   return (
     <aside
-      className={`flex min-h-0 min-w-0 flex-col overflow-hidden bg-mist pt-[34px] pr-[26px] pb-6 pl-6 max-[1000px]:h-auto max-[1000px]:min-h-[460px] ${
+      className={`flex min-h-0 min-w-0 flex-col overflow-hidden bg-mist pt-[25px] pr-[15px] pb-5 pl-[15px] max-[1000px]:h-auto max-[1000px]:min-h-[460px] ${
         expanded ? 'fixed inset-0 z-[60] h-dvh' : 'h-full'
       }`}
     >
-      <div className="flex shrink-0 items-center justify-between gap-3 pb-4">
+      <div className="flex shrink-0 items-center justify-between gap-3 pb-[15px]">
         <p className="truncate font-ui text-[10px] font-semibold tracking-[1.4px] text-teal uppercase">
           Route overview
         </p>
