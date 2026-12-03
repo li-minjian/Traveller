@@ -1,5 +1,6 @@
 import { Clock, Info, Lightbulb, Lock, Shuffle, Trash2, TriangleAlert } from 'lucide-react';
 import { useEffect, useId, useRef, useState } from 'react';
+import type { PointerEvent as ReactPointerEvent } from 'react';
 import type { DayItem } from '../../api/client';
 import { formatAmount, localTime } from './format';
 import type {
@@ -610,6 +611,7 @@ export function TripPlanPanel({
     top: number;
     height: number;
   } | null>(null);
+  const planDrag = useRef<{ y: number; top: number } | null>(null);
 
   // The plan uses an overlay scrollbar: it sits centred in the 20 px right gap
   // instead of taking width away from the rows. The native bar is hidden.
@@ -642,6 +644,42 @@ export function TripPlanPanel({
       observer?.disconnect();
     };
   }, [day, issue, rows.length]);
+
+  function startPlanDrag(event: ReactPointerEvent<HTMLDivElement>) {
+    const element = planScroller.current;
+    if (!element) return;
+    planDrag.current = { y: event.clientY, top: element.scrollTop };
+    try {
+      event.currentTarget.setPointerCapture(event.pointerId);
+    } catch {
+      // Synthetic pointers and already released ones have no capture.
+    }
+    event.preventDefault();
+  }
+
+  function movePlanDrag(event: ReactPointerEvent<HTMLDivElement>) {
+    const element = planScroller.current;
+    const start = planDrag.current;
+    if (!element || !start) return;
+    const track = element.clientHeight - 32;
+    const maxScroll = element.scrollHeight - element.clientHeight;
+    const thumb = Math.max(
+      24,
+      (element.clientHeight / element.scrollHeight) * track,
+    );
+    const ratio = maxScroll / Math.max(1, track - thumb);
+    element.scrollTop = start.top + (event.clientY - start.y) * ratio;
+  }
+
+  function endPlanDrag(event: ReactPointerEvent<HTMLDivElement>) {
+    if (!planDrag.current) return;
+    planDrag.current = null;
+    try {
+      event.currentTarget.releasePointerCapture(event.pointerId);
+    } catch {
+      // The pointer may already have been released.
+    }
+  }
 
   return (
     <section
@@ -815,11 +853,16 @@ export function TripPlanPanel({
             </button>
             <div className="relative w-[10px] flex-1">
               <div
-                className="absolute w-[10px] rounded-full bg-[#b7cec6]"
+                className="absolute left-[2px] w-[6px] cursor-grab rounded-full bg-[#b7cec6] active:cursor-grabbing"
                 style={{
                   top: `${planThumb.top}px`,
                   height: `${planThumb.height}px`,
+                  touchAction: 'none',
                 }}
+                onPointerDown={startPlanDrag}
+                onPointerMove={movePlanDrag}
+                onPointerUp={endPlanDrag}
+                onPointerCancel={endPlanDrag}
               />
             </div>
             <button
