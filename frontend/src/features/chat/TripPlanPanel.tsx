@@ -617,7 +617,7 @@ export function TripPlanPanel({
     const element = planScroller.current;
     if (!element) return;
     const update = () => {
-      const track = element.clientHeight - 8;
+      const track = element.clientHeight - 32;
       const scrollable = element.scrollHeight - element.clientHeight;
       if (scrollable <= 0 || track <= 0) {
         setPlanThumb(null);
@@ -794,17 +794,52 @@ export function TripPlanPanel({
         )}
         </div>
         {planThumb && (
-          <div
-            className="pointer-events-none absolute inset-y-1 right-[8px] z-10 w-1"
-            aria-hidden="true"
-          >
-            <div
-              className="absolute w-1 rounded-full bg-[#b7cec6]"
-              style={{
-                top: `${planThumb.top}px`,
-                height: `${planThumb.height}px`,
+          <div className="absolute inset-y-1 right-[5px] z-10 flex w-[10px] flex-col items-center">
+            <button
+              type="button"
+              className="grid h-3 w-[10px] place-items-center text-[#7b8e88] transition-colors hover:text-ink"
+              aria-label="Scroll the plan up"
+              onClick={() => {
+                const element = planScroller.current;
+                if (element)
+                  element.scrollBy({
+                    top: -element.clientHeight * 0.8,
+                    behavior: 'smooth',
+                  });
               }}
-            />
+            >
+              <span
+                className="h-0 w-0 border-x-[4px] border-b-[5px] border-x-transparent border-b-current"
+                aria-hidden="true"
+              />
+            </button>
+            <div className="relative w-1 flex-1">
+              <div
+                className="absolute w-1 rounded-full bg-[#b7cec6]"
+                style={{
+                  top: `${planThumb.top}px`,
+                  height: `${planThumb.height}px`,
+                }}
+              />
+            </div>
+            <button
+              type="button"
+              className="grid h-3 w-[10px] place-items-center text-[#7b8e88] transition-colors hover:text-ink"
+              aria-label="Scroll the plan down"
+              onClick={() => {
+                const element = planScroller.current;
+                if (element)
+                  element.scrollBy({
+                    top: element.clientHeight * 0.8,
+                    behavior: 'smooth',
+                  });
+              }}
+            >
+              <span
+                className="h-0 w-0 border-x-[4px] border-t-[5px] border-x-transparent border-t-current"
+                aria-hidden="true"
+              />
+            </button>
           </div>
         )}
       </div>
