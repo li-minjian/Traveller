@@ -797,7 +797,7 @@ export function TripPlanPanel({
           <div className="absolute inset-y-1 right-[5px] z-10 flex w-[10px] flex-col items-center">
             <button
               type="button"
-              className="grid h-3 w-[10px] place-items-center text-[#7b8e88] transition-colors hover:text-ink"
+              className="grid h-3 w-[10px] place-items-center text-[#b7cec6]"
               aria-label="Scroll the plan up"
               onClick={() => {
                 const element = planScroller.current;
@@ -813,9 +813,9 @@ export function TripPlanPanel({
                 aria-hidden="true"
               />
             </button>
-            <div className="relative w-1 flex-1">
+            <div className="relative w-[10px] flex-1">
               <div
-                className="absolute w-1 rounded-full bg-[#b7cec6]"
+                className="absolute w-[10px] rounded-full bg-[#b7cec6]"
                 style={{
                   top: `${planThumb.top}px`,
                   height: `${planThumb.height}px`,
@@ -824,7 +824,7 @@ export function TripPlanPanel({
             </div>
             <button
               type="button"
-              className="grid h-3 w-[10px] place-items-center text-[#7b8e88] transition-colors hover:text-ink"
+              className="grid h-3 w-[10px] place-items-center text-[#b7cec6]"
               aria-label="Scroll the plan down"
               onClick={() => {
                 const element = planScroller.current;
