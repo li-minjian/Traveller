@@ -19,6 +19,8 @@ type Props = {
   datesLabel: string | null;
   travellersLabel: string | null;
   budgetLabel: string | null;
+  /** The plan costs more than the budget: the budget chip is highlighted. */
+  overBudget?: boolean;
   onOpenDetails: () => void;
   onSelectDay: (date: string) => void;
   onHover: (id: string | null) => void;
@@ -59,6 +61,8 @@ const panelPadding = 'pl-9 pr-8 max-[1280px]:px-6 max-[700px]:px-4';
 const chipBase =
   'inline-flex h-[28px] max-w-full items-center whitespace-nowrap rounded-[18px] border px-3 font-ui text-[10px] font-medium leading-none transition-colors';
 const chipButton = `${chipBase} border-[#e3e9e7] bg-white text-[#08252a] hover:border-[#b7d5cb] hover:bg-tint`;
+/** The budget chip of the Penpot over-budget variant. */
+const chipAlert = `${chipBase} border-[#e3e9e7] bg-[#fbdeca] text-[#08252a] hover:border-[#d9b9a4] hover:bg-[#f9d5bf]`;
 
 function dateParts(date: string) {
   const [year, month, day] = date.split('-').map(Number);
@@ -564,6 +568,7 @@ export function TripPlanPanel({
   datesLabel,
   travellersLabel,
   budgetLabel,
+  overBudget = false,
   onOpenDetails,
   onSelectDay,
   onHover,
@@ -626,7 +631,7 @@ export function TripPlanPanel({
           </button>
           <button
             type="button"
-            className={chipButton}
+            className={overBudget ? chipAlert : chipButton}
             aria-label="Budget and trip details"
             onClick={onOpenDetails}
           >

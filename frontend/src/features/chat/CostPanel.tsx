@@ -126,8 +126,11 @@ export function CostPanel({ costs, budget }: Props) {
             className="pointer-events-none absolute inset-y-0 right-0 rounded-r-full"
             style={{
               left: `${budgetCut}%`,
+              // The part beyond the budget is greyed out; the red stripes lie
+              // on top at the 20° angle of the Penpot pattern.
+              backgroundColor: '#edefef',
               backgroundImage:
-                'repeating-linear-gradient(90deg, #c14a4a 0 1px, transparent 1px 5px)',
+                'repeating-linear-gradient(70deg, #c14a4a 0 1px, transparent 1px 5px)',
             }}
             aria-hidden="true"
           />
@@ -156,7 +159,11 @@ export function CostPanel({ costs, budget }: Props) {
 
       <button
         type="button"
-        className="mt-3 flex h-[30px] w-full items-center justify-between rounded-[7px] bg-teal pr-[15px] pl-2.5 text-white transition duration-150 hover:bg-[#0a938b] active:bg-[#066d68]"
+        className={`mt-3 flex h-[30px] w-full items-center justify-between rounded-[7px] pr-[15px] pl-2.5 text-white transition duration-150 ${
+          budgetCut !== null
+            ? 'bg-[#7e0820] hover:bg-[#8f0d26] active:bg-[#650617]'
+            : 'bg-teal hover:bg-[#0a938b] active:bg-[#066d68]'
+        }`}
         aria-label={`Gesamt ${money(costs.total)} – continue to the next step`}
         title="Continue to the next step"
       >

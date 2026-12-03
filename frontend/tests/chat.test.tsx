@@ -192,6 +192,10 @@ describe('planning chat', () => {
     expect(alert.textContent).toContain('No connection within the budget');
     expect(plan.getByText('Flight to Aeroporto de Lisboa')).toBeTruthy();
     expect(costs.getByText(/über Budget/)).toBeTruthy();
+    const budgetChip = screen.getByRole('button', {
+      name: /Budget and trip details/,
+    });
+    expect(budgetChip.className).toContain('bg-[#fbdeca]');
 
     // A later search that finds something replaces the old plan and its note.
     await user.click(
@@ -210,6 +214,7 @@ describe('planning chat', () => {
     expect(
       screen.getByRole('heading', { name: 'Your trip' }),
     ).toBeTruthy();
+    expect(budgetChip.className).not.toContain('bg-[#fbdeca]');
   });
 
   it('offers the ways as a question to click and sends the answer', async () => {

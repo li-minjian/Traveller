@@ -707,6 +707,17 @@ export function ChatPage() {
   const budgetLabel = budgetValue
     ? `${formatAmount(budgetValue.amount, budgetValue.currency)} budget`
     : null;
+  // The Penpot over-budget variant: the budget chip and the costs turn red
+  // once the shown plan costs more than the budget.
+  const shownCosts = route?.costs ?? null;
+  const overBudget =
+    budgetValue !== null &&
+    shownCosts !== null &&
+    budgetValue.currency === shownCosts.currency &&
+    shownCosts.total >
+      (budgetValue.basis === 'per_person'
+        ? budgetValue.amount * shownCosts.travelers
+        : budgetValue.amount);
 
   return (
     <div className="h-dvh w-full overflow-hidden bg-canvas font-sans text-ink max-[1000px]:h-auto max-[1000px]:min-h-dvh max-[1000px]:overflow-visible">
@@ -1028,6 +1039,7 @@ export function ChatPage() {
           datesLabel={datesLabel}
           travellersLabel={travellersLabel}
           budgetLabel={budgetLabel}
+          overBudget={overBudget}
           onOpenDetails={openDetails}
           onAction={runHint}
           onSetTime={setIdeaTime}

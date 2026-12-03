@@ -34,6 +34,9 @@ describe('Trip costs', () => {
     expect(screen.getByText(/644,50/)).toBeTruthy();
     expect(screen.getByText(/frei/)).toBeTruthy();
     expect(overflow()).toBeNull();
+    expect(
+      screen.getByRole('button', { name: /Gesamt/ }).className,
+    ).toContain('bg-teal');
   });
 
   it('marks the part beyond the budget with a striped section', () => {
@@ -46,11 +49,20 @@ describe('Trip costs', () => {
     expect(stripe).toBeTruthy();
     // The limit falls at 200 of 255.50: the left edge of the striped section.
     expect(parseFloat(stripe!.style.left)).toBeCloseTo((200 / 255.5) * 100);
+    // Greyed out behind the stripes, which run at the Penpot angle.
+    expect(stripe!.style.backgroundColor).toMatch(
+      /#edefef|rgb\(237, 239, 239\)/,
+    );
+    expect(stripe!.style.backgroundImage).toContain('70deg');
     expect(stripe!.style.backgroundImage).toContain('repeating-linear-gradient');
     // The striped section ends in the bar's rounded cap, so its tip sits where
     // the straight edge would have been.
     expect(stripe!.className).toContain('right-0');
     expect(stripe!.className).toContain('rounded-r-full');
+    // The continue button turns red with the rest of the error state.
+    expect(
+      screen.getByRole('button', { name: /Gesamt/ }).className,
+    ).toContain('bg-[#7e0820]');
   });
 
   it('scales the bar to the total once the budget is exceeded', () => {
