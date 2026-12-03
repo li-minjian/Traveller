@@ -50,9 +50,8 @@ describe('Trip costs', () => {
     // The limit falls at 200 of 255.50: the left edge of the striped section.
     expect(parseFloat(stripe!.style.left)).toBeCloseTo((200 / 255.5) * 100);
     // Greyed out behind the stripes, which run at the Penpot angle.
-    expect(stripe!.style.backgroundColor).toMatch(
-      /#edefef|rgb\(237, 239, 239\)/,
-    );
+    expect(stripe!.style.backgroundColor).toContain('237, 239, 239');
+    expect(stripe!.style.backgroundColor).toContain('0.45');
     expect(stripe!.style.backgroundImage).toContain('70deg');
     expect(stripe!.style.backgroundImage).toContain('repeating-linear-gradient');
     // The striped section ends in the bar's rounded cap, so its tip sits where
@@ -63,6 +62,14 @@ describe('Trip costs', () => {
     expect(
       screen.getByRole('button', { name: /Gesamt/ }).className,
     ).toContain('bg-[#7e0820]');
+    // A whole budget shows no cents.
+    expect(screen.getByText(/Budget 200/)).toBeTruthy();
+    expect(screen.queryByText(/Budget 200,00/)).toBeNull();
+  });
+
+  it('keeps the cents of a budget that has them', () => {
+    render(<CostPanel costs={costs()} budget={budget(200.5)} />);
+    expect(screen.getByText(/Budget 200,50/)).toBeTruthy();
   });
 
   it('scales the bar to the total once the budget is exceeded', () => {

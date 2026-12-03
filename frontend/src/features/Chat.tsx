@@ -43,7 +43,7 @@ import type { PlanIssue } from './chat/TripPlanPanel';
 import { TripDetailsDialog } from './chat/TripDetailsDialog';
 import { dayOfChange, routeFromItinerary, routeFromJourney, stepIdsOf } from './chat/route';
 import type { HintAction } from './chat/route';
-import { formatAmount, formatTripDates, formatTravellers } from './chat/format';
+import { formatBudgetAmount, formatTripDates, formatTravellers } from './chat/format';
 import { emptyTripState, requiredFields } from './chat/tripDraft';
 
 /**
@@ -705,7 +705,7 @@ export function ChatPage() {
     `${travelers} ${travelers === 1 ? 'traveller' : 'travellers'}`;
   const budgetValue = trip.state.budget.value;
   const budgetLabel = budgetValue
-    ? `${formatAmount(budgetValue.amount, budgetValue.currency)} budget`
+    ? `${formatBudgetAmount(budgetValue.amount, budgetValue.currency)} budget`
     : null;
   // The Penpot over-budget variant: the budget chip and the costs turn red
   // once the shown plan costs more than the budget.

@@ -161,3 +161,21 @@ export function formatAmount(amount: number, currency: string) {
     return `${amount} ${currency}`;
   }
 }
+
+/**
+ * "300 €" or "300,50 €": a budget drops the cents when it has none, as in the
+ * Penpot design. Any real cent part keeps two decimal places.
+ */
+export function formatBudgetAmount(amount: number, currency: string) {
+  const whole = Number.isInteger(amount);
+  try {
+    return new Intl.NumberFormat('de-DE', {
+      style: 'currency',
+      currency,
+      minimumFractionDigits: whole ? 0 : 2,
+      maximumFractionDigits: whole ? 0 : 2,
+    }).format(amount);
+  } catch {
+    return `${amount} ${currency}`;
+  }
+}

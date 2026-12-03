@@ -1,5 +1,5 @@
 import type { Money } from '../../api/client';
-import { formatAmount } from './format';
+import { formatAmount, formatBudgetAmount } from './format';
 import type { TripCosts } from './route';
 
 type Props = {
@@ -95,7 +95,7 @@ export function CostPanel({ costs, budget }: Props) {
           Kosten
         </h3>
         <p className="m-0 font-ui text-[9px] font-medium text-[#697579]">
-          Budget {limit !== null ? money(limit) : '–'}
+          Budget {limit !== null ? formatBudgetAmount(limit, costs.currency) : '–'}
         </p>
       </div>
 
@@ -127,8 +127,9 @@ export function CostPanel({ costs, budget }: Props) {
             style={{
               left: `${budgetCut}%`,
               // The part beyond the budget is greyed out; the red stripes lie
-              // on top at the 20° angle of the Penpot pattern.
-              backgroundColor: '#edefef',
+              // on top at the 20° angle of the Penpot pattern. A thin wash
+              // keeps the cost colours faintly visible underneath.
+              backgroundColor: 'rgba(237, 239, 239, 0.45)',
               backgroundImage:
                 'repeating-linear-gradient(70deg, #c14a4a 0 1px, transparent 1px 5px)',
             }}

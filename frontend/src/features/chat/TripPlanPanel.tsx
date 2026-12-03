@@ -180,7 +180,9 @@ function DayTimeline({
                 onClick={() => onSelect(day.date)}
                 className={`timeline-day relative z-10 flex h-[78px] w-[77px] shrink-0 flex-col items-start justify-start gap-[3px] rounded-[13px] border-2 p-2.5 text-left transition-colors ${
                   day.locked
-                    ? 'cursor-not-allowed border-dashed border-line bg-mist/60 text-muted'
+                    ? // A day that has nothing planned yet stays the normal tab,
+                      // greyed a little instead of faded almost away.
+                      'cursor-not-allowed border-dashed border-line bg-mint opacity-100 grayscale-[45%]'
                     : isSelected
                       ? 'border-[#b2ebdf] bg-mint'
                       : 'border-transparent bg-mint hover:bg-[#d4fdf4]'

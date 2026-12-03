@@ -162,6 +162,12 @@ export function RouteMap({
   const candidatesRef = useRef(candidates);
   const areaKey = area ? `${area.lat},${area.lng},${area.radiusKm}` : '';
   const areaRef = useRef(area);
+  // The hint explains dotted paths; it is only useful while one is drawn.
+  const dotted = steps.some(
+    (step) =>
+      !STATIONARY.has(step.kind) &&
+      (step.kind === 'flight' || step.kind === 'walk' || step.estimated),
+  );
   useEffect(() => {
     stepsRef.current = steps;
     activeRef.current = activeIds;
@@ -439,7 +445,7 @@ export function RouteMap({
             </p>
           )}
         </div>
-        {steps.length > 0 && (
+        {dotted && (
           <p className="pointer-events-none absolute bottom-6 left-3.5 z-30 m-0 rounded-md bg-white/90 px-2 py-1 text-[0.68rem] text-muted shadow-sm">
             Dotted lines are flights, walks and estimates: the direct path, not the exact route.
           </p>

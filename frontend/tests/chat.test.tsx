@@ -156,6 +156,8 @@ describe('planning chat', () => {
     expect(screen.getByRole('button', { name: 'Chosen' })).toBeTruthy();
     expect(screen.getByRole('region', { name: 'Trip route map' })).toBeTruthy();
 
+    // The dotted paths are explained while they are on the map.
+    expect(screen.getByText(/Dotted lines are flights/)).toBeTruthy();
     await send('Florastraße 10');
     await screen.findByText('The way to the airport is planned. Where do you stay?');
     await steps.findByText(/Public transport to Flughafen Berlin Brandenburg/);
@@ -196,6 +198,8 @@ describe('planning chat', () => {
       name: /Budget and trip details/,
     });
     expect(budgetChip.className).toContain('bg-[#fbdeca]');
+    // A whole budget shows no cents.
+    expect(budgetChip.textContent).toMatch(/100\s*€\s*budget/);
 
     // A later search that finds something replaces the old plan and its note.
     await user.click(
