@@ -167,6 +167,51 @@ describe('planning chat', () => {
     expect(stay.getByRole('button', { name: 'Suggest places to stay' })).toBeTruthy();
   });
 
+  it('keeps the previous plan when a new search finds nothing', async () => {
+    const { user } = await withQuestion();
+    const plan = within(screen.getByRole('region', { name: 'Trip plan' }));
+    expect(plan.getByText('Flight to Aeroporto de Lisboa')).toBeTruthy();
+    const costs = within(screen.getByRole('region', { name: 'Trip costs' }));
+    expect(costs.queryByText(/über Budget/)).toBeNull();
+
+    // A budget far below the flight: the next search finds no connection.
+    await user.click(
+      screen.getByRole('button', { name: /Budget and trip details/ }),
+    );
+    const budget = await screen.findByLabelText<HTMLInputElement>(/Budget total/);
+    await waitFor(() => expect(budget.value).toBe(''));
+    await user.clear(budget);
+    await user.type(budget, '100');
+    await user.click(screen.getByRole('button', { name: /Update trip/ }));
+    await screen.findByText('No flights match this demo search.', undefined, {
+      timeout: 3000,
+    });
+
+    // The previous result stays on screen, with the failed search explained.
+    const alert = await screen.findByRole('alert');
+    expect(alert.textContent).toContain('No connection within the budget');
+    expect(plan.getByText('Flight to Aeroporto de Lisboa')).toBeTruthy();
+    expect(costs.getByText(/über Budget/)).toBeTruthy();
+
+    // A later search that finds something replaces the old plan and its note.
+    await user.click(
+      screen.getByRole('button', { name: /Budget and trip details/ }),
+    );
+    const again = await screen.findByLabelText<HTMLInputElement>(/Budget total/);
+    await waitFor(() => expect(again.value).toBe('100'));
+    await user.clear(again);
+    await user.type(again, '900');
+    await user.click(screen.getByRole('button', { name: /Update trip/ }));
+    // A new result is found: the note disappears and the old plan is replaced.
+    await waitFor(
+      () => expect(screen.queryByRole('alert')).toBeNull(),
+      { timeout: 3000 },
+    );
+    expect(
+      screen.getByRole('heading', { name: 'Your trip' }),
+    ).toBeTruthy();
+  });
+
   it('offers the ways as a question to click and sends the answer', async () => {
     const { send, user } = await openChat();
     await send('Berlin to Lissabon');

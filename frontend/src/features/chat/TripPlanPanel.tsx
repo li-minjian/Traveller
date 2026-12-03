@@ -1,4 +1,4 @@
-import { Clock, Info, Lightbulb, Lock, Shuffle, Trash2 } from 'lucide-react';
+import { Clock, Info, Lightbulb, Lock, Shuffle, Trash2, TriangleAlert } from 'lucide-react';
 import { useEffect, useId, useRef, useState } from 'react';
 import type { DayItem } from '../../api/client';
 import { formatAmount, localTime } from './format';
@@ -28,6 +28,31 @@ type Props = {
   onRemove?: (item: DayItem) => void;
   changeable?: string[];
   onOtherWays?: (sectionId: string) => void;
+  /** A failed search whose result did not replace the plan on screen. */
+  issue?: PlanIssue | null;
+};
+
+export type PlanIssue = {
+  reason: 'budget' | 'max_stops' | 'no_connection' | 'error';
+};
+
+const issueCopy: Record<PlanIssue['reason'], { title: string; text: string }> = {
+  budget: {
+    title: 'No connection within the budget',
+    text: 'The plan below is the previous result and does not match the new budget. Raise the budget or adjust the dates to search again.',
+  },
+  max_stops: {
+    title: 'No connection with so few changes',
+    text: 'The plan below is the previous result. Allow more changes or adjust the dates to search again.',
+  },
+  no_connection: {
+    title: 'No connection found',
+    text: 'The plan below is the previous result. Try other dates or another destination.',
+  },
+  error: {
+    title: 'The search failed',
+    text: 'The plan below is the previous result. Please try again.',
+  },
 };
 
 const panelPadding = 'pl-9 pr-8 max-[1280px]:px-6 max-[700px]:px-4';
@@ -548,6 +573,7 @@ export function TripPlanPanel({
   onRemove,
   changeable = [],
   onOtherWays,
+  issue = null,
 }: Props) {
   const currency = route?.costs?.currency ?? route?.price?.currency ?? 'EUR';
   const dayNumber =
@@ -613,6 +639,29 @@ export function TripPlanPanel({
           </h2>
         )}
       </header>
+
+      {issue && (
+        <div className={`shrink-0 pb-3 ${panelPadding}`}>
+          <div
+            className="flex items-start gap-2.5 rounded-[9px] border border-[#e7c4ba] bg-[#fdf4f1] px-3 py-2.5"
+            role="alert"
+          >
+            <TriangleAlert
+              size={14}
+              className="mt-px shrink-0 text-[#a4462c]"
+              aria-hidden="true"
+            />
+            <div className="min-w-0">
+              <p className="m-0 font-ui text-[11px] font-semibold text-[#7a2e1c]">
+                {issueCopy[issue.reason].title}
+              </p>
+              <p className="mt-0.5 mb-0 font-ui text-[10px] leading-snug text-[#8a4a35]">
+                {issueCopy[issue.reason].text}
+              </p>
+            </div>
+          </div>
+        </div>
+      )}
 
       <div className="min-h-0 flex-1 overflow-y-auto pb-5 [scrollbar-gutter:stable] max-[1000px]:overflow-visible">
         {!route || !day ? (

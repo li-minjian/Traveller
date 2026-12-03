@@ -39,6 +39,7 @@ import { aroundChoices, aroundResults, parseMessage } from './chat/messageBlocks
 import { ColumnDivider, useColumns } from './chat/useColumns';
 import { RouteMap } from './chat/RouteMap';
 import { TripPlanPanel } from './chat/TripPlanPanel';
+import type { PlanIssue } from './chat/TripPlanPanel';
 import { TripDetailsDialog } from './chat/TripDetailsDialog';
 import { dayOfChange, routeFromItinerary, routeFromJourney, stepIdsOf } from './chat/route';
 import type { HintAction } from './chat/route';
@@ -210,6 +211,12 @@ export function ChatPage() {
   } | null>(null);
   /** The trip as the backend stored it: chosen flight, addresses, ways. */
   const [stored, setStored] = useState<TripItinerary | null>(null);
+  /**
+   * A search that found nothing while a plan was shown. The plan stays on
+   * screen as the previous result, with this note above it, instead of the
+   * workspace going blank.
+   */
+  const [planIssue, setPlanIssue] = useState<PlanIssue | null>(null);
   const [hoveredRouteStepId, setHoveredRouteStepId] = useState<string | null>(
     null,
   );
@@ -241,6 +248,7 @@ export function ChatPage() {
       setMessages(history);
       setTrip(loaded);
       setStored(plan);
+      setPlanIssue(null);
       setSeenQuestions(readSeenQuestions(id));
       setQuestionsCollapsed(false);
       setSessionId(id);
@@ -300,6 +308,7 @@ export function ChatPage() {
     setError(null);
     setDetailsError(null);
     setDetailsOpen(false);
+    setPlanIssue(null);
     if (fresh) {
       setMessages([]);
       setTrip(emptyTrip);
@@ -327,11 +336,32 @@ export function ChatPage() {
     }
   }
 
+  /**
+   * A search that found nothing must not blank the workspace: a plan that is
+   * already on screen stays as the previous result and a note explains why it
+   * no longer matches. A later search that succeeds replaces it as usual.
+   */
+  function keepPreviousPlan(turn: ChatTurn, next: TripItinerary | null) {
+    const result = turn.reply.result;
+    if (!result) return false;
+    if (result.status !== 'no_results' && result.status !== 'error') return false;
+    if (stored?.status !== 'planned' || next?.status === 'planned') return false;
+    setPlanIssue({
+      reason:
+        result.status === 'error'
+          ? 'error'
+          : (result.no_results?.reason ?? 'no_connection'),
+    });
+    return true;
+  }
+
   /** Loads the plan again after an answer and shows the day the answer changed. */
-  async function refreshPlan(id: string) {
+  async function refreshPlan(id: string, turn: ChatTurn) {
     const next = await loadItinerary(id);
+    if (keepPreviousPlan(turn, next)) return;
     const day = dayOfChange(stored, next);
     setStored(next);
+    setPlanIssue(null);
     if (day) {
       setSelectedDate(day);
       setSelectedRouteStepId(null);
@@ -367,9 +397,13 @@ export function ChatPage() {
     // The user writes about something else: the open questions stay pinned, as one line.
     setQuestionsCollapsed(true);
     try {
-      adopt(await backend.sendMessage(sessionId, { text: message, ...focus() }));
+      const turn = await backend.sendMessage(sessionId, {
+        text: message,
+        ...focus(),
+      });
+      adopt(turn);
       // The answer may have chosen a flight, planned a way or filled a day.
-      await refreshPlan(sessionId);
+      await refreshPlan(sessionId, turn);
     } catch (reason) {
       // The failed text goes back into the input so it can be sent again.
       setText(message);
@@ -394,6 +428,7 @@ export function ChatPage() {
         }),
       );
       setStored(await loadItinerary(sessionId));
+      setPlanIssue(null);
       setSelectedRouteStepId(null);
     } catch (reason) {
       setError(describeError(reason));
@@ -418,12 +453,11 @@ export function ChatPage() {
     setPending({ text: null });
     setError(null);
     try {
-      adopt(
-        await backend.sendMessage(sessionId, {
-          fields: { picked_place: place.id, ...focus().fields },
-        }),
-      );
-      await refreshPlan(sessionId);
+      const turn = await backend.sendMessage(sessionId, {
+        fields: { picked_place: place.id, ...focus().fields },
+      });
+      adopt(turn);
+      await refreshPlan(sessionId, turn);
     } catch (reason) {
       setError(describeError(reason));
     } finally {
@@ -443,6 +477,7 @@ export function ChatPage() {
       adopt(await backend.sendMessage(sessionId, { fields: { way_choices: { [kind]: key } } }));
       const next = await loadItinerary(sessionId);
       setStored(next);
+      setPlanIssue(null);
       markSeen([kind], next);
       setSelectedRouteStepId(null);
     } catch (reason) {
@@ -462,8 +497,11 @@ export function ChatPage() {
     setPending({ text: null });
     setError(null);
     try {
-      adopt(await backend.sendMessage(sessionId, { fields: { ...fields, ...focus().fields } }));
-      await refreshPlan(sessionId);
+      const turn = await backend.sendMessage(sessionId, {
+        fields: { ...fields, ...focus().fields },
+      });
+      adopt(turn);
+      await refreshPlan(sessionId, turn);
     } catch (reason) {
       setError(describeError(reason));
     } finally {
@@ -506,8 +544,13 @@ export function ChatPage() {
     setDetailsBusy(true);
     setDetailsError(null);
     try {
-      adopt(await backend.sendMessage(sessionId, { fields }));
-      setStored(await loadItinerary(sessionId));
+      const turn = await backend.sendMessage(sessionId, { fields });
+      adopt(turn);
+      const next = await loadItinerary(sessionId);
+      if (!keepPreviousPlan(turn, next)) {
+        setStored(next);
+        setPlanIssue(null);
+      }
       setDetailsOpen(false);
     } catch (reason) {
       setDetailsError(describeError(reason));
@@ -991,6 +1034,7 @@ export function ChatPage() {
           onRemove={removeIdea}
           changeable={wayQuestions.map((choice) => choice.kind)}
           onOtherWays={(kind) => reopenQuestions([kind])}
+          issue={planIssue}
         />
         <RouteMap
           steps={shownDay?.steps ?? []}
