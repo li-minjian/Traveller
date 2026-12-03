@@ -71,6 +71,13 @@ export function CostPanel({ costs, budget }: Props) {
     ? Math.round((costs.total / limit) * 100)
     : null;
   const free = limit !== null ? limit - costs.total : null;
+  // Past the budget the bar shows the costs as they are and hatches the part
+  // beyond the limit, as in the Penpot over-budget variant. The position where
+  // the limit falls is the left edge of that striped section.
+  const budgetCut =
+    limit !== null && costs.total > limit ? (limit / costs.total) * 100 : null;
+  const scale =
+    budgetCut !== null ? costs.total : Math.max(limit ?? costs.total, 1);
   const status =
     usedPercent === null || free === null
       ? 'Kein Budget angegeben'
@@ -93,24 +100,38 @@ export function CostPanel({ costs, budget }: Props) {
       </div>
 
       <div
-        className="mt-2.5 flex h-2 overflow-hidden rounded-full bg-[#e8e8e8]"
+        className="relative mt-2.5 flex h-2 overflow-hidden rounded-full bg-[#e8e8e8]"
         role="img"
-        aria-label={`Flüge ${money(costs.flights)}, Wege ${money(costs.ways)}`}
+        aria-label={`Flüge ${money(costs.flights)}, Wege ${money(costs.ways)}${
+          budgetCut !== null ? ', Budget überschritten' : ''
+        }`}
       >
         <span
           className="h-full"
           style={{
-            width: `${(costs.flights / Math.max(limit ?? costs.total, 1)) * 100}%`,
+            width: `${(costs.flights / scale) * 100}%`,
             backgroundColor: FLIGHTS,
           }}
         />
         <span
           className="h-full"
           style={{
-            width: `${(costs.ways / Math.max(limit ?? costs.total, 1)) * 100}%`,
+            width: `${(costs.ways / scale) * 100}%`,
             backgroundColor: WAYS,
           }}
         />
+        {budgetCut !== null && (
+          <span
+            data-testid="budget-overflow"
+            className="pointer-events-none absolute inset-y-0 right-0 rounded-r-full"
+            style={{
+              left: `${budgetCut}%`,
+              backgroundImage:
+                'repeating-linear-gradient(90deg, #c14a4a 0 1px, transparent 1px 5px)',
+            }}
+            aria-hidden="true"
+          />
+        )}
       </div>
 
       <p className="mt-1.5 mb-0 font-ui text-[9px] text-[#93a39e]">
