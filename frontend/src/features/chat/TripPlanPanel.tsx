@@ -605,6 +605,44 @@ export function TripPlanPanel({
       ]
     : [];
 
+  const planScroller = useRef<HTMLDivElement>(null);
+  const [planThumb, setPlanThumb] = useState<{
+    top: number;
+    height: number;
+  } | null>(null);
+
+  // The plan uses an overlay scrollbar: it sits centred in the 20 px right gap
+  // instead of taking width away from the rows. The native bar is hidden.
+  useEffect(() => {
+    const element = planScroller.current;
+    if (!element) return;
+    const update = () => {
+      const track = element.clientHeight - 8;
+      const scrollable = element.scrollHeight - element.clientHeight;
+      if (scrollable <= 0 || track <= 0) {
+        setPlanThumb(null);
+        return;
+      }
+      const height = Math.max(
+        24,
+        (element.clientHeight / element.scrollHeight) * track,
+      );
+      const top = (element.scrollTop / scrollable) * Math.max(0, track - height);
+      setPlanThumb({ top, height });
+    };
+    update();
+    element.addEventListener('scroll', update, { passive: true });
+    const observer =
+      typeof ResizeObserver === 'undefined'
+        ? null
+        : new ResizeObserver(update);
+    observer?.observe(element);
+    return () => {
+      element.removeEventListener('scroll', update);
+      observer?.disconnect();
+    };
+  }, [day, issue, rows.length]);
+
   return (
     <section
       className="flex h-full min-h-0 min-w-0 flex-col overflow-hidden border-r border-line bg-canvas max-[1000px]:h-auto max-[1000px]:min-h-[70dvh] max-[1000px]:border-b max-[1000px]:border-r-0"
@@ -647,7 +685,11 @@ export function TripPlanPanel({
         )}
       </header>
 
-      <div className="min-h-0 flex-1 overflow-y-auto pb-5 max-[1000px]:overflow-visible">
+      <div className="relative min-h-0 flex-1">
+        <div
+          ref={planScroller}
+          className="h-full overflow-y-auto pb-5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden max-[1000px]:h-auto max-[1000px]:overflow-visible"
+        >
         {issue && (
           <div className={`sticky top-0 z-20 bg-canvas pt-1 pb-3 ${panelPadding}`}>
             <div
@@ -748,6 +790,21 @@ export function TripPlanPanel({
               Times are local. Nothing is booked here.
               {route.footnotes.map((note) => ` ${note}`)}
             </p>
+          </div>
+        )}
+        </div>
+        {planThumb && (
+          <div
+            className="pointer-events-none absolute inset-y-1 right-[8px] z-10 w-1"
+            aria-hidden="true"
+          >
+            <div
+              className="absolute w-1 rounded-full bg-[#b7cec6]"
+              style={{
+                top: `${planThumb.top}px`,
+                height: `${planThumb.height}px`,
+              }}
+            />
           </div>
         )}
       </div>

@@ -38,7 +38,7 @@ function Row({
 }
 
 /**
- * The Penpot "Kosten" card: budget bar, the cost rows and the Gesamt button.
+ * The Penpot "Expenses" card: budget bar, the cost rows and the Total button.
  * Only prices the backend delivered are added up; what has no price is named,
  * not guessed.
  */
@@ -50,11 +50,10 @@ export function CostPanel({ costs, budget }: Props) {
         aria-label="Trip costs"
       >
         <h3 className="m-0 font-ui text-[12px] font-semibold text-[#08252a]">
-          Kosten
+          Expenses
         </h3>
         <p className="mt-1 mb-0 font-ui text-[10px] leading-snug text-muted">
-          Kosten erscheinen hier, sobald der Assistent eine Verbindung gefunden
-          hat.
+          Expenses appear here once the assistant has found a connection.
         </p>
       </section>
     );
@@ -80,10 +79,10 @@ export function CostPanel({ costs, budget }: Props) {
     budgetCut !== null ? costs.total : Math.max(limit ?? costs.total, 1);
   const status =
     usedPercent === null || free === null
-      ? 'Kein Budget angegeben'
+      ? 'No budget given'
       : free >= 0
-        ? `${usedPercent}% des Budgets verplant · ${money(free)} frei`
-        : `${usedPercent}% des Budgets verplant · ${money(-free)} über Budget`;
+        ? `${usedPercent}% of the Budget used · ${money(free)} free`
+        : `${usedPercent}% of the Budget used · ${money(-free)} over Budget`;
 
   return (
     <section
@@ -92,7 +91,7 @@ export function CostPanel({ costs, budget }: Props) {
     >
       <div className="flex items-baseline justify-between gap-3">
         <h3 className="m-0 font-ui text-[12px] font-semibold text-[#08252a]">
-          Kosten
+          Expenses
         </h3>
         <p className="m-0 font-ui text-[9px] font-medium text-[#697579]">
           Budget {limit !== null ? formatBudgetAmount(limit, costs.currency) : '–'}
@@ -102,7 +101,7 @@ export function CostPanel({ costs, budget }: Props) {
       <div
         className="relative mt-2.5 flex h-2 overflow-hidden rounded-full bg-[#e8e8e8]"
         role="img"
-        aria-label={`Flüge ${money(costs.flights)}, Wege ${money(costs.ways)}${
+        aria-label={`Flights ${money(costs.flights)}, Transit ${money(costs.ways)}${
           budgetCut !== null ? ', Budget überschritten' : ''
         }`}
       >
@@ -143,19 +142,19 @@ export function CostPanel({ costs, budget }: Props) {
       </p>
 
       <ul className="mt-1.5 divide-y divide-[#f0f3f1] p-0">
-        <Row color={FLIGHTS} label="Flüge" value={money(costs.flights)} />
+        <Row color={FLIGHTS} label="Flights" value={money(costs.flights)} />
         <Row
           color={WAYS}
-          label="Wege"
+          label="Transit"
           value={
             costs.ways > 0
               ? `${money(costs.ways)}${costs.unpricedWays ? ' + Tickets' : ''}`
               : costs.unpricedWays
-                ? 'ohne Preis'
+                ? 'unpriced'
                 : '–'
           }
         />
-        <Row color="#489858" label="Unterkunft" value="–" />
+        <Row color="#489858" label="Accommodation" value="–" />
       </ul>
 
       <button
@@ -165,10 +164,10 @@ export function CostPanel({ costs, budget }: Props) {
             ? 'bg-[#7e0820] hover:bg-[#8f0d26] active:bg-[#650617]'
             : 'bg-teal hover:bg-[#0a938b] active:bg-[#066d68]'
         }`}
-        aria-label={`Gesamt ${money(costs.total)} – continue to the next step`}
+        aria-label={`Total ${money(costs.total)} – continue to the next step`}
         title="Continue to the next step"
       >
-        <span className="font-ui text-[11px] font-semibold">Gesamt</span>
+        <span className="font-ui text-[11px] font-semibold">Total</span>
         <span className="font-ui text-[11px] font-semibold">
           {money(costs.total)}
         </span>
@@ -176,8 +175,8 @@ export function CostPanel({ costs, budget }: Props) {
 
       {(costs.estimated || costs.unpricedWays) && (
         <p className="mt-1.5 mb-0 font-ui text-[9px] leading-snug text-muted">
-          {costs.estimated && 'Enthält geschätzte Preise. '}
-          {costs.unpricedWays && 'Tickets für Bus und Bahn sind nicht enthalten.'}
+          {costs.estimated && 'Includes estimated prices. '}
+          {costs.unpricedWays && 'Tickets for bus and rail are not included.'}
         </p>
       )}
     </section>

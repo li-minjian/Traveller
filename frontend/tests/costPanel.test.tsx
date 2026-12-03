@@ -30,20 +30,20 @@ const overflow = () => screen.queryByTestId('budget-overflow');
 describe('Trip costs', () => {
   it('shows the free part of the budget without any overflow hatching', () => {
     render(<CostPanel costs={costs()} budget={budget(900)} />);
-    expect(screen.getByText(/28% des Budgets verplant/)).toBeTruthy();
+    expect(screen.getByText(/28% of the Budget used/)).toBeTruthy();
     expect(screen.getByText(/644,50/)).toBeTruthy();
-    expect(screen.getByText(/frei/)).toBeTruthy();
+    expect(screen.getByText(/free/)).toBeTruthy();
     expect(overflow()).toBeNull();
     expect(
-      screen.getByRole('button', { name: /Gesamt/ }).className,
+      screen.getByRole('button', { name: /Total/ }).className,
     ).toContain('bg-teal');
   });
 
   it('marks the part beyond the budget with a striped section', () => {
     render(<CostPanel costs={costs()} budget={budget(200)} />);
-    const status = screen.getByText(/128% des Budgets verplant/);
+    const status = screen.getByText(/128% of the Budget used/);
     expect(status.textContent).toContain('55,50');
-    expect(status.textContent).toContain('über Budget');
+    expect(status.textContent).toContain('over Budget');
 
     const stripe = overflow();
     expect(stripe).toBeTruthy();
@@ -60,7 +60,7 @@ describe('Trip costs', () => {
     expect(stripe!.className).toContain('rounded-r-full');
     // The continue button turns red with the rest of the error state.
     expect(
-      screen.getByRole('button', { name: /Gesamt/ }).className,
+      screen.getByRole('button', { name: /Total/ }).className,
     ).toContain('bg-[#7e0820]');
     // A whole budget shows no cents.
     expect(screen.getByText(/Budget 200/)).toBeTruthy();
@@ -94,7 +94,7 @@ describe('Trip costs', () => {
         budget={budget(100, 'per_person')}
       />,
     );
-    expect(screen.getByText(/85% des Budgets verplant/)).toBeTruthy();
+    expect(screen.getByText(/85% of the Budget used/)).toBeTruthy();
     expect(screen.getByText(/44,50/)).toBeTruthy();
     expect(overflow()).toBeNull();
   });
@@ -106,7 +106,7 @@ describe('Trip costs', () => {
         budget={{ amount: 100, currency: 'USD', basis: 'trip_total' }}
       />,
     );
-    expect(screen.getByText('Kein Budget angegeben')).toBeTruthy();
+    expect(screen.getByText('No budget given')).toBeTruthy();
     expect(overflow()).toBeNull();
   });
 });

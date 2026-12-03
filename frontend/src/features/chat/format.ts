@@ -11,7 +11,7 @@ export function formatMoney(money: Money) {
     // Unknown currency code.
     amount = `${money.amount} ${money.currency}`;
   }
-  return `${amount} ${money.basis === 'per_person' ? 'p. P.' : 'gesamt'}`;
+  return `${amount} ${money.basis === 'per_person' ? 'per person' : 'total'}`;
 }
 
 /** "238,00 €" – the cost panel uses the same formatting as the design. */

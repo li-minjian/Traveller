@@ -68,7 +68,7 @@ describe('planning chat', () => {
     expect(plan.getByText('Choose one of the connections it finds')).toBeTruthy();
     expect(screen.getByRole('region', { name: 'Trip route map' })).toBeTruthy();
     expect(
-      within(screen.getByRole('region', { name: 'Trip costs' })).getByText(/Kosten erscheinen hier/),
+      within(screen.getByRole('region', { name: 'Trip costs' })).getByText(/Expenses appear here/),
     ).toBeTruthy();
   });
 
@@ -162,7 +162,7 @@ describe('planning chat', () => {
     await screen.findByText('The way to the airport is planned. Where do you stay?');
     await steps.findByText(/Public transport to Flughafen Berlin Brandenburg/);
     expect(steps.getByText('Home → Flughafen Berlin Brandenburg')).toBeTruthy();
-    expect(costs.getByText(/ohne Preis/)).toBeTruthy();
+    expect(costs.getByText(/unpriced/)).toBeTruthy();
     expect(steps.queryByText('The way to the airport is not planned yet')).toBeNull();
     // Where the user stays is still open: a hint after the flight, with two ways to answer.
     const stay = within(steps.getByText('Where you stay is still open').closest('li')!);
@@ -174,7 +174,7 @@ describe('planning chat', () => {
     const plan = within(screen.getByRole('region', { name: 'Trip plan' }));
     expect(plan.getByText('Flight to Aeroporto de Lisboa')).toBeTruthy();
     const costs = within(screen.getByRole('region', { name: 'Trip costs' }));
-    expect(costs.queryByText(/über Budget/)).toBeNull();
+    expect(costs.queryByText(/over Budget/)).toBeNull();
 
     // A budget far below the flight: the next search finds no connection.
     await user.click(
@@ -193,7 +193,7 @@ describe('planning chat', () => {
     const alert = await screen.findByRole('alert');
     expect(alert.textContent).toContain('No connection within the budget');
     expect(plan.getByText('Flight to Aeroporto de Lisboa')).toBeTruthy();
-    expect(costs.getByText(/über Budget/)).toBeTruthy();
+    expect(costs.getByText(/over Budget/)).toBeTruthy();
     const budgetChip = screen.getByRole('button', {
       name: /Budget and trip details/,
     });
