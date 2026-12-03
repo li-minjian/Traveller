@@ -1,5 +1,5 @@
 {
-  "contract_version": "1.0",
+  "contract_version": "1.1",
   "service_id": "train",
   "status": "success",
   "journeys": [
@@ -25,7 +25,8 @@
           "arrival_at": "2026-12-15T11:13:00+01:00",
           "operator": "Mock Rail",
           "service_number": "ICE 645",
-          "is_on_demand": false
+          "is_on_demand": false,
+          "geometry": null
         },
         {
           "mode": "train",
@@ -45,7 +46,8 @@
           "arrival_at": "2026-12-15T15:05:00+01:00",
           "operator": "Mock Rail",
           "service_number": "EST 9450",
-          "is_on_demand": false
+          "is_on_demand": false,
+          "geometry": null
         }
       ],
       "offers": []

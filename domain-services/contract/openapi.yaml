@@ -1,10 +1,11 @@
 openapi: 3.1.0
 info:
   title: Transport Service Search API
-  version: "1.0"
+  version: "1.1"
   description: |
     Shared interface between the Journey Planner and every transport domain
-    service (flight, train, taxi/ride-hailing, later bus, ferry). Every transport service offers
+    service (flight, train, taxi/ride-hailing, local transport, car and walking routes, later
+    bus, ferry). Every transport service offers
     exactly this endpoint; the Journey Planner calls all of them the same way.
 
     This file is the binding contract; there is no shared code. Meaning of
@@ -41,6 +42,7 @@ paths:
                 success: { externalValue: examples/result-success.json }
                 success_multi_leg: { externalValue: examples/result-success-multi-leg.json }
                 success_taxi: { externalValue: examples/result-success-taxi.json }
+                success_routes: { externalValue: examples/result-success-routes.json }
                 no_results: { externalValue: examples/result-no-results.json }
                 partial: { externalValue: examples/result-partial.json }
                 unavailable: { externalValue: examples/result-unavailable.json }
@@ -135,7 +137,7 @@ components:
       type: object
       required: [contract_version, service_id, status, journeys, errors, retrieved_at]
       properties:
-        contract_version: { type: string, examples: ["1.0"] }
+        contract_version: { type: string, examples: ["1.1"] }
         service_id:
           $ref: "#/components/schemas/Slug"
           description: Which transport service answered, e.g. flight, train.
@@ -178,13 +180,20 @@ components:
             - type: "null"
 
     Leg:
+      description: |
+        One ride in one vehicle, or one stretch on foot or by own car.
+        Since 1.1: `geometry` and the modes `walk` and `car`. `geometry` is not in
+        `required` so that 1.0 answers stay valid; a 1.1 service always sends it.
       type: object
       required: [mode, origin, destination, departure_at, arrival_at, operator, service_number, is_on_demand]
       properties:
         mode:
           type: string
-          enum: [flight, train, bus, ferry, taxi]
-          description: taxi covers taxis and ride-hailing (Uber, Bolt, ...); operator names the company.
+          enum: [flight, train, bus, ferry, taxi, walk, car]
+          description: |
+            taxi covers taxis and ride-hailing (Uber, Bolt, ...); operator names the company.
+            walk: on foot (e.g. to the first stop or between platforms of a change). car: driving
+            oneself (own or rented car); both have is_on_demand false and usually no operator.
         origin: { $ref: "#/components/schemas/Stop" }
         destination: { $ref: "#/components/schemas/Stop" }
         departure_at: { $ref: "#/components/schemas/LocalDateTime" }
@@ -194,6 +203,35 @@ components:
         is_on_demand:
           type: boolean
           description: true = no timetable, vehicle comes when booked (taxi). departure_at is the earliest pickup, arrival_at an estimate.
+        geometry:
+          description: |
+            Course of the leg for drawing it on a map: points [latitude, longitude] (WGS 84) in
+            travel order, at least 2. The line may run freely, like a route in a maps app: its
+            ends need not hit the stop coordinates exactly. null = course unknown (e.g. flights);
+            the caller then draws a straight line or an arc between the stops. If set, origin and
+            destination must have coordinates. No upper limit on the number of points.
+          oneOf:
+            - type: array
+              minItems: 2
+              items: { $ref: "#/components/schemas/LatLng" }
+            - type: "null"
+      if:
+        required: [geometry]
+        properties: { geometry: { type: array } }
+      then:
+        properties:
+          origin: { properties: { coordinates: { $ref: "#/components/schemas/Coordinates" } } }
+          destination: { properties: { coordinates: { $ref: "#/components/schemas/Coordinates" } } }
+
+    LatLng:
+      description: One point of a geometry as [latitude, longitude] (WGS 84). Note the order; GeoJSON uses [longitude, latitude].
+      type: array
+      prefixItems:
+        - { type: number, minimum: -90, maximum: 90 }
+        - { type: number, minimum: -180, maximum: 180 }
+      minItems: 2
+      maxItems: 2
+      items: false
 
     Stop:
       type: object

@@ -1,5 +1,5 @@
 {
-  "contract_version": "1.0",
+  "contract_version": "1.1",
   "service_id": "flight",
   "status": "success",
   "journeys": [
@@ -25,7 +25,8 @@
           "arrival_at": "2026-12-15T08:15:00+01:00",
           "operator": "Mock Air",
           "service_number": "MA 100",
-          "is_on_demand": false
+          "is_on_demand": false,
+          "geometry": null
         }
       ],
       "offers": [
@@ -81,7 +82,8 @@
           "arrival_at": "2026-12-15T13:45:00+01:00",
           "operator": "Mock Charter",
           "service_number": "MC 7",
-          "is_on_demand": false
+          "is_on_demand": false,
+          "geometry": null
         }
       ],
       "offers": [
