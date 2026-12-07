@@ -118,10 +118,14 @@ LLM_JSON_MODE = env("LLM_JSON_MODE", "json_schema").strip().lower()
 # Tools for the Main-Agent, offered by an MCP server (mcp-server/). Empty: no tools.
 MCP_SERVER_URL = env("MCP_SERVER_URL", "").strip()
 MCP_TIMEOUT_SECONDS = float(env("MCP_TIMEOUT_SECONDS", "20"))
-# How the agent leads the conversation once a connection is chosen:
-#   auto   the LLM leads and uses the tools, if it can call tools and MCP_SERVER_URL is set
+# Who decides what is done in a turn:
+#   agent  the LLM decides, with tools for everything (agent/agent_loop.py); the code only
+#          offers the tools, computes, stores and checks. Needs an LLM that can call tools
+#          and MCP_SERVER_URL; without them the next mode that works is used.
+#   auto   the code decides the steps; once a connection is chosen the LLM leads the
+#          conversation and searches for places (agent/conversation.py)
 #   form   the code leads with fixed questions (always the case with LLM_PROVIDER=offline)
-AGENT_MODE = env("AGENT_MODE", "auto").strip().lower()
+AGENT_MODE = env("AGENT_MODE", "agent").strip().lower()
 
 # Journey Planner (own service, see docs/SEARCH_CONTRACT.md).
 JOURNEY_PLANNER_USE_CLOUD_RUN_IAM = env_bool("JOURNEY_PLANNER_USE_CLOUD_RUN_IAM", default=False)

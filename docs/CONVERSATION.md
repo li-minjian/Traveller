@@ -144,7 +144,7 @@ Mehr dazu in [DAY_PLAN.md](DAY_PLAN.md#wege-am-tag).
 | --- | --- | --- |
 | `MCP_SERVER_URL` | `http://mcp-server:8000/mcp` (Compose setzt das) | Wo das Backend die Werkzeuge findet. Leer: feste Fragen. |
 | `MCP_TIMEOUT_SECONDS` | `20` | Wie lange ein Werkzeugaufruf dauern darf. |
-| `AGENT_MODE` | `auto` (Standard) oder `form` | `form` schaltet das geführte Gespräch ab. |
+| `AGENT_MODE` | `agent` (Standard), `auto` oder `form` | Dieses Dokument beschreibt `auto`. `agent` steht in `docs/AGENT_MODE.md`. `form` schaltet das geführte Gespräch ab. |
 
 ## Wo was im Code steht
 

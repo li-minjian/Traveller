@@ -243,6 +243,14 @@ DOOR_QUESTIONS = {
 PROGRESS = "Alles klar, das habe ich eingetragen:"
 # What the agent says when the LLM leads but its sentence cannot be used.
 TALK_DRAFT = "Alles klar."
+#: Before facts that were looked up, when nothing was stored (agent/agent_loop.py).
+FOUND = "Das habe ich dazu gefunden:"
+#: Instead of a text of the LLM that named a time or a price the data does not contain,
+#: when there are no facts to show either (agent/agent_loop.py).
+NOT_SENT = (
+    "Dazu kann ich dir gerade nichts Verlässliches sagen: Uhrzeiten und Preise nenne ich nur, "
+    "wenn sie aus den Daten kommen. Frag mich gern noch einmal anders."
+)
 PLAN_DONE = (
     "Damit steht deine Reise von Tür zu Tür. Du siehst sie in der Liste und auf der Karte. "
     "Für die Tage dort kannst du mich nach Sehenswürdigkeiten und Restaurants fragen."
@@ -570,6 +578,18 @@ def day_cleared(date_iso: str, removed: list[dict]) -> str:
     return f"Gestrichen: {weekday(date_iso)} ist wieder leer · {count} ({names})"
 
 
+REMOVED_TITLES = {
+    **WAY_TITLES,
+    "start_address": "Startadresse (mit ihren Wegen zum und vom Flughafen)",
+    "accommodation": "Unterkunft (mit ihren Wegen zum und vom Flughafen)",
+}
+
+
+def plan_removed(names: list[str]) -> str:
+    """ "Gestrichen: Weg zum Flughafen, Rückweg nach Hause" (agent/agent_loop.py)."""
+    return "Gestrichen: " + ", ".join(REMOVED_TITLES[name] for name in names)
+
+
 def day_overview(date_iso: str, items: list[dict]) -> str:
     """The entries of one day, numbered as the user can name them."""
     if not items:
@@ -687,3 +707,41 @@ def stay_row(number: int, place: dict) -> str:
 def stay_list(places: list[dict], near: str, category: str | None = None) -> str:
     rows = "\n".join(stay_row(number, place) for number, place in enumerate(places, start=1))
     return f"{STAY_PLURALS.get(category, 'Unterkünfte')} in der Nähe von {near}:\n{rows}"
+
+
+# -- the agent's own questions (agent/agent_loop.py) ------------------------------
+
+
+def free_way(origin: str, destination: str, route: dict) -> str:
+    """A way the user asked about between two points; it is not part of the plan."""
+    text = (
+        f"Weg {origin} → {destination} ({_way_means(route)}): am {date(route['departure'])[:6]} "
+        f"{clock(route['departure'])}–{clock(route['arrival'])} Uhr, {duration(route['duration_minutes'])}"
+    )
+    if route.get("price"):
+        text += f", etwa {money(route['price'])}"
+    if not route["is_estimate"] and route["mode"] != "walk":
+        text += "\n" + "\n".join(_leg_line(leg) for leg in route["legs"])
+    return text
+
+
+COST_TITLES = {"main": "Flug", "return": "Rückflug", **WAY_TITLES}
+
+
+def costs(routes: list[dict], total: dict | None, travelers: int | None) -> str:
+    """What the chosen parts of the trip cost, as far as a price is known."""
+    if total is None:
+        return "Kosten: Bisher ist nichts mit einem Preis eingeplant."
+    rows = []
+    for route in routes:
+        if route["state"] != "chosen" or not route.get("price"):
+            continue
+        row = f"   {COST_TITLES.get(route['kind'], route['kind'])}: {money(route['price'])}"
+        rows.append(row + (" (Schätzpreis)" if route.get("is_price_estimate") else ""))
+    head = f"Kosten bisher: {money(total)}"
+    if travelers and travelers > 1:
+        head += f" für {people(travelers)}"
+    if total.get("unpriced"):
+        names = ", ".join(COST_TITLES.get(kind, kind) for kind in total["unpriced"])
+        rows.append(f"   Ohne Preis in den Daten: {names}")
+    return "\n".join([head, *rows])

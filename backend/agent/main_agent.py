@@ -14,6 +14,11 @@ If the LLM fails while it only words a reply, the user still gets the answer
 the code wrote (the draft): the facts are all there, only the sentence around
 them is plainer. If it fails while reading the message, the turn fails.
 
+There is a third way to run a turn, and it is the default when the LLM can
+call tools: the LLM decides what is done (agent/agent_loop.py, AGENT_MODE=agent).
+Then nothing of the order above applies; the code only offers tools, computes,
+stores and checks. The rest of this text describes the other two modes.
+
 Once a connection is chosen and the LLM can call tools, it leads the
 conversation (agent/conversation.py): it writes the sentence before and the
 question after the facts, and searches for places with the tools of the MCP
@@ -34,7 +39,7 @@ from dataclasses import dataclass, field
 
 from django.conf import settings
 
-from agent import conversation, day_plan, day_ways, door_to_door, optimizer, places, prompts, texts
+from agent import agent_loop, conversation, day_plan, day_ways, door_to_door, optimizer, places, prompts, texts
 from agent.planner_client import PlannerUnavailable
 from agent.toolbox import McpToolBox, ToolError
 from llm import LLMError, Message
@@ -136,6 +141,16 @@ def handle_message(
     form = state.to_dict()
     form_changes = [name for name in form if form[name] != before.get(name)]
     journeys = list(journeys)
+    if itinerary is not None and agent_loop.enabled(llm):
+        # The LLM decides what is done, with tools (agent/agent_loop.py). Nothing
+        # below this line runs: no fixed reading step, no fixed order of questions.
+        return agent_loop.run(
+            state=state, text=text, history=history, llm=llm, planner=planner,
+            toolbox=toolbox or McpToolBox(), itinerary=itinerary, journeys=journeys,
+            suggestions=suggestions, today=today, previous_state=previous_state,
+            selected_journey=selected_journey, picked_place=picked_place, way_choices=way_choices,
+            clicked=clicked, tab_day=focus_date,
+        )
     # The entry the last reply asked the time for. The question is open for
     # this one turn only: whatever the user says now, it is closed afterwards.
     awaiting, awaiting_pick, asked_topic, talked = None, None, None, None
