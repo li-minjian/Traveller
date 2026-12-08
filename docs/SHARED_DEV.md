@@ -30,12 +30,10 @@ without branch-scoped backend configuration also falls back to MSW.
 
 ## Kurzübergabe fürs Team
 
-1. Ein Issue auswählen, auf einem Feature-Branch arbeiten und einen Pull Request öffnen.
-2. Im PR **Checks → Traveller CI** öffnen. Fehler beheben und offene Review-Gespräche auflösen. Bei grünem **Quality Gate** auf aktueller Basis per Squash mergen. Peer-Review ist empfohlen.
-3. Zum gemeinsamen Testen die geschützte Shared-DEV-Preview mit dem freigegebenen Team-Zugang öffnen. Bei fehlendem Zugriff die Projektverantwortung fragen. Cloud-Konten und Datenbankzugänge sind dafür nicht erforderlich.
-4. Bei einem Fehler Issue, Commit, Schritte zum Nachstellen und den CI- oder Deployment-Lauf angeben. Private Zugangslinks und Zugangsdaten gehören nicht ins Issue.
-
-Die öffentliche Demo ist die separate MSW-Demo. Shared DEV verwendet die gemeinsame API und Datenbank mit simulierten Flugangeboten. Der manuelle WIF-Rollout und Rollback sind verifiziert. Für den dauerhaften Ablauf können Teammitglieder mehrere Änderungen nach `main` bündeln und nach grüner Push-CI mit `bash ci/prepare-dev-sync.sh` einen normalen Sync-PR nach DEV öffnen. Nach dessen Merge folgt bei aktivierter Automatisierung der Rollout automatisch auf den grünen DEV-Quality-Gate. Deployment-Probleme im Issue mit dem fehlgeschlagenen Actions-Lauf melden. Der gepinnte Build bleibt der Wiederherstellungsweg der Projektverantwortung.
+1. Issue auswählen, auf einem Feature-Branch arbeiten und einen PR öffnen. Unter **Checks → Traveller CI** Fehler prüfen und offene Review-Gespräche auflösen. Bei grünem **Quality Gate** auf aktueller Basis per Squash mergen. Peer-Review bleibt empfohlen.
+2. Mehrere Änderungen können auf `main` gebündelt werden. Nach erfolgreicher Push-CI führt eine Person mit Repository-Schreibzugriff im kanonischen Clone `bash ci/prepare-dev-sync.sh` aus. Das erstellt den normalen Sync-PR nach DEV mit dem exakten `main`-Baum. Nach grünem Gate per Squash mergen. Dieser Sync-PR ist der verbleibende manuelle Schritt.
+3. Nach grüner DEV-Push-CI startet der Rollout automatisch und prüft die gemeinsame API, die Datenbank und den Planner. Zum Testen die geschützte Shared-DEV-Preview mit dem freigegebenen Team-Zugang öffnen. Dafür sind keine Cloud-Konten oder Datenbankzugänge nötig. Die öffentliche Demo verwendet weiterhin ihre eigenen Mock-Daten.
+4. Bei Fehlern Issue, Commit, Schritte zum Nachstellen und den **Traveller CI**-Lauf angeben. Die Projektverantwortung prüft den Cloud-Build-Nachweis und behebt gegebenenfalls die Release-Sperre. Private Einladungslinks und Zugangsdaten bleiben außerhalb von GitHub.
 
 ## IAM and configuration
 
@@ -68,7 +66,8 @@ and guest URLs out of Git, issue descriptions, and logs.
 
 ## Deploy a pinned release
 
-The supported backend release path is a manual, SHA-pinned regional Cloud
+Automatic GitHub Actions deployment is the normal backend release path. For
+operator recovery, the verified fallback is a manual, SHA-pinned regional Cloud
 Build submission. Start from a clean checkout of the reviewed commit on
 `feature/cloud-run-deployment`. Set `dev_sha` to that full SHA. Prepare
 `dev_pooled_host`, `dev_direct_host`, `dev_db_user`, and `dev_db_name` from
@@ -131,8 +130,7 @@ documents the caller, service agent, and execution account separately.
 
 The original trigger `f3104fff-f432-4787-a45e-a57f8c629f3c` is disabled in
 place. Its retained configuration targets `main` using the default Compute Engine account and an inline root-Dockerfile
-build. No DEV replacement exists. The old deploy step has no `--no-traffic`
-flag. Keep the trigger disabled while the integration PRs are being merged. Current broad grants on the default account remain in place pending
+build. The old deploy step has no `--no-traffic` flag. Keep the trigger disabled. Current broad grants on the default account remain in place pending
 dependency review. The audit trail can be revisited in Logs Explorer by
 filtering `protoPayload.serviceName="cloudbuild.googleapis.com"` and the
 `CreateBuildTrigger` and `UpdateBuildTrigger` method suffixes.
@@ -170,7 +168,7 @@ and restrict the workflow's admitted principals and write access accordingly.
 A test must show that the trusted workflow can deploy, and that other branches,
 forks, and unintended execution accounts are denied. Record an Actions run,
 Cloud Build ID and provenance, migrations, new revisions, a guest smoke test,
-and rollback before retiring the pinned workflow. The one-SHA rollout and rollback were verified as recorded below. The provider and live switch are disabled between approved deployments.
+and rollback before retiring the pinned workflow. The one-SHA rollout and rollback were verified as recorded below. The pilot grant was removed. Permanent operation is recorded below.
 [Google Cloud federation guide](https://docs.cloud.google.com/iam/docs/workload-identity-federation-with-deployment-pipelines)
 [GitHub Actions OIDC](https://docs.github.com/en/actions/concepts/security/openid-connect)
 [Cloud Build IAM permission caveats](https://docs.cloud.google.com/build/docs/iam-roles-permissions)
@@ -205,9 +203,20 @@ preview. They did not restart a service or alter serving traffic.
 | Planner | `traveller-journey-planner-00004-btm`, `sha256:a95f2b21c6ad9c7d1893ae22b34f8eb8cceb06ad4ae4dce6e3f38d2a7f7fdeb6`. The latest revision serves 100%. Both running digests matched Artifact Registry. |
 | Preview and isolation | The protected Preview at the exact SHA displayed five **Simulated flight** labels and restored the chat on reload. Two independent app-owner cookies proved message and Trip State persistence and three cross-owner HTTP 404s. Direct anonymous Cloud Run health returned HTTP 403. |
 | Rollback and restoration | Planner traffic moved to `traveller-journey-planner-00003-hdk` and the Django tag to `traveller-git-00006-nik`. The existing test sessions and smoke checks passed. Traffic was restored to both validated new revisions, the same migration stayed latest, and smoke checks passed again. |
-| Public demo and cleanup | The public alias stayed on `dpl_2KNE2N8XzY5f5QrEEvBJbCTofbcd`; the home page and mock worker returned 200. The legacy trigger remains disabled. The WIF provider and live switch are disabled and both temporary build bindings were removed. The Vercel CLI probe's generated automation bypass was revoked and the project was verified to have zero automation bypasses. |
+| Public demo and cleanup | The public alias stayed on `dpl_2KNE2N8XzY5f5QrEEvBJbCTofbcd`; the home page and mock worker returned 200. The legacy trigger remains disabled. At the end of the pilot, the provider and live switch were disabled and both temporary build bindings were removed. The Vercel CLI probe's generated automation bypass was revoked and the project was verified to have zero automation bypasses. |
 
-See the [permanent configuration in the pilot runbook](CD_PILOT.md) for the approval and recovery procedure.
+See the [permanent configuration in the pilot runbook](CD_PILOT.md) for the permanent IAM configuration and recovery procedure.
+
+## Permanent deployment acceptance (30 November 2026)
+
+- PR #159 merged at `691fe1a80219c8a5b597aba074fa2dd2a9c843c3` and passed [main push CI](https://github.com/li-minjian/Traveller/actions/runs/46443710363). [Sync PR #160](https://github.com/li-minjian/Traveller/pull/160) passed [full PR CI](https://github.com/li-minjian/Traveller/actions/runs/46444090942) and preserved the exact main tree at DEV commit `dff2e86034e24162e40181d691a984c2aecf2578`.
+- The initial DEV push passed with deployment disabled. [Attempt 2 of the same push](https://github.com/li-minjian/Traveller/actions/runs/46444436132/attempts/2) ran the full Quality Gate, automatically invoked the reusable workflow, acquired the exact-SHA lease, authenticated through WIF, passed smoke tests and released the lease.
+- Regional Cloud Build `b4591226-67cd-40c7-b8ef-61d9bd300b50` matched the Developer Connect source SHA and `COMMIT_SHA`, used only `traveller-ci`, and had no trigger ID. Migration `traveller-migrate-9zwh6` completed before the two ready revisions were created.
+- Django `shared-dev`: `traveller-git-00012-keg` (`sha256:c47c551a4bdac198485f3645be6a5fa78e50f3d9496c699fa394ba7b690f19e9`). Planner 100%: `traveller-journey-planner-00005-rvz` (`sha256:c12b29213f31d9df10170c2886e5504914878b5dc49acba68b6608e9124aaa9d`). Both digests matched Artifact Registry. Django default traffic stayed on `traveller-git-00002-nb7`.
+- The protected Preview for the exact DEV SHA was ready and answered the signed-in browser health check. Independent app-owner checks verified saved messages and Trip State, anonymous backend access returned 403, and cross-owner reads returned 404. The demo stayed on `dpl_2KNE2N8XzY5f5QrEEvBJbCTofbcd`. Its page and mock worker returned 200.
+- Both enable switches are on. The existing provider now uses the permanent exact protected-ref and workflow condition. Only the permanent two-permission build role and scoped act-as remain for the submitter. The pilot's expiring grants and one-SHA condition are gone. The legacy Cloud Build trigger remains disabled.
+
+One successful automatic deployment consumed 2m25s of Cloud Build time. At the published default-pool e2-standard-2 rate that is about $0.014 before allowances, logging or egress. The build allowance is shared by billing account. Registry storage, Neon and Vercel retain separate limits. Keep rollback digests, batch unrelated changes in one sync, and review usage as the team scales. [Cloud Build pricing](https://cloud.google.com/build/pricing) · [Artifact Registry storage pricing](https://cloud.google.com/artifact-registry/pricing) · [Neon pricing](https://neon.com/pricing) · [Vercel Hobby limits](https://vercel.com/docs/plans/hobby)
 
 ## Rollback, pause, and cost
 
@@ -221,14 +230,13 @@ known-good revision. If the associated planner needs restoring, use
 frontend rollback, redeploy a known-good source as a protected Preview.
 An application rollback does not reverse database migrations.
 
-Pause DEV releases by stopping pinned submissions. To pause teammate access,
+Pause automatic DEV releases by setting `DEV_AUTO_DEPLOY_ENABLED=false`. To pause manual dispatch as well, set `DEV_DEPLOY_ENABLED=false` on the environment. Check for active Cloud Builds and reconcile the lease before resuming. Pause operator-pinned submissions separately. To pause teammate access,
 revoke the branch link in Vercel and keep Preview protection enabled. Restricting
 all owner access or removing the private tag requires a separately coordinated
-change. Before merging either integration PR, verify that the legacy Cloud Build
-trigger is disabled and production builds from `main` are temporarily skipped.
+change. Keep the legacy Cloud Build trigger disabled and main production builds skipped until the public release policy is decided.
 
 Both serving services scale to zero at idle and use 1 vCPU, 512 MiB, concurrency
-4, and a two-instance cap per revision. The registry measured 188.935 MB on
+4, and a two-instance cap per revision. The registry reported 254.864 MB after the first automatic deployment on
 30 November. Monitor Cloud Build minutes, image storage and retention,
 Cloud Logging volume, Secret Manager versions and accesses, cross-cloud egress,
 and Neon compute, storage, and transfer quotas. Retain the images needed for

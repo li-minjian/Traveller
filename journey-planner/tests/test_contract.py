@@ -266,6 +266,68 @@ class ResultStatusTests(unittest.TestCase):
 
 
 # --------------------------------------------------------------------------- #
+# Since 1.1: walk, car and the course of a leg (geometry)
+# --------------------------------------------------------------------------- #
+
+
+class RouteLegTests(unittest.TestCase):
+    def routes_journey(self) -> dict:
+        return load_example("result-success-routes.json")["journeys"][0]
+
+    def test_walk_car_and_geometry_are_read(self):
+        result = JourneySearchResult.from_dict(load_example("result-success-routes.json"))
+        transit, car = result.journeys
+        self.assertEqual([leg.mode for leg in transit.legs], [TransportMode.WALK, TransportMode.TRAIN, TransportMode.WALK])
+        self.assertIs(car.legs[0].mode, TransportMode.CAR)
+        self.assertEqual(transit.legs[1].geometry[0], (52.5249, 13.3696))
+        self.assertIsNone(transit.legs[1].origin.location_id)
+
+    def test_legs_on_foot_are_no_transfers(self):
+        result = JourneySearchResult.from_dict(load_example("result-success-routes.json"))
+        transit, car = result.journeys
+        self.assertEqual(transit.transfer_count, 0)
+        self.assertEqual(car.transfer_count, 0)
+        self.assertEqual(make_journey(legs=(make_leg(6, 9), make_leg(10, 13))).transfer_count, 1)
+
+    def test_answer_of_a_1_0_service_without_geometry_is_accepted(self):
+        data = load_example("result-success.json")
+        data["contract_version"] = "1.0"
+        for leg in data["journeys"][0]["legs"]:
+            del leg["geometry"]
+        result = JourneySearchResult.from_dict(data)
+        self.assertIsNone(result.journeys[0].legs[0].geometry)
+
+    def test_geometry_needs_stop_coordinates(self):
+        leg = self.routes_journey()["legs"][1]
+        leg["origin"]["coordinates"] = None
+        with self.assertRaises(ContractValidationError) as ctx:
+            Leg.from_dict(leg)
+        self.assertIn("origin.coordinates", ctx.exception.fields)
+
+    def test_geometry_needs_two_valid_points(self):
+        cases = {
+            "one point": [[52.5, 13.4]],
+            "longitude first is out of range": [[13.4, 52.5], [200.0, 52.5]],
+            "not a pair": [[52.5, 13.4], [52.5]],
+            "not a list": "_p~iF~ps|U",
+        }
+        for name, geometry in cases.items():
+            with self.subTest(name):
+                leg = self.routes_journey()["legs"][1]
+                leg["geometry"] = geometry
+                with self.assertRaises(ContractValidationError) as ctx:
+                    Leg.from_dict(leg)
+                self.assertTrue(any(key.startswith("geometry") for key in ctx.exception.fields))
+
+    def test_location_id_must_still_be_sent(self):
+        leg = self.routes_journey()["legs"][1]
+        del leg["origin"]["location_id"]
+        with self.assertRaises(ContractValidationError) as ctx:
+            Leg.from_dict(leg)
+        self.assertIn("origin.location_id", ctx.exception.fields)
+
+
+# --------------------------------------------------------------------------- #
 # Example files (shared with docs and other teams' tests)
 # --------------------------------------------------------------------------- #
 
@@ -276,6 +338,7 @@ class ExampleFileTests(unittest.TestCase):
             "result-success.json": SearchStatus.SUCCESS,
             "result-success-multi-leg.json": SearchStatus.SUCCESS,
             "result-success-taxi.json": SearchStatus.SUCCESS,
+            "result-success-routes.json": SearchStatus.SUCCESS,
             "result-no-results.json": SearchStatus.NO_RESULTS,
             "result-partial.json": SearchStatus.PARTIAL,
             "result-unavailable.json": SearchStatus.UNAVAILABLE,
