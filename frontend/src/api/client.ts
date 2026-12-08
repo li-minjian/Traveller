@@ -550,6 +550,9 @@ export type AgentRunSummary = {
   tool_calls: number;
   specialist_calls: number;
   duration_ms: number;
+  /** Tokens of all model calls, as the provider reports them; missing in replies stored before they were counted. */
+  input_tokens?: number;
+  output_tokens?: number;
   stops: string[];
 };
 
@@ -570,11 +573,33 @@ export type AgentConversation = {
   id: string;
   created_at: string;
   messages: AgentMessage[];
+  /** The turn being answered now, e.g. after a reload of the page. */
+  running_turn: AgentTurn | null;
 };
 
-export type AgentTurn = {
+/** One line of a turn's progress: what it started, `ms` after the turn began. */
+export type AgentStep = { ms: number; text: string };
+
+export type AgentTurnResult = {
   user_message: AgentMessage;
   reply: AgentMessage;
+};
+
+/**
+ * One message being answered in the background (backend/agentic/turns.py).
+ * Asked for until it is `done` (then `result` holds the two new messages) or
+ * `failed` (then `error` says why; nothing was stored).
+ */
+export type AgentTurn = {
+  id: string;
+  status: 'running' | 'done' | 'failed';
+  text: string;
+  steps: AgentStep[];
+  /** `agent_unavailable` (the model did not answer), `turn_lost` (server restarted) or `internal_error`. */
+  error: { code: string; message: string } | null;
+  created_at: string;
+  finished_at: string | null;
+  result: AgentTurnResult | null;
 };
 
 export class ApiError extends Error {
@@ -764,14 +789,22 @@ export const backend = {
     ),
 
   /**
-   * One turn of the agentic mode: questions or a proposal. Takes up to about
-   * two minutes. Answers 503 `agent_unavailable` without a tool-capable model
-   * and 409 `conversation_busy` while another message of it runs.
+   * Starts one turn of the agentic mode and answers at once (202) with the
+   * running turn; ask for it with `getAgentTurn` until it is done (up to about
+   * two minutes). Answers 503 `agent_unavailable` without a tool-capable
+   * model, 503 `agent_busy` while the server runs as many turns as it may, and
+   * 409 `conversation_busy` while another message of this conversation runs.
    */
   sendAgentMessage: (id: string, text: string, signal?: AbortSignal) =>
     request<AgentTurn>(
       `/agent-conversations/${encodeURIComponent(id)}/messages/`,
       { method: 'POST', body: JSON.stringify({ text }), signal },
+    ),
+
+  getAgentTurn: (id: string, turnId: string, signal?: AbortSignal) =>
+    request<AgentTurn>(
+      `/agent-conversations/${encodeURIComponent(id)}/turns/${encodeURIComponent(turnId)}/`,
+      { signal },
     ),
 
   listReferenceCases: (query: ReferenceCaseQuery = {}, signal?: AbortSignal) => {

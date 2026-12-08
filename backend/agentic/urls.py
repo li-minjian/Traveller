@@ -8,4 +8,6 @@ urlpatterns = [
          name="agent-conversation-detail"),
     path("agent-conversations/<uuid:pk>/messages/", views.AgentMessageCreateView.as_view(),
          name="agent-conversation-messages"),
+    path("agent-conversations/<uuid:pk>/turns/<uuid:turn_id>/", views.AgentTurnDetailView.as_view(),
+         name="agent-conversation-turn"),
 ]

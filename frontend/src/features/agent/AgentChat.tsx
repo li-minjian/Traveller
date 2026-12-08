@@ -2,10 +2,36 @@ import { Bot, LoaderCircle, Plus, SendHorizontal, TriangleAlert } from 'lucide-r
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { FormEvent, KeyboardEvent, ReactNode } from 'react';
 import { ApiError, backend } from '../../api/client';
-import type { AgentMessage } from '../../api/client';
+import type { AgentMessage, AgentStep, AgentTurn } from '../../api/client';
 import { ProposalView } from './ProposalView';
 
 export const agentConversationKey = 'traveller.agentConversationId';
+
+/**
+ * A turn runs in the background on the server; the page asks for it this
+ * often. It gives up after `giveUpMs`, well past the server's own limit of
+ * about two minutes (a lost turn is reported by the server before that).
+ */
+export const agentPolling = { intervalMs: 1000, giveUpMs: 5 * 60_000 };
+
+/** Network failures in a row before the page stops asking for a turn. */
+const POLL_FAILURES = 3;
+
+type Pending = { text: string; since: number };
+
+function wait(ms: number, signal: AbortSignal) {
+  return new Promise<void>((resolve, reject) => {
+    const timer = window.setTimeout(resolve, ms);
+    signal.addEventListener(
+      'abort',
+      () => {
+        window.clearTimeout(timer);
+        reject(signal.reason);
+      },
+      { once: true },
+    );
+  });
+}
 
 const EXAMPLES = [
   'Vom 17. bis 21. Dezember 2026 zu zweit von Berlin nach Lissabon, Budget 1500 €, Hotel nahe der Rua Augusta. '
@@ -42,6 +68,12 @@ function describe(error: unknown): string {
   return 'Etwas ist schiefgegangen. Der geführte Modus ist davon nicht betroffen.';
 }
 
+/** Why a turn failed; nothing of it was stored, so the message can be sent again. */
+function describeFailure(turn: AgentTurn): string {
+  const message = turn.error?.message ?? 'Bei der Planung ist ein Fehler aufgetreten.';
+  return turn.error?.code === 'agent_unavailable' ? `${message} Der geführte Modus ist davon nicht betroffen.` : message;
+}
+
 /**
  * The agentic mode: one free request; the orchestrator (backend/agentic)
  * picks the specialist agents and tools, asks for what is missing in one go,
@@ -52,7 +84,8 @@ export function AgentChat({ modeSwitch }: { modeSwitch?: ReactNode }) {
   const [messages, setMessages] = useState<AgentMessage[]>([]);
   const [loading, setLoading] = useState(conversationId !== null);
   const [text, setText] = useState('');
-  const [pending, setPending] = useState<string | null>(null);
+  const [pending, setPending] = useState<Pending | null>(null);
+  const [steps, setSteps] = useState<AgentStep[]>([]);
   const [elapsed, setElapsed] = useState(0);
   const [error, setError] = useState<string | null>(null);
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -60,7 +93,7 @@ export function AgentChat({ modeSwitch }: { modeSwitch?: ReactNode }) {
   const log = useRef<HTMLDivElement>(null);
   const input = useRef<HTMLTextAreaElement>(null);
 
-  // Reload the conversation of this browser.
+  // Reload the conversation of this browser, and follow a turn that is still running.
   const initialId = useRef(conversationId);
   useEffect(() => {
     const id = initialId.current;
@@ -68,7 +101,10 @@ export function AgentChat({ modeSwitch }: { modeSwitch?: ReactNode }) {
     const controller = new AbortController();
     backend
       .getAgentConversation(id, controller.signal)
-      .then((conversation) => setMessages(conversation.messages))
+      .then((conversation) => {
+        setMessages(conversation.messages);
+        if (conversation.running_turn) void resume(id, conversation.running_turn);
+      })
       .catch((reason: unknown) => {
         if (controller.signal.aborted) return;
         if (reason instanceof ApiError && reason.status === 404) {
@@ -80,6 +116,8 @@ export function AgentChat({ modeSwitch }: { modeSwitch?: ReactNode }) {
         if (!controller.signal.aborted) setLoading(false);
       });
     return () => controller.abort();
+    // `resume` only uses setters and refs; it runs once, for the stored conversation.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   useEffect(() => () => running.current?.abort(), []);
@@ -87,40 +125,99 @@ export function AgentChat({ modeSwitch }: { modeSwitch?: ReactNode }) {
   // A turn takes a while: show how long it runs.
   useEffect(() => {
     if (pending === null) return;
-    const started = Date.now();
-    setElapsed(0);
-    const timer = window.setInterval(() => setElapsed(Math.round((Date.now() - started) / 1000)), 1000);
+    const tick = () => setElapsed(Math.max(0, Math.round((Date.now() - pending.since) / 1000)));
+    tick();
+    const timer = window.setInterval(tick, 1000);
     return () => window.clearInterval(timer);
   }, [pending]);
 
   useEffect(() => {
     const element = log.current;
     if (element) element.scrollTop = element.scrollHeight;
-  }, [messages.length, pending]);
+  }, [messages.length, pending, steps.length]);
 
   const proposals = useMemo(() => messages.filter((message) => message.proposal), [messages]);
   const shown =
     proposals.find((message) => message.id === selectedId) ?? proposals[proposals.length - 1] ?? null;
 
+  /** Asks for the turn until it is no longer running; shows its steps meanwhile. */
+  async function follow(id: string, started: AgentTurn, signal: AbortSignal): Promise<AgentTurn> {
+    let turn = started;
+    let failures = 0;
+    const giveUp = Date.now() + agentPolling.giveUpMs;
+    while (turn.status === 'running') {
+      if (Date.now() > giveUp)
+        throw new ApiError({
+          kind: 'http', status: null, code: 'turn_timeout',
+          message: 'Die Antwort dauert ungewöhnlich lange. Lade die Seite später neu, um sie zu sehen.',
+        });
+      await wait(agentPolling.intervalMs, signal);
+      try {
+        turn = await backend.getAgentTurn(id, turn.id, signal);
+        failures = 0;
+      } catch (reason) {
+        // A short network outage: ask again; the turn goes on on the server.
+        if (signal.aborted || !(reason instanceof ApiError) || reason.kind !== 'unreachable') throw reason;
+        if (++failures >= POLL_FAILURES) throw reason;
+        continue;
+      }
+      setSteps(turn.steps);
+    }
+    return turn;
+  }
+
+  /** Follows a turn to its end: its two messages, or why it failed. */
+  async function track(id: string, turn: AgentTurn, since: number, controller: AbortController) {
+    running.current = controller;
+    setPending({ text: turn.text, since });
+    setSteps(turn.steps);
+    try {
+      const finished = await follow(id, turn, controller.signal);
+      if (finished.status === 'done' && finished.result) {
+        const { user_message, reply } = finished.result;
+        setMessages((current) => [...current, user_message, reply]);
+        setSelectedId(null);
+        setText('');
+      } else setError(describeFailure(finished));
+    } catch (reason) {
+      if (!controller.signal.aborted) setError(describe(reason));
+    } finally {
+      if (running.current === controller) {
+        running.current = null;
+        setPending(null);
+        setSteps([]);
+      }
+    }
+  }
+
+  async function resume(id: string, turn: AgentTurn) {
+    const last = turn.steps[turn.steps.length - 1];
+    await track(id, turn, Date.now() - (last?.ms ?? 0), new AbortController());
+  }
+
   async function send(message: string) {
     const trimmed = message.trim();
     if (!trimmed || pending !== null) return;
-    setPending(trimmed);
+    const since = Date.now();
+    setPending({ text: trimmed, since });
+    setSteps([]);
     setError(null);
     const controller = new AbortController();
     running.current = controller;
+    let turn: AgentTurn;
+    let id = conversationId;
     try {
-      let id = conversationId;
       if (!id) {
         id = (await backend.createAgentConversation(controller.signal)).id;
         storeConversationId(id);
         setConversationId(id);
       }
-      const turn = await backend.sendAgentMessage(id, trimmed, controller.signal);
-      setMessages((current) => [...current, turn.user_message, turn.reply]);
-      setSelectedId(null);
-      setText('');
+      turn = await backend.sendAgentMessage(id, trimmed, controller.signal);
     } catch (reason) {
+      if (running.current === controller) {
+        running.current = null;
+        setPending(null);
+      }
       if (controller.signal.aborted) return;
       if (reason instanceof ApiError && reason.status === 404) {
         // The conversation is gone (e.g. another browser session): start a new one.
@@ -128,14 +225,17 @@ export function AgentChat({ modeSwitch }: { modeSwitch?: ReactNode }) {
         setConversationId(null);
         setError('Die Unterhaltung gibt es nicht mehr. Bitte sende die Nachricht noch einmal.');
       } else setError(describe(reason));
-    } finally {
-      if (running.current === controller) running.current = null;
-      setPending(null);
+      return;
     }
+    await track(id, turn, since, controller);
   }
 
   function restart() {
+    // Stops following the turn; it still finishes on the server, in the old conversation.
     running.current?.abort();
+    running.current = null;
+    setPending(null);
+    setSteps([]);
     storeConversationId(null);
     setConversationId(null);
     setMessages([]);
@@ -190,7 +290,7 @@ export function AgentChat({ modeSwitch }: { modeSwitch?: ReactNode }) {
             aria-live="polite"
             className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto px-5 py-4"
           >
-            {messages.length === 0 && !loading && (
+            {messages.length === 0 && !loading && pending === null && (
               <div className="grid gap-2 rounded-lg border border-line bg-white px-4 py-3 text-[12.5px] leading-relaxed text-[#203b35]">
                 <p className="m-0 flex items-center gap-2 font-semibold text-forest-deep">
                   <Bot size={15} className="text-forest" aria-hidden="true" />
@@ -240,12 +340,29 @@ export function AgentChat({ modeSwitch }: { modeSwitch?: ReactNode }) {
             {pending !== null && (
               <>
                 <p className="m-0 max-w-[85%] self-end rounded-lg bg-forest-deep px-3.5 py-2 text-[12.5px] leading-relaxed whitespace-pre-line text-white opacity-80">
-                  {pending}
+                  {pending.text}
                 </p>
-                <p className="m-0 flex items-center gap-2 text-[12px] text-muted" role="status">
-                  <LoaderCircle size={14} className="animate-spin text-forest" aria-hidden="true" />
-                  Der Agent plant… {elapsed} s (bis zu etwa zwei Minuten)
-                </p>
+                <div className="grid gap-1.5 text-[12px] text-muted" role="status">
+                  <p className="m-0 flex items-center gap-2">
+                    <LoaderCircle size={14} className="animate-spin text-forest" aria-hidden="true" />
+                    Der Agent plant… {elapsed} s (bis zu etwa zwei Minuten)
+                  </p>
+                  {steps.length > 0 && (
+                    <ol
+                      aria-label="Schritte des Agenten"
+                      className="m-0 ml-[6px] grid list-none gap-0.5 border-l border-line py-0.5 pl-3 text-[11.5px]"
+                    >
+                      {steps.map((step, index) => (
+                        <li
+                          key={`${step.ms}-${index}`}
+                          className={index === steps.length - 1 ? 'font-semibold text-[#253b37]' : undefined}
+                        >
+                          {step.text}
+                        </li>
+                      ))}
+                    </ol>
+                  )}
+                </div>
               </>
             )}
           </div>

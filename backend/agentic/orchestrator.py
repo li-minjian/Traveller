@@ -106,11 +106,15 @@ class TurnOutcome:
 
 
 def run_turn(text: str, *, brief: dict, history: list[dict], make_model, box, limits: Limits,
-             today: datetime.date) -> TurnOutcome:
-    """One turn: the brief, then questions or a proposal. Raises AgentUnavailable if the model fails."""
-    budget = RunBudget(limits)
+             today: datetime.date, progress=None) -> TurnOutcome:
+    """One turn: the brief, then questions or a proposal. Raises AgentUnavailable if the model fails.
+
+    `progress` is called with a short German line whenever a step starts (agentic/turns.py).
+    """
+    budget = RunBudget(limits, on_progress=progress)
     model = make_model([CountModelCalls(budget)])
 
+    budget.report("Nachricht lesen")
     update = read_message(model, brief, history, text, today, budget)
     brief = briefs.merge(brief, update)
     brief, missing, notes = briefs.check(brief, today)
@@ -118,6 +122,7 @@ def run_turn(text: str, *, brief: dict, history: list[dict], make_model, box, li
         return TurnOutcome("questions", brief, briefs.questions_text(missing, notes), questions=missing,
                            run={**budget.stats(), "agents": []})
 
+    budget.report("Orchestrator plant die Anfrage")
     registry = Registry()
     toolkit = Toolkit(box, registry, budget, brief)
     specialists = Specialists(model, toolkit, budget, limits, brief)
@@ -157,10 +162,11 @@ def run_turn(text: str, *, brief: dict, history: list[dict], make_model, box, li
             "Zeitbudget aufgebraucht." if "deadline" in budget.stops else "Limit der Modell- oder Toolaufrufe erreicht.")
 
     completed = _complete_trip(brief, registry, toolkit, choice)
+    budget.report("Vorschlag aus den geprüften Ergebnissen zusammenstellen")
     proposal = proposals.assemble(brief, registry, choice, completed_by_code=completed, interrupted=interrupted)
     run = {**budget.stats(), "agents": specialists.runs}
     proposal["run"] = {key: run[key] for key in ("model_calls", "tool_calls", "specialist_calls", "duration_ms",
-                                                 "stops")}
+                                                 "input_tokens", "output_tokens", "stops")}
     return TurnOutcome("proposal", brief, proposals.as_text(proposal), proposal=proposal, run=run)
 
 

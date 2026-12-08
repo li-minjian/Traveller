@@ -32,3 +32,10 @@ export function price(value: AgentPrice | null | undefined): string {
 export function seconds(ms: number): string {
   return `${new Intl.NumberFormat('de-DE', { maximumFractionDigits: 1 }).format(ms / 1000)} s`;
 }
+
+/** "12.345 Tokens (11.000 ein, 1.345 aus)", or null if the run did not count them. */
+export function tokens(input: number | undefined, output: number | undefined): string | null {
+  if (!input && !output) return null;
+  const format = new Intl.NumberFormat('de-DE').format;
+  return `${format((input ?? 0) + (output ?? 0))} Tokens (${format(input ?? 0)} ein, ${format(output ?? 0)} aus)`;
+}

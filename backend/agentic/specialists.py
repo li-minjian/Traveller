@@ -62,6 +62,12 @@ PLACES_PROMPT = """Du bist der Orts-Spezialist von Traveller. Dein einziges Ziel
 - Antworte zum Schluss mit PlacePick: found, no_results oder unavailable."""
 
 
+SPECIALIST_STEPS = {
+    "flight_specialist": "Flug-Spezialist beauftragt",
+    "places_specialist": "Orts-Spezialist beauftragt",
+}
+
+
 class Specialists:
     def __init__(self, model, toolkit: Toolkit, budget: RunBudget, limits: Limits, brief: dict):
         self.model = model
@@ -153,6 +159,7 @@ class Specialists:
         threads), so the record counts this run's own calls, not the turn's.
         """
         self.budget.count("specialist_calls")
+        self.budget.report(SPECIALIST_STEPS.get(name, name))
         own = RunBudget(self.limits)
         record = {"agent": name, "task": task}
         self.runs.append(record)

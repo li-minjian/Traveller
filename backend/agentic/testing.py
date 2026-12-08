@@ -78,6 +78,12 @@ def call(name: str, **args) -> AIMessage:
     return AIMessage("", tool_calls=[{"name": name, "args": args, "id": f"call-{next(_ids)}", "type": "tool_call"}])
 
 
+def with_usage(message: AIMessage, input_tokens: int, output_tokens: int) -> AIMessage:
+    """The message with the token counts a provider reports (usage_metadata)."""
+    return message.model_copy(update={"usage_metadata": {
+        "input_tokens": input_tokens, "output_tokens": output_tokens, "total_tokens": input_tokens + output_tokens}})
+
+
 def calls(*items: tuple[str, dict]) -> AIMessage:
     """A model message that calls several tools at once (parallel tool calls)."""
     return AIMessage("", tool_calls=[{"name": name, "args": args, "id": f"call-{next(_ids)}", "type": "tool_call"}

@@ -11,7 +11,7 @@ import {
 } from 'lucide-react';
 import type { ReactNode } from 'react';
 import type { AgentPlace, AgentProposal, AgentSection } from '../../api/client';
-import { money, price, seconds, timeRange } from './format';
+import { money, price, seconds, timeRange, tokens } from './format';
 
 const MODE_ICONS: Record<string, typeof Plane> = {
   flight: Plane,
@@ -24,6 +24,7 @@ const MODE_ICONS: Record<string, typeof Plane> = {
 export function ProposalView({ proposal }: { proposal: AgentProposal }) {
   const { flags } = proposal;
   const parts = [...proposal.sections, ...proposal.ways];
+  const usedTokens = proposal.run ? tokens(proposal.run.input_tokens, proposal.run.output_tokens) : null;
   return (
     <article className="grid gap-4" aria-label={`Vorschlag: ${proposal.title}`}>
       <header className="grid gap-1.5">
@@ -85,6 +86,7 @@ export function ProposalView({ proposal }: { proposal: AgentProposal }) {
         <p className="m-0 text-[10.5px] text-muted" data-testid="run-summary">
           {proposal.run.model_calls} Modellaufrufe · {proposal.run.tool_calls} Toolaufrufe ·{' '}
           {proposal.run.specialist_calls} Spezialagenten · {seconds(proposal.run.duration_ms)}
+          {usedTokens && ` · ${usedTokens}`}
           {proposal.run.stops.length > 0 && ` · Grenzen: ${proposal.run.stops.join(', ')}`}
         </p>
       )}

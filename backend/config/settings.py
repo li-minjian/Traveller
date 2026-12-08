@@ -135,6 +135,10 @@ AGENTIC_MAX_MODEL_CALLS = int(env("AGENTIC_MAX_MODEL_CALLS", "10"))
 AGENTIC_MAX_TOOL_CALLS = int(env("AGENTIC_MAX_TOOL_CALLS", "16"))
 AGENTIC_SPECIALIST_MAX_MODEL_CALLS = int(env("AGENTIC_SPECIALIST_MAX_MODEL_CALLS", "4"))
 AGENTIC_SPECIALIST_MAX_TOOL_CALLS = int(env("AGENTIC_SPECIALIST_MAX_TOOL_CALLS", "3"))
+# A turn runs in a background thread of this process (agentic/turns.py); at most this many at once.
+AGENTIC_MAX_PARALLEL_TURNS = int(env("AGENTIC_MAX_PARALLEL_TURNS", "2"))
+# Run the turn inside the request instead (tests): the answer of POST is then already the finished turn.
+AGENTIC_RUN_INLINE = env_bool("AGENTIC_RUN_INLINE", default=False)
 
 # Journey Planner (own service, see docs/SEARCH_CONTRACT.md).
 JOURNEY_PLANNER_USE_CLOUD_RUN_IAM = env_bool("JOURNEY_PLANNER_USE_CLOUD_RUN_IAM", default=False)

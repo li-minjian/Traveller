@@ -45,3 +45,37 @@ class AgentMessage(models.Model):
 
     class Meta:
         ordering = ["created_at"]
+
+
+class AgentTurn(models.Model):
+    """One message being answered in the background (agentic/turns.py).
+
+    The request that sends the message returns at once; the client asks for
+    the turn until it is done. The messages are stored only when the turn
+    succeeds, so a failed turn leaves the conversation as it was.
+    """
+
+    class Status(models.TextChoices):
+        RUNNING = "running"
+        DONE = "done"
+        FAILED = "failed"
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    conversation = models.ForeignKey(AgentConversation, related_name="turns", on_delete=models.CASCADE)
+    text = models.TextField()
+    status = models.CharField(max_length=10, choices=Status.choices, default=Status.RUNNING)
+    # What the turn has done so far, for the progress in the interface: [{"ms", "text"}].
+    steps = models.JSONField(default=list, blank=True)
+    # Why a failed turn failed: {"code", "message"}.
+    error = models.JSONField(null=True, blank=True)
+    # The lease of the conversation this turn runs under; a running turn without it was lost.
+    lease_token = models.UUIDField(null=True, blank=True, editable=False)
+    # Last sign of life of the thread that runs the turn; a running turn that stays silent was lost.
+    alive_at = models.DateTimeField(null=True, blank=True)
+    user_message = models.ForeignKey(AgentMessage, null=True, blank=True, related_name="+", on_delete=models.SET_NULL)
+    reply = models.ForeignKey(AgentMessage, null=True, blank=True, related_name="+", on_delete=models.SET_NULL)
+    created_at = models.DateTimeField(auto_now_add=True)
+    finished_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ["created_at"]

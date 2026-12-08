@@ -9,7 +9,8 @@ export async function startMockApi() {
     requested === 'empty' || requested === 'backend-error' || requested === 'api-error'
       ? requested
       : 'success';
-  const agent = createAgentHandlers({ responseDelay: 1200 });
+  // A turn runs a few seconds and shows its steps, as against the real backend.
+  const agent = createAgentHandlers({ responseDelay: 300, pollsUntilDone: 6 });
   // The agentic mode's handlers first: the guided ones end with a catch-all 404.
   const worker = setupWorker(...agent.handlers, ...createMockHandlers({
     scenario, storage: sessionStorage, responseDelay: 400,

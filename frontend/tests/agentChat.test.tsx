@@ -4,7 +4,7 @@ import { cleanup, render, screen, waitFor, within } from '@testing-library/react
 import userEvent from '@testing-library/user-event';
 import { setupServer } from 'msw/node';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { agentConversationKey } from '../src/features/agent/AgentChat';
+import { agentConversationKey, agentPolling } from '../src/features/agent/AgentChat';
 import { ChatPage } from '../src/features/ChatPage';
 import { createAgentHandlers } from '../src/mocks/agent';
 import type { AgentScenario } from '../src/mocks/agent';
@@ -14,6 +14,7 @@ const server = setupServer();
 beforeAll(() => server.listen({ onUnhandledRequest: 'error' }));
 beforeEach(() => {
   vi.stubGlobal('localStorage', jsdom.window.localStorage);
+  agentPolling.intervalMs = 5;
 });
 afterEach(() => {
   cleanup();
@@ -21,11 +22,12 @@ afterEach(() => {
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
   server.resetHandlers();
+  agentPolling.intervalMs = 1000;
 });
 afterAll(() => server.close());
 
-async function openPage(agentScenario: AgentScenario = 'questions-then-proposal') {
-  const agent = createAgentHandlers({ scenario: agentScenario });
+async function openPage(agentScenario: AgentScenario = 'questions-then-proposal', pollsUntilDone = 1) {
+  const agent = createAgentHandlers({ scenario: agentScenario, pollsUntilDone });
   // Before the guided mocks: they end with a catch-all 404.
   server.use(...agent.handlers, ...createMockHandlers());
   render(<ChatPage />);
@@ -102,6 +104,35 @@ describe('agentic mode', () => {
     expect(view.getByRole('region', { name: 'Nicht erreichbar' }).textContent).toContain('Fahrplan');
     expect(view.getByTestId('budget').textContent).toContain('noch nicht sicher');
     expect(view.getByTestId('run-summary').textContent).toContain('2 Spezialagenten');
+    expect(view.getByTestId('run-summary').textContent).toContain('43.123 Tokens (41.250 ein, 1.873 aus)');
+  });
+
+  it('shows the steps of the running turn', async () => {
+    // The turn never finishes here: the page keeps asking and shows every step.
+    const { user, switchTo } = await openPage('proposal', 1000);
+    await switchTo('Agentisch');
+    await sendToAgent(user, 'Berlin nach Lissabon');
+    const steps = await screen.findByRole('list', { name: 'Schritte des Agenten' });
+    expect(await within(steps).findByText('Routenrechner: Reise von Tür zu Tür')).toBeTruthy();
+    expect(within(steps).getByText('Flüge suchen: Berlin → Lissabon')).toBeTruthy();
+    expect(screen.getByRole('status').textContent).toContain('Der Agent plant');
+    expect(agentInput().disabled).toBe(true);
+  });
+
+  it('follows a turn that is still running after a reload', async () => {
+    agentPolling.intervalMs = 60_000;
+    const { user, switchTo } = await openPage('proposal');
+    await switchTo('Agentisch');
+    await sendToAgent(user, 'Berlin nach Lissabon');
+    await screen.findByRole('list', { name: 'Schritte des Agenten' });
+    cleanup();
+
+    agentPolling.intervalMs = 5;
+    render(<ChatPage />);
+    await userEvent.setup().click(screen.getByRole('radio', { name: 'Agentisch' }));
+    expect(await screen.findByRole('article', { name: /Vorschlag/ })).toBeTruthy();
+    expect(screen.getByText('Berlin nach Lissabon')).toBeTruthy();
+    expect(screen.queryByRole('status')).toBeNull();
   });
 
   it('reloads the conversation of this browser', async () => {
@@ -130,6 +161,18 @@ describe('agent failures stay in the agentic mode', () => {
     await user.type(guidedInput, 'I want to travel');
     await user.click(screen.getByRole('button', { name: 'Send' }));
     expect(await screen.findByText('Still needed: origin.')).toBeTruthy();
+  });
+
+  it('says why a turn failed and keeps the message for sending it again', async () => {
+    const { user, switchTo } = await openPage('failing');
+    await switchTo('Agentisch');
+    await sendToAgent(user, 'Nach Lissabon');
+    const alert = await screen.findByRole('alert');
+    expect(alert.textContent).toContain('Rate-Limit');
+    expect(alert.textContent).toContain('Der geführte Modus ist davon nicht betroffen.');
+    expect(agentInput().value).toBe('Nach Lissabon');
+    expect(agentInput().disabled).toBe(false);
+    expect(screen.queryByText('Nach Lissabon', { selector: 'p' })).toBeNull();
   });
 
   it('catches a crash of the agentic view without touching the guided chat', async () => {

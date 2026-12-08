@@ -17,6 +17,7 @@ The model may ask for several tools at once; LangGraph then runs them in
 threads. The counters here change under a lock.
 """
 
+import logging
 import threading
 import time
 from dataclasses import dataclass, field
@@ -71,8 +72,13 @@ class RunBudget:
     model_calls: int = 0
     tool_calls: int = 0
     specialist_calls: int = 0
-    #: Model calls repeated after a rate limit (HTTP 429); each also counts in model_calls.
+    #: Model calls repeated after a rate limit (HTTP 429) or a server error; each also counts in model_calls.
     model_retries: int = 0
+    #: Tokens of all model calls, as the provider reports them (usage_metadata).
+    input_tokens: int = 0
+    output_tokens: int = 0
+    #: Called with a short German sentence whenever the turn starts a step (agentic/turns.py).
+    on_progress: object = None
     #: What hit a limit: "deadline", "tool_calls", "model_calls:<agent>".
     stops: list[str] = field(default_factory=list)
     #: Every tool call: {"tool", "status", "ms"}.
@@ -95,9 +101,18 @@ class RunBudget:
             self.tool_calls += 1
             return None
 
-    def count(self, name: str) -> None:
+    def count(self, name: str, amount: int = 1) -> None:
         with self._lock:
-            setattr(self, name, getattr(self, name) + 1)
+            setattr(self, name, getattr(self, name) + amount)
+
+    def report(self, step: str) -> None:
+        """Tells the interface what the turn is doing now; a failing listener never stops the turn."""
+        if self.on_progress is None:
+            return
+        try:
+            self.on_progress(step)
+        except Exception:  # noqa: BLE001 - progress is a courtesy
+            logging.getLogger(__name__).warning("Progress listener failed", exc_info=True)
 
     def elapsed(self) -> float:
         return self.clock() - self.started
@@ -115,6 +130,8 @@ class RunBudget:
             "tool_calls": self.tool_calls,
             "specialist_calls": self.specialist_calls,
             "model_retries": self.model_retries,
+            "input_tokens": self.input_tokens,
+            "output_tokens": self.output_tokens,
             "duration_ms": round(self.elapsed() * 1000),
             "stops": list(self.stops),
             "tools": list(self.log),
@@ -127,13 +144,20 @@ class RunBudget:
 
 
 class CountModelCalls(BaseCallbackHandler):
-    """Counts every model call of the turn: orchestrator, specialists and reading the message."""
+    """Counts every model call of the turn and its tokens: orchestrator, specialists and reading the message."""
 
     def __init__(self, budget: RunBudget):
         self.budget = budget
 
     def on_chat_model_start(self, serialized, messages, **kwargs):
         self.budget.count("model_calls")
+
+    def on_llm_end(self, response, **kwargs):
+        for generations in getattr(response, "generations", None) or []:
+            for generation in generations:
+                usage = getattr(getattr(generation, "message", None), "usage_metadata", None) or {}
+                self.budget.count("input_tokens", int(usage.get("input_tokens") or 0))
+                self.budget.count("output_tokens", int(usage.get("output_tokens") or 0))
 
 
 class DeadlineMiddleware(AgentMiddleware):

@@ -108,6 +108,7 @@ class Toolkit:
         if refused:
             return {"status": "skipped", "message": "Die Zahl der Toolaufrufe ist ausgeschöpft."}
         self.calls += 1
+        self.budget.report(step_text(tool, args))
         started = time.monotonic()
         try:
             answer = self.box.call(tool, args)
@@ -293,6 +294,26 @@ TOOLS = {
                                "The route calculator: a flight option (F…) from door to door with the ways to and from "
                                "the airports, the known costs, the budget check and what is missing."),
 }
+
+
+PLACE_KINDS = {"accommodation": "Unterkünfte", "restaurants": "Restaurants", "sights": "Sehenswürdigkeiten"}
+
+
+def step_text(tool: str, args: dict) -> str:
+    """What a tool call does, as one line of the progress in the interface."""
+    if tool == "find_location":
+        return f"Ort suchen: {str(args.get('query') or '')[:60]}"
+    if tool == "search_flights":
+        return f"Flüge suchen: {args.get('origin')} → {args.get('destination')}"
+    if tool == "search_places":
+        return f"{PLACE_KINDS.get(args.get('kind'), 'Orte')} suchen"
+    if tool == "transit_connections":
+        return "Verbindungen im Nahverkehr suchen"
+    if tool == "taxi_estimate":
+        return "Taxifahrt schätzen"
+    if tool == "plan_door_to_door":
+        return "Routenrechner: Reise von Tür zu Tür"
+    return tool
 
 
 def _plain(answer: dict, empty_list: str | None = None) -> dict:

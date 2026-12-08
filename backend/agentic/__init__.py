@@ -1,8 +1,12 @@
 """The agentic mode: free travel requests, planned by a LangChain orchestrator (#188).
 
-    POST /api/v1/agent-conversations/                 a new conversation
-    GET  /api/v1/agent-conversations/{id}/            its brief and messages
-    POST /api/v1/agent-conversations/{id}/messages/   one turn
+    POST /api/v1/agent-conversations/                        a new conversation
+    GET  /api/v1/agent-conversations/{id}/                   its brief, messages and running turn
+    POST /api/v1/agent-conversations/{id}/messages/          starts one turn (202)
+    GET  /api/v1/agent-conversations/{id}/turns/{turn_id}/   the turn: progress, then the reply
+
+A turn runs in the background (agentic/turns.py); the client asks for it until
+it is done.
 
 One turn (agentic/orchestrator.py):
 
