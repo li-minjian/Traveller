@@ -12,6 +12,7 @@ the official MCP SDK; any other MCP client can talk to it as well.
 
 import json
 import logging
+import threading
 import urllib.error
 import urllib.request
 
@@ -37,6 +38,10 @@ class McpToolBox:
         self._session: str | None = None
         self._ready = False
         self._next_id = 0
+        # The agentic mode calls tools from several threads at once (parallel tool calls):
+        # the handshake runs once and every request gets its own id. The requests themselves run in parallel.
+        self._lock = threading.Lock()
+        self._id_lock = threading.Lock()
 
     def tools(self) -> list[Tool]:
         """The tools the server offers, with the schema of their arguments."""
@@ -75,14 +80,15 @@ class McpToolBox:
     # -- the protocol ----------------------------------------------------------
 
     def _rpc(self, method: str, params: dict | None = None) -> dict:
-        if not self._ready:
-            self._ready = True
-            self._send("initialize", {
-                "protocolVersion": PROTOCOL_VERSION,
-                "capabilities": {},
-                "clientInfo": {"name": "traveller-backend", "version": "0.1"},
-            })
-            self._send("notifications/initialized", None, notification=True)
+        with self._lock:
+            if not self._ready:
+                self._ready = True
+                self._send("initialize", {
+                    "protocolVersion": PROTOCOL_VERSION,
+                    "capabilities": {},
+                    "clientInfo": {"name": "traveller-backend", "version": "0.1"},
+                })
+                self._send("notifications/initialized", None, notification=True)
         return self._send(method, params)
 
     def _send(self, method: str, params: dict | None, *, notification: bool = False) -> dict:
@@ -90,8 +96,9 @@ class McpToolBox:
         if params is not None:
             message["params"] = params
         if not notification:
-            self._next_id += 1
-            message["id"] = self._next_id
+            with self._id_lock:
+                self._next_id += 1
+                message["id"] = self._next_id
         headers = {
             "Content-Type": "application/json",
             "Accept": "application/json, text/event-stream",

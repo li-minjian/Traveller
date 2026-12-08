@@ -1,0 +1,190 @@
+"""Limits of one turn: time budget, timeouts, number of model and tool calls.
+
+LangChain limits calls per agent (ModelCallLimitMiddleware,
+ToolCallLimitMiddleware) but has no limit on wall-clock time. `RunBudget`
+counts across the orchestrator and both specialists and holds the deadline:
+`DeadlineMiddleware` ends an agent before its next model call once the time is
+up, and the tools (agentic/toolkit.py) refuse further calls. A single model
+call can still run up to its own timeout past the deadline; the hard ceiling of
+a turn is AGENTIC_DEADLINE_SECONDS + AGENTIC_MODEL_TIMEOUT_SECONDS.
+
+A model call the provider refuses for its rate limit (HTTP 429) is repeated
+twice at most (LangChain's ModelRetryMiddleware), and only while the wait and
+a whole call still fit into the time budget, so the ceiling stays the same.
+
+The model may ask for several tools at once; LangGraph then runs them in
+threads. The counters here change under a lock.
+"""
+
+import threading
+import time
+from dataclasses import dataclass, field
+
+from django.conf import settings
+from langchain.agents.middleware import AgentMiddleware, ModelRetryMiddleware, hook_config
+from langchain_core.callbacks import BaseCallbackHandler
+from langchain_core.exceptions import ModelRateLimitError
+from langchain_core.messages import AIMessage
+
+
+@dataclass(frozen=True)
+class Limits:
+    deadline_seconds: float = 90.0
+    model_timeout_seconds: float = 30.0
+    tool_timeout_seconds: float = 20.0
+    #: Model calls of the orchestrator; each specialist has its own, smaller limit.
+    max_model_calls: int = 10
+    #: Tool calls of the whole turn (MCP calls, the specialists' included).
+    max_tool_calls: int = 16
+    specialist_model_calls: int = 4
+    specialist_tool_calls: int = 3
+    #: First wait before repeating a model call after a rate limit (then doubled, at most RETRY_MAX_DELAY).
+    retry_delay_seconds: float = 2.0
+
+    @classmethod
+    def from_settings(cls) -> "Limits":
+        return cls(
+            deadline_seconds=settings.AGENTIC_DEADLINE_SECONDS,
+            model_timeout_seconds=settings.AGENTIC_MODEL_TIMEOUT_SECONDS,
+            tool_timeout_seconds=settings.AGENTIC_TOOL_TIMEOUT_SECONDS,
+            max_model_calls=settings.AGENTIC_MAX_MODEL_CALLS,
+            max_tool_calls=settings.AGENTIC_MAX_TOOL_CALLS,
+            specialist_model_calls=settings.AGENTIC_SPECIALIST_MAX_MODEL_CALLS,
+            specialist_tool_calls=settings.AGENTIC_SPECIALIST_MAX_TOOL_CALLS,
+        )
+
+    def recursion_limit(self, model_calls: int) -> int:
+        """LangGraph steps for an agent, only as a safety net: ModelCallLimitMiddleware is the limit.
+
+        Each model call takes a step for every `before_model` hook (deadline, call limit), the model
+        and the tools; the structured answer and the end take a few more.
+        """
+        return 5 * model_calls + 10
+
+
+@dataclass
+class RunBudget:
+    limits: Limits
+    clock: object = time.monotonic
+    started: float = field(init=False)
+    model_calls: int = 0
+    tool_calls: int = 0
+    specialist_calls: int = 0
+    #: Model calls repeated after a rate limit (HTTP 429); each also counts in model_calls.
+    model_retries: int = 0
+    #: What hit a limit: "deadline", "tool_calls", "model_calls:<agent>".
+    stops: list[str] = field(default_factory=list)
+    #: Every tool call: {"tool", "status", "ms"}.
+    log: list[dict] = field(default_factory=list)
+    # Parallel tool calls run in threads: the counters change under this lock.
+    _lock: threading.Lock = field(default_factory=threading.Lock)
+
+    def __post_init__(self):
+        self.started = self.clock()
+
+    def take_tool_call(self) -> str | None:
+        """Counts a tool call, or says why it may not run: "deadline" or "tool_calls"."""
+        with self._lock:
+            if self.expired():
+                self.stop("deadline")
+                return "deadline"
+            if self.tool_calls >= self.limits.max_tool_calls:
+                self.stop("tool_calls")
+                return "tool_calls"
+            self.tool_calls += 1
+            return None
+
+    def count(self, name: str) -> None:
+        with self._lock:
+            setattr(self, name, getattr(self, name) + 1)
+
+    def elapsed(self) -> float:
+        return self.clock() - self.started
+
+    def expired(self) -> bool:
+        return self.elapsed() >= self.limits.deadline_seconds
+
+    def stop(self, reason: str) -> None:
+        if reason not in self.stops:
+            self.stops.append(reason)
+
+    def stats(self) -> dict:
+        return {
+            "model_calls": self.model_calls,
+            "tool_calls": self.tool_calls,
+            "specialist_calls": self.specialist_calls,
+            "model_retries": self.model_retries,
+            "duration_ms": round(self.elapsed() * 1000),
+            "stops": list(self.stops),
+            "tools": list(self.log),
+            "limits": {
+                "deadline_seconds": self.limits.deadline_seconds,
+                "max_model_calls": self.limits.max_model_calls,
+                "max_tool_calls": self.limits.max_tool_calls,
+            },
+        }
+
+
+class CountModelCalls(BaseCallbackHandler):
+    """Counts every model call of the turn: orchestrator, specialists and reading the message."""
+
+    def __init__(self, budget: RunBudget):
+        self.budget = budget
+
+    def on_chat_model_start(self, serialized, messages, **kwargs):
+        self.budget.count("model_calls")
+
+
+class DeadlineMiddleware(AgentMiddleware):
+    """Ends the agent before its next model call once the time budget of the turn is used up."""
+
+    def __init__(self, budget: RunBudget):
+        super().__init__()
+        self.budget = budget
+
+    @hook_config(can_jump_to=["end"])
+    def before_model(self, state, runtime):
+        if not self.budget.expired():
+            return None
+        self.budget.stop("deadline")
+        return {"jump_to": "end", "messages": [AIMessage("Das Zeitbudget dieser Anfrage ist aufgebraucht.")]}
+
+
+def describe_error(error: Exception) -> str:
+    """Type and start of an error's message for the log, with the API key masked."""
+    text = " ".join(str(error).split())[:240]
+    if settings.LLM_API_KEY:
+        text = text.replace(settings.LLM_API_KEY, "***")
+    return f"{type(error).__name__}: {text}" if text else type(error).__name__
+
+
+#: Waits between attempts after a rate limit: 2 s, then 4 s (Limits.retry_delay_seconds), never more than this.
+RETRY_MAX_DELAY = 8.0
+RATE_LIMIT_RETRIES = 2
+
+
+def room_for_a_retry(budget: RunBudget) -> bool:
+    """A retry may start only if the wait and a whole model call still fit into the time budget.
+
+    So the ceiling of the turn stays AGENTIC_DEADLINE_SECONDS + AGENTIC_MODEL_TIMEOUT_SECONDS.
+    """
+    left = budget.limits.deadline_seconds - budget.elapsed()
+    return left > budget.limits.model_timeout_seconds + RETRY_MAX_DELAY
+
+
+def rate_limit_retry(budget: RunBudget) -> ModelRetryMiddleware:
+    """Retries a model call the provider refused for its rate limit (HTTP 429), within the time budget.
+
+    Other errors are not retried: a timeout already took its full time, and
+    a rejected request would be rejected again.
+    """
+
+    def retry_on(error: Exception) -> bool:
+        if isinstance(error, ModelRateLimitError) and room_for_a_retry(budget):
+            budget.count("model_retries")
+            return True
+        return False
+
+    return ModelRetryMiddleware(max_retries=RATE_LIMIT_RETRIES, retry_on=retry_on, on_failure="error",
+                                initial_delay=budget.limits.retry_delay_seconds, max_delay=RETRY_MAX_DELAY,
+                                jitter=budget.limits.retry_delay_seconds > 0)

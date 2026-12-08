@@ -57,6 +57,7 @@ INSTALLED_APPS = [
     "rest_framework",
     "planning",
     "reference_data",
+    "agentic",
 ]
 
 MIDDLEWARE = [
@@ -122,6 +123,18 @@ MCP_TIMEOUT_SECONDS = float(env("MCP_TIMEOUT_SECONDS", "20"))
 #   auto   the LLM leads and uses the tools, if it can call tools and MCP_SERVER_URL is set
 #   form   the code leads with fixed questions (always the case with LLM_PROVIDER=offline)
 AGENT_MODE = env("AGENT_MODE", "auto").strip().lower()
+
+# Agentic mode (agentic/, #188): LangChain orchestrator with specialist agents.
+# It uses LLM_PROVIDER=gemini with LLM_API_KEY and the tools of MCP_SERVER_URL;
+# otherwise it answers 503 and only the guided chat is available.
+AGENTIC_MODEL = env("AGENTIC_MODEL", "").strip()  # empty: LLM_MODEL
+AGENTIC_DEADLINE_SECONDS = float(env("AGENTIC_DEADLINE_SECONDS", "90"))
+AGENTIC_MODEL_TIMEOUT_SECONDS = float(env("AGENTIC_MODEL_TIMEOUT_SECONDS", "30"))
+AGENTIC_TOOL_TIMEOUT_SECONDS = float(env("AGENTIC_TOOL_TIMEOUT_SECONDS", "20"))
+AGENTIC_MAX_MODEL_CALLS = int(env("AGENTIC_MAX_MODEL_CALLS", "10"))
+AGENTIC_MAX_TOOL_CALLS = int(env("AGENTIC_MAX_TOOL_CALLS", "16"))
+AGENTIC_SPECIALIST_MAX_MODEL_CALLS = int(env("AGENTIC_SPECIALIST_MAX_MODEL_CALLS", "4"))
+AGENTIC_SPECIALIST_MAX_TOOL_CALLS = int(env("AGENTIC_SPECIALIST_MAX_TOOL_CALLS", "3"))
 
 # Journey Planner (own service, see docs/SEARCH_CONTRACT.md).
 JOURNEY_PLANNER_USE_CLOUD_RUN_IAM = env_bool("JOURNEY_PLANNER_USE_CLOUD_RUN_IAM", default=False)
