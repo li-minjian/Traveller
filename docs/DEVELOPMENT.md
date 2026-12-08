@@ -73,6 +73,8 @@ Alle Werte stehen in der `.env` im Repo-Root. [`.env.example`](../.env.example) 
 | `AGENTIC_MAX_MODEL_CALLS` | nein | `10` | Modellaufrufe des Orchestrators je Nachricht |
 | `AGENTIC_MAX_TOOL_CALLS` | nein | `16` | Toolaufrufe je Nachricht, alle Agenten zusammen |
 | `AGENTIC_SPECIALIST_MAX_MODEL_CALLS`, `AGENTIC_SPECIALIST_MAX_TOOL_CALLS` | nein | `4`, `3` | Modell- und Toolaufrufe je Spezialagent (Flüge, Orte) |
+| `AGENTIC_MAX_PARALLEL_TURNS` | nein | `2` | Züge des agentischen Modus, die gleichzeitig in einem Backend-Prozess laufen (je ein Thread); darüber `503 agent_busy` |
+| `AGENTIC_RUN_INLINE` | nein | `false` | `true` lässt den Zug im Request laufen statt im Hintergrund; nur für Tests |
 | `PLACES_PROVIDER` | nein | `dummy` (in Docker Compose `places-service`) | Woher der Journey Planner Sehenswürdigkeiten und Restaurants bekommt: `dummy` (erfundene Orte, kein Netz) oder `places-service` (der Places Service, ohne Konto). Siehe [DAY_PLAN.md](DAY_PLAN.md). |
 | `PLACES_SOURCE` | nein | `live` | Liest der Places Service: `live` (OpenStreetMap, Wikidata, Wikipedia) oder `sample` (erfundene Orte, kein Netz). |
 | `TRAVELPAYOUTS_API_TOKEN` | nur für den Flight Service | – | Token für Travelpayouts. Ohne Token startet der Container `flight-service` nicht; mit `FLIGHT_PROVIDER=auto` antwortet der Planner dann mit Beispielflügen. |

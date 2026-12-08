@@ -40,16 +40,16 @@ Ein Gesprächsschritt: Das Sprachmodell liest die Nachricht als strukturierte Da
 
 ## Agentischer Modus
 
-Eine Nachricht an `POST /api/v1/agent-conversations/{id}/messages/` ([API.md](API.md#post-apiv1agent-conversationsidmessages)) läuft so:
+Eine Nachricht an `POST /api/v1/agent-conversations/{id}/messages/` ([API.md](API.md#post-apiv1agent-conversationsidmessages)) startet einen Zug im Hintergrund und bekommt sofort `202`. Die Oberfläche fragt den Zug jede Sekunde ab (`GET …/turns/{turn_id}/`) und zeigt seine Schritte, bis die Antwort da ist. Der Zug läuft so:
 
 1. **Lease statt Sperre.** Der Zug reserviert die Unterhaltung mit einem kurzen `UPDATE`. Während Modell und Werkzeuge laufen, ist keine Transaktion und keine Zeilensperre offen. Eine zweite Nachricht derselben Unterhaltung bekommt solange `409`.
 2. **Lesen.** Ein Modellaufruf trägt die Nachricht in den Brief der Unterhaltung ein: Art der Anfrage (Reise, Weg vor Ort, Orte), Reisedaten, Adressen, Wünsche.
 3. **Rückfragen.** Fehlen Angaben, kommen alle Fragen auf einmal zurück. Die Antwort geht in dieselbe Unterhaltung, der Brief wächst weiter.
 4. **Planen.** Der Orchestrator (LangChain `create_agent` auf Gemini) wählt die nötigen Schritte. Flüge und Orte geben Spezialagenten mit eigenen Tools und Aufrufgrenzen zurück. Adresssuche, Fahrplan, Taxi und die Reise von Tür zu Tür sind direkte Werkzeuge. Was unabhängig ist, läuft parallel.
-5. **Nur geprüfte Daten.** Jedes Werkzeugergebnis kommt in ein Register; das Modell sieht nur ids. Den Vorschlag baut der Code aus dem Register. Schätzungen, Demo-Daten, Fehlendes, nicht Erreichbares und nicht Geplantes sind markiert, das Budget prüft der Routenrechner. Eine Zusammenfassung des Modells mit Zahlen oder Budget-Aussagen, die nicht in den Daten stehen, ersetzt der Code.
-6. **Speichern.** Nachricht, Antwort und Brief kommen in einer kurzen Transaktion in die Datenbank, dann wird die Lease frei.
+5. **Nur geprüfte Daten.** Jedes Werkzeugergebnis kommt in ein Register; das Modell sieht nur ids. Den Vorschlag baut der Code aus dem Register. Schätzungen, Demo-Daten, Fehlendes, nicht Erreichbares und nicht Geplantes sind markiert, das Budget prüft der Routenrechner. Die Zusammenfassung des Modells ist reiner Text ohne Ziffern; enthält sie doch eine oder eine Budget-Aussage, die die Budgetprüfung nicht deckt, ersetzt der Code sie.
+6. **Speichern.** Nachricht, Antwort und Brief kommen in einer kurzen Transaktion in die Datenbank, dann wird die Lease frei. Ein gescheiterter Zug speichert nichts.
 
-Grenzen je Nachricht (einstellbar, siehe [DEVELOPMENT.md](DEVELOPMENT.md#umgebungsvariablen)): 90 s Zeitbudget, 30 s je Modellaufruf, 20 s je Tool, 10 Modell- und 16 Toolaufrufe, je Spezialist 4 und 3. Ein Rate-Limit (429) oder Serverfehler (5xx) von Gemini wird höchstens zweimal wiederholt, solange das Zeitbudget reicht. Ein Werkzeug, das nicht antwortet, wird in derselben Nachricht nicht noch einmal gefragt; der Vorschlag zeigt, was trotzdem gefunden wurde.
+Grenzen je Nachricht (einstellbar, siehe [DEVELOPMENT.md](DEVELOPMENT.md#umgebungsvariablen)): 90 s Zeitbudget, 30 s je Modellaufruf, 20 s je Tool, 10 Modell- und 16 Toolaufrufe, je Spezialist 4 und 3, höchstens 2 Züge gleichzeitig je Backend-Prozess (sonst `503 agent_busy`). Jeder Zug zählt seine Tokens. Ein Rate-Limit (429) oder Serverfehler (5xx) von Gemini wird höchstens zweimal wiederholt, solange das Zeitbudget reicht. Ein Werkzeug, das nicht antwortet, wird in derselben Nachricht nicht noch einmal gefragt; der Vorschlag zeigt, was trotzdem gefunden wurde.
 
 Wer was entscheidet:
 
@@ -94,11 +94,11 @@ Dann [localhost:3000/chat](http://localhost:3000/chat) öffnen und oben auf „A
 - Rückfragen: „Ich will nach Barcelona.“
 - Nur Orte: „Welche Sehenswürdigkeiten gibt es rund um die Alfama in Lissabon?“
 
-Komponenten einzeln: `curl -s localhost:8001/components`. Spezialist gegen direkten Toolaufruf vergleichen: `docker compose exec backend python manage.py agent_eval` (ohne Netz) oder mit `--model live`.
+Komponenten einzeln: `curl -s localhost:8001/components`. Auswertung (Flug-Spezialist gegen direkten Toolaufruf, Routing des Orchestrators): `docker compose exec backend python manage.py agent_eval` (ohne Netz) oder mit `--model live`.
 
 ## Grenzen
 
 - Der agentische Modus läuft nur mit Gemini (`langchain-google-genai`), nicht mit `LLM_PROVIDER=openai-compatible`.
-- Eine agentische Nachricht ist eine einzige HTTP-Anfrage von bis zu rund zwei Minuten. Sie belegt so lange einen Thread des Backends, den sonst auch der geführte Chat nutzt; das Container-Image startet gunicorn mit einem Worker und vier Threads.
-- Die Prüfung der Zusammenfassung erkennt Preise, Uhrzeiten und Budget-Aussagen an festen Mustern; im Zweifel nimmt sie den Satz des Codes.
-- Die Auswertung `agent_eval` misst nur den Flug-Spezialisten, an fünf Fällen.
+- Ein Zug läuft als Thread im Backend-Prozess. Ein Neustart des Servers beendet ihn; er wird dann als verloren gemeldet und die Nachricht kann neu gesendet werden. Auf Cloud Run braucht das Backend dafür CPU auch außerhalb von Requests (`--no-cpu-throttling`).
+- Die Prüfung der Zusammenfassung erkennt Budget-Aussagen an festen Wörtern; im Zweifel nimmt sie den Satz des Codes.
+- Die Auswertung `agent_eval` misst den Flug-Spezialisten an fünf Fällen und das Routing an fünf Anfragen; zwei Live-Läufe sind keine Statistik.
