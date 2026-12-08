@@ -27,12 +27,13 @@ docker compose exec backend python manage.py import_reference_cases
 | Backend-API | [http://localhost:8000/api/v1/health/](http://localhost:8000/api/v1/health/) |
 | Journey Planner | [http://localhost:8001/health](http://localhost:8001/health) |
 
-Im Chat fragt der Main-Agent die Reisedaten ab und zeigt dann Flugvarianten für Hin- und Rückflug, zum Beispiel für „Ich will am 20. Mai zu zweit von Berlin nach Lissabon, zurück am 27. Mai“. Wer nur den Hinflug braucht, schreibt „nur Hinflug“. Die Reisedaten stehen neben dem Chat in einem Formular und lassen sich dort ändern. Eine Angabe, die der Agent nur raten konnte, lässt er sich vor der Suche bestätigen; widerspricht eine neue Angabe einer älteren, gilt die neue. Die Statusseite prüft Backend und Datenbank, legt Planungssitzungen an, lädt sie und zeigt die importierten Referenzdaten. Stoppen mit `docker compose down`, die Daten bleiben dabei erhalten.
+Im Chat fragt der Main-Agent die Reisedaten ab und zeigt dann Flugvarianten für Hin- und Rückflug, zum Beispiel für „Ich will am 20. Mai zu zweit von Berlin nach Lissabon, zurück am 27. Mai“. Wer nur den Hinflug braucht, schreibt „nur Hinflug“. Die Reisedaten stehen neben dem Chat in einem Formular und lassen sich dort ändern. Eine Angabe, die der Agent nur raten konnte, lässt er sich vor der Suche bestätigen; widerspricht eine neue Angabe einer älteren, gilt die neue. Oben im Chat schaltet „Geführt / Agentisch“ in den agentischen Modus: Er nimmt eine freie Anfrage entgegen, fragt Fehlendes gesammelt nach und schlägt eine Reise von Tür zu Tür vor ([AGENTIC_MODE.md](docs/AGENTIC_MODE.md); braucht `LLM_PROVIDER=gemini`). Die Statusseite prüft Backend und Datenbank, legt Planungssitzungen an, lädt sie und zeigt die importierten Referenzdaten. Stoppen mit `docker compose down`, die Daten bleiben dabei erhalten.
 
 ## Dokumentation
 
 | Dokument | Inhalt |
 | --- | --- |
+| [Überblick: So arbeitet Traveller](docs/OVERVIEW.md) | Dienste, die zwei Chat-Modi (geführt und agentisch), Komponenten des Journey Planners, Datenquellen live oder Demo, Ausprobieren, Grenzen |
 | [Einrichtung und Betrieb](docs/DEVELOPMENT.md) | Voraussetzungen, Umgebungsvariablen, Start, Stopp, Logs, Migrationen, Datenimport, Tests, Typprüfung, Build, häufige Fehler, Unterschied zwischen Stoppen und Löschen |
 | [Projektaufbau und Datenhaltung](docs/PROJECT_STRUCTURE.md) | Verzeichnisse und Apps, Zusammenspiel von React, Django und PostgreSQL, Anwendungs-, Referenz- und Testdaten, Versionen, Grenzen des Grundgerüsts, Geplantes |
 | [API-Konventionen](docs/API_CONVENTIONS.md) | verbindliche Regeln: Pfade, Methoden, Statuscodes, Fehlerformat, Feldnamen, Datum, Geld, Listen |

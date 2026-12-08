@@ -16,6 +16,9 @@ Basis-URLs in der lokalen Entwicklung:
 | `POST` | [`/api/v1/planning-sessions/{id}/messages/`](#post-apiv1planning-sessionsidmessages) | Nachricht oder Formularwerte an den Main-Agent senden, Antwort erhalten |
 | `GET` | [`/api/v1/planning-sessions/{id}/messages/`](#get-apiv1planning-sessionsidmessages) | Gesprächsverlauf einer Planungssitzung abrufen |
 | `GET` | [`/api/v1/planning-sessions/{id}/itinerary/`](#get-apiv1planning-sessionsiditinerary) | gespeicherte Reise von Tür zu Tür abrufen (Versuch) |
+| `POST` | [`/api/v1/agent-conversations/`](#post-apiv1agent-conversations) | Unterhaltung im agentischen Modus anlegen |
+| `GET` | [`/api/v1/agent-conversations/{id}/`](#get-apiv1agent-conversationsid) | Unterhaltung im agentischen Modus abrufen |
+| `POST` | [`/api/v1/agent-conversations/{id}/messages/`](#post-apiv1agent-conversationsidmessages) | Nachricht an den agentischen Modus: Rückfragen oder Reisevorschlag |
 | `GET` | [`/api/v1/reference-cases/`](#get-apiv1reference-cases) | historische Benchmark-Fälle auflisten |
 | `GET` | [`/api/v1/reference-cases/{id}/`](#get-apiv1reference-casesid) | einzelnen Benchmark-Fall mit Referenzinformationen abrufen |
 
@@ -539,6 +542,172 @@ Die Felder einer Nachricht stehen oben beim `POST`. Antworten des Agenten mit Su
 | Seite existiert nicht | `404` | `{"error": {"code": "not_found", "message": "Invalid page."}}` |
 | `PUT`, `PATCH`, `DELETE` | `405` | `method_not_allowed` |
 | Datenbank nicht erreichbar | `503` | `service_unavailable` |
+
+---
+
+## `POST /api/v1/agent-conversations/`
+
+Legt eine Unterhaltung im agentischen Modus an (#188, [AGENTIC_MODE.md](AGENTIC_MODE.md)). Eine Unterhaltung gehört wie eine Planungssitzung dem Browser, der sie angelegt hat. Kein Body nötig.
+
+```sh
+curl -X POST http://localhost:8000/api/v1/agent-conversations/
+```
+
+`201 Created`
+
+```json
+{"id": "5b9ea37d-2a60-4547-bdf3-a2b0e5b1ae90", "created_at": "2026-12-08T16:05:09.878068Z", "brief": {}, "messages": []}
+```
+
+| Feld | Typ | Bedeutung |
+| --- | --- | --- |
+| `id` | String (UUID) | Kennung der Unterhaltung |
+| `created_at` | String (ISO 8601, UTC) | Zeitpunkt der Anlage |
+| `brief` | Objekt | was der Agent bisher über die Anfrage weiß; am Anfang leer, Felder siehe unten beim `POST …/messages/` |
+| `messages` | Liste | Nachrichten, älteste zuerst |
+
+**Fehlerfälle**
+
+| Fall | Status | Antwort |
+| --- | --- | --- |
+| Datenbank nicht erreichbar | `503` | `service_unavailable` |
+
+---
+
+## `GET /api/v1/agent-conversations/{id}/`
+
+Liefert eine Unterhaltung mit Brief und allen Nachrichten, älteste zuerst. Die Oberfläche lädt so den Verlauf nach einem Neuladen.
+
+**Pfadparameter:** `id` ist die UUID der Unterhaltung.
+
+```sh
+curl http://localhost:8000/api/v1/agent-conversations/5b9ea37d-2a60-4547-bdf3-a2b0e5b1ae90/
+```
+
+`200 OK`: dieselben Felder wie beim Anlegen; die Felder einer Nachricht stehen beim `POST …/messages/`.
+
+**Fehlerfälle**
+
+| Fall | Status | Antwort |
+| --- | --- | --- |
+| unbekannte UUID, keine gültige UUID oder Unterhaltung aus einem anderen Browser | `404` | `{"error": {"code": "not_found", "message": "The requested resource was not found."}}` |
+
+---
+
+## `POST /api/v1/agent-conversations/{id}/messages/`
+
+Ein Zug im agentischen Modus. Das Sprachmodell liest die Nachricht in den Brief der Unterhaltung. Fehlen Angaben, antwortet der Agent mit allen Rückfragen auf einmal (`kind: "questions"`); die Antwort kommt als nächste Nachricht in dieselbe Unterhaltung. Sind alle Angaben da, plant der Orchestrator mit seinen Spezialagenten und Werkzeugen und antwortet mit einem Reisevorschlag (`kind: "proposal"`).
+
+Ein Zug dauert einige Sekunden: Rückfragen etwa 2 s, ein Vorschlag 10 bis 40 s. Er endet spätestens nach `AGENTIC_DEADLINE_SECONDS` plus einem Modell-Timeout (Standard 90 s + 30 s), siehe [DEVELOPMENT.md](DEVELOPMENT.md#umgebungsvariablen). Ein Zug, der mit einem Fehler endet, speichert nichts; die Unterhaltung bleibt, wie sie war. Gebucht, reserviert oder bezahlt wird nichts.
+
+**Pfadparameter:** `id` ist die UUID der Unterhaltung.
+
+**Body** (`Content-Type: application/json`)
+
+| Feld | Typ | Pflicht | Validierung |
+| --- | --- | --- | --- |
+| `text` | String | ja | wird am Rand von Leerzeichen befreit, nicht leer, höchstens 2000 Zeichen |
+
+```sh
+curl -X POST http://localhost:8000/api/v1/agent-conversations/{id}/messages/ \
+  -H 'Content-Type: application/json' -d '{"text": "Ich will nach Barcelona."}'
+```
+
+`201 Created`, hier mit Rückfragen (live mit Gemini, 1,7 s; der Brief ist gekürzt):
+
+```json
+{
+  "user_message": {"id": "66863282-f31a-44b1-b296-70b943780aaa", "role": "user", "kind": "text", "content": "Ich will nach Barcelona.", "questions": null, "proposal": null, "run": null, "created_at": "2026-12-08T15:28:17.865257Z"},
+  "reply": {
+    "id": "b0ae5714-5933-4752-b342-acfda23d7a7d",
+    "role": "assistant",
+    "kind": "questions",
+    "content": "Damit ich planen kann, fehlen mir noch ein paar Angaben:\n- Von welcher Stadt aus startest du?\n- An welchem Tag soll es losgehen?\n- Wann geht es zurück – oder brauchst du nur den Hinflug?\n- Wie viele Personen reisen?\nDu kannst alles in einer Nachricht beantworten.",
+    "questions": [
+      {"field": "origin", "question": "Von welcher Stadt aus startest du?"},
+      {"field": "departure_date", "question": "An welchem Tag soll es losgehen?"},
+      {"field": "return", "question": "Wann geht es zurück – oder brauchst du nur den Hinflug?"},
+      {"field": "travelers", "question": "Wie viele Personen reisen?"}
+    ],
+    "proposal": null,
+    "run": {"model_calls": 1, "tool_calls": 0, "specialist_calls": 0, "model_retries": 0, "duration_ms": 1539, "stops": [], "tools": [], "limits": {"deadline_seconds": 90.0, "max_model_calls": 10, "max_tool_calls": 16}, "agents": []},
+    "created_at": "2026-12-08T15:28:17.865961Z"
+  },
+  "brief": {"task": "trip", "origin": null, "destination": "Barcelona", "departure_date": null, "return_date": null, "one_way": null, "travelers": null, "…": "…"}
+}
+```
+
+| Feld | Typ | Bedeutung |
+| --- | --- | --- |
+| `user_message` | Nachricht | die gespeicherte Nachricht |
+| `reply` | Nachricht | Antwort des Agenten |
+| `brief` | Objekt | Brief nach diesem Zug: `task` (`trip`, `local_way` oder `places`), Reisedaten (`origin`, `destination`, `departure_date`, `return_date`, `one_way`, `travelers`, `budget_eur`, `budget_per_person`, `max_stops`), Adressen (`home_address`, `stay_address`), Wünsche (`accommodation`, `accommodation_wishes`, `flight_wishes`), Weg vor Ort (`local_from`, `local_to`, `local_city`, `local_time`, `local_time_is_arrival`) und Ortssuche (`places_kind`, `places_near`, `places_wishes`). Nicht genannte Felder sind `null`. |
+
+Eine **Nachricht** hat diese Felder:
+
+| Feld | Typ | Bedeutung |
+| --- | --- | --- |
+| `id`, `role`, `content`, `created_at` | | wie bei den Planungssitzungen; `content` ist die Antwort als Text, bei einem Vorschlag der ganze Vorschlag |
+| `kind` | String | `text` (Nachricht der Nutzerin oder des Nutzers), `questions` oder `proposal` |
+| `questions` | Liste oder `null` | bei `questions`: je Frage `field` und `question` |
+| `proposal` | Objekt oder `null` | bei `proposal`: der Vorschlag, siehe unten |
+| `run` | Objekt oder `null` | bei Antworten: was der Zug verbraucht hat. `model_calls`, `tool_calls`, `specialist_calls`, `model_retries`, `duration_ms`, `stops` (Grund eines vorzeitigen Endes, etwa `deadline`, `tool_calls`, `error:orchestrator`), `tools` (je Toolaufruf Name, Status, Dauer), `agents` (je Spezialagent seine Aufrufe und seine Wahl) und `limits` |
+
+Ein **Vorschlag** (`proposal`), hier gekürzt aus einem Live-Lauf mit Gemini (Berlin → Lissabon mit Hotel, 22,6 s):
+
+```json
+{
+  "task": "trip",
+  "title": "Berlin → Lissabon · 17.12.2026 – 21.12.2026 · 2 Personen",
+  "summary": "Dieses Angebot für zwei Personen umfasst Hin- und Rückflüge von Berlin nach Lissabon für 401,34 € …",
+  "summary_source": "model",
+  "sections": [
+    {"kind": "access", "label": "Weg zum Flughafen", "mode": "transit", "source": "transitous", "departure": "2026-12-17T02:25:00+01:00", "arrival": "2026-12-17T03:46:00+01:00", "detail": "Nahverkehr · 81 min · M2, N40, FEX · 2 Umstiege", "price": null, "is_estimate": false, "demo_data": false, "duration_minutes": 81},
+    {"kind": "outbound", "label": "Hinflug", "mode": "flight", "source": ["dummy"], "departure": "2026-12-17T06:00:00+01:00", "arrival": "2026-12-17T13:20:00+00:00", "detail": "BER → LIS · 2 Umstiege · Example Air", "price": {"amount": 196.0, "currency": "EUR"}, "is_estimate": false, "demo_data": true, "flight_id": "dummy-berlin-lissabon-…"}
+  ],
+  "places": [],
+  "ways": [],
+  "costs": {"currency": "EUR", "known_total": 401.34, "estimated_share": 0, "items": [{"kind": "outbound", "label": "Hinflug", "amount": 196.0, "currency": "EUR", "is_estimate": false}, {"kind": "inbound", "label": "Rückflug", "amount": 205.34, "currency": "EUR", "is_estimate": false}], "unpriced": ["Weg zum Flughafen", "Weg vom Flughafen zur Unterkunft", "Unterkunft", "Weg von der Unterkunft zum Flughafen", "Weg vom Flughafen nach Hause"]},
+  "budget": {"limit": 1500.0, "currency": "EUR", "known_total": 401.34, "remaining": 1098.66, "status": "unknown", "unpriced": ["access", "egress", "stay", "return_access", "return_egress"]},
+  "flags": {"estimates": [], "demo_data": ["Hinflug", "Unterkunft", "Rückflug", "Adressen: Ersatz-Adresssuche, Koordinaten und Wege nur ungefähr"], "missing": [], "unavailable": [], "not_found": [], "not_planned": []},
+  "open_points": ["Preise für die Unterkunft und den Nahverkehr fehlen noch."],
+  "alternatives": {"flights": ["F2", "F3"]},
+  "booking": "Nur ein Vorschlag: Es ist nichts gebucht, reserviert oder bezahlt.",
+  "completed_by_code": [],
+  "run": {"model_calls": 11, "tool_calls": 5, "specialist_calls": 2, "duration_ms": 22442, "stops": []}
+}
+```
+
+| Feld | Bedeutung |
+| --- | --- |
+| `task` | `trip` (Reise), `local_way` (Weg vor Ort) oder `places` (Orte) |
+| `summary`, `summary_source` | kurze Zusammenfassung. `model`: vom Sprachmodell und vom Code geprüft. `code`: vom Code geschrieben, weil die des Modells einen Preis, eine Uhrzeit oder eine Budget-Aussage enthielt, die nicht in den Daten steht. |
+| `sections` | bei `trip` die Teile von Tür zu Tür in dieser Reihenfolge: `access`, `outbound`, `egress`, `stay`, `return_access`, `inbound`, `return_egress`. Jeder Teil mit Zeiten, Preis (`null` = unbekannt), Quelle, `is_estimate` und `demo_data`. |
+| `ways`, `places` | bei `local_way` die Möglichkeiten für den Weg, bei `places` die gefundenen Orte. Bei einer Reise sind beide leer; die Unterkunft steht im Teil `stay`. |
+| `costs` | Summe der bekannten Preise (`known_total`), davon geschätzt (`estimated_share`), Teile ohne Preis (`unpriced`) |
+| `budget` | Prüfung des Routenrechners gegen das genannte Budget: `status` ist `within`, `over` oder `unknown` (Preise fehlen); `null` ohne Budget |
+| `flags` | was die Oberfläche markiert: `estimates` (geschätzt), `demo_data`, `missing` (fehlt), `unavailable` (Dienst nicht erreichbar), `not_found` (nichts gefunden), `not_planned` (ohne Unterkunft nicht geplant) |
+| `open_points` | offene Punkte, die der Orchestrator nennt |
+| `alternatives.flights` | ids weiterer gefundener Flugoptionen |
+| `completed_by_code` | Schritte, die der Code nachgeholt hat, etwa `plan_door_to_door`, wenn der Orchestrator einen Flug gewählt, aber nicht von Tür zu Tür geplant hat |
+| `booking` | immer der Hinweis, dass nichts gebucht ist |
+
+Alle Preise, Zeiten und Orte stammen aus Werkzeugergebnissen. Das Sprachmodell wählt nur ids; den Vorschlag setzt der Code zusammen ([AGENTIC_MODE.md](AGENTIC_MODE.md#nur-geprüfte-daten)).
+
+**Fehlerfälle**
+
+| Fall | Status | Antwort |
+| --- | --- | --- |
+| `text` fehlt | `400` | `{"error": {"code": "validation_error", "message": "The input is invalid.", "fields": {"text": ["This field is required."]}}}` |
+| `text` leer oder nur Leerzeichen | `400` | `… "fields": {"text": ["This field may not be blank."]}` |
+| `text` länger als 2000 Zeichen | `400` | `… "fields": {"text": ["Ensure this field has no more than 2000 characters."]}` |
+| unbekannte UUID, keine gültige UUID oder Unterhaltung aus einem anderen Browser | `404` | `not_found` |
+| dieselbe Unterhaltung beantwortet gerade eine andere Nachricht | `409` | `{"error": {"code": "conversation_busy", "message": "Diese Unterhaltung beantwortet gerade eine andere Nachricht."}}` |
+| kein Sprachmodell mit Werkzeugen eingerichtet (`LLM_PROVIDER` nicht `gemini` oder kein `LLM_API_KEY`) oder kein `MCP_SERVER_URL` | `503` | `{"error": {"code": "agent_unavailable", "message": "Der agentische Modus braucht ein Sprachmodell mit Tool-Aufrufen; hier ist keins eingerichtet (LLM_PROVIDER=gemini und LLM_API_KEY). Der geführte Modus funktioniert weiter."}}` |
+| das Sprachmodell antwortet beim Lesen der Nachricht nicht, auch nach Wiederholung (Rate-Limit oder Serverfehler) | `503` | `agent_unavailable` mit dem Grund |
+| `GET`, `PUT`, `PATCH`, `DELETE` | `405` | `method_not_allowed` |
+
+Fällt das Modell erst während der Planung aus oder ist ein Werkzeug nicht erreichbar, antwortet der Zug trotzdem mit `201` und einem Vorschlag aus dem, was bis dahin gefunden wurde. Was fehlt, steht in `flags.missing` und `flags.unavailable`.
 
 ---
 

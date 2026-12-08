@@ -64,8 +64,15 @@ Alle Werte stehen in der `.env` im Repo-Root. [`.env.example`](../.env.example) 
 | `GEOCODER` | nein | `dummy` (in Docker Compose `photon`) | Woher der Journey Planner Koordinaten zu einer Adresse bekommt: `dummy` (feste Punkte, kein Netz) oder `photon` (Suche auf OpenStreetMap-Daten, ohne Konto). Siehe [DOOR_TO_DOOR.md](DOOR_TO_DOOR.md#datenquellen). |
 | `LOCAL_ROUTES` | nein | `estimate` (in Docker Compose `transitous`) | Woher die Wege zum Flughafen und zur Unterkunft kommen: `estimate` (aus der Entfernung geschätzt, kein Netz) oder `transitous` (echte Fahrpläne für Bus und Bahn, ohne Konto). |
 | `HTTP_USER_AGENT` | nein | `traveller-prototype/0.1` | Name, mit dem sich der Planner bei Photon und Transitous meldet. Beide Dienste bitten um einen Namen und eine Kontaktmöglichkeit; wer sie regelmäßig nutzt, trägt hier beides ein. |
-| `MCP_SERVER_URL` | nein | leer (in Docker Compose `http://mcp-server:8000/mcp`) | Wo der Main-Agent seine Werkzeuge findet. Gesetzt und mit einem LLM, das Werkzeuge kann, führt das LLM das Gespräch nach der Flugwahl. Siehe [CONVERSATION.md](CONVERSATION.md). |
+| `MCP_SERVER_URL` | nein | leer (in Docker Compose `http://mcp-server:8000/mcp`) | Wo der Main-Agent und der agentische Modus ihre Werkzeuge finden. Gesetzt und mit einem LLM, das Werkzeuge kann, führt das LLM das Gespräch nach der Flugwahl. Siehe [CONVERSATION.md](CONVERSATION.md). Ohne den Wert ist der agentische Modus aus. |
 | `AGENT_MODE` | nein | `auto` | `form` schaltet das vom LLM geführte Gespräch ab; es gelten die festen Fragen. |
+| `AGENTIC_MODEL` | nein | leer, dann `LLM_MODEL` | Modell des agentischen Modus ([AGENTIC_MODE.md](AGENTIC_MODE.md)). Der Modus braucht `LLM_PROVIDER=gemini`, `LLM_API_KEY` und `MCP_SERVER_URL`; fehlt etwas, antwortet er `503 agent_unavailable`, und nur der geführte Modus ist da. |
+| `AGENTIC_DEADLINE_SECONDS` | nein | `90` | Zeitbudget einer Nachricht im agentischen Modus. Danach startet kein Modell- oder Toolaufruf mehr; gezeigt wird, was bis dahin gefunden wurde. |
+| `AGENTIC_MODEL_TIMEOUT_SECONDS` | nein | `30` | Timeout eines Modellaufrufs im agentischen Modus |
+| `AGENTIC_TOOL_TIMEOUT_SECONDS` | nein | `20` | Timeout eines Toolaufrufs über den MCP-Server |
+| `AGENTIC_MAX_MODEL_CALLS` | nein | `10` | Modellaufrufe des Orchestrators je Nachricht |
+| `AGENTIC_MAX_TOOL_CALLS` | nein | `16` | Toolaufrufe je Nachricht, alle Agenten zusammen |
+| `AGENTIC_SPECIALIST_MAX_MODEL_CALLS`, `AGENTIC_SPECIALIST_MAX_TOOL_CALLS` | nein | `4`, `3` | Modell- und Toolaufrufe je Spezialagent (Flüge, Orte) |
 | `PLACES_PROVIDER` | nein | `dummy` (in Docker Compose `places-service`) | Woher der Journey Planner Sehenswürdigkeiten und Restaurants bekommt: `dummy` (erfundene Orte, kein Netz) oder `places-service` (der Places Service, ohne Konto). Siehe [DAY_PLAN.md](DAY_PLAN.md). |
 | `PLACES_SOURCE` | nein | `live` | Liest der Places Service: `live` (OpenStreetMap, Wikidata, Wikipedia) oder `sample` (erfundene Orte, kein Netz). |
 | `TRAVELPAYOUTS_API_TOKEN` | nur für den Flight Service | – | Token für Travelpayouts. Ohne Token startet der Container `flight-service` nicht; mit `FLIGHT_PROVIDER=auto` antwortet der Planner dann mit Beispielflügen. |

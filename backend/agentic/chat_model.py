@@ -30,8 +30,8 @@ def model_factory():
             vertexai=vertexai,
             temperature=0,
             timeout=settings.AGENTIC_MODEL_TIMEOUT_SECONDS,
-            # One attempt in the client: a rate limit (429) is retried by agentic/limits.py within the
-            # time budget of the turn; a timeout or another error is not retried.
+            # One attempt in the client: a rate limit (429) or a server error (5xx) is retried by
+            # agentic/limits.py within the time budget of the turn; a timeout or another error is not retried.
             max_retries=1,
             callbacks=callbacks,
         )

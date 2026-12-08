@@ -1,6 +1,6 @@
 # Architektur-Entscheidungen für den Prototyp
 
-**Status: entschieden (IN01 #29).** Bezieht sich auf den 2-Wochen-Prototyp (#44). Der erste Durchstich ist nach diesen Entscheidungen umgesetzt, mit erfundenen Beispielflügen statt eines Flight Service.
+**Status: entschieden (IN01 #29).** Bezieht sich auf den 2-Wochen-Prototyp (#44). Der erste Durchstich ist nach diesen Entscheidungen umgesetzt, mit erfundenen Beispielflügen statt eines Flight Service. Den heutigen Aufbau mit beiden Chat-Modi und den Komponenten des Journey Planners zeigt [OVERVIEW.md](OVERVIEW.md).
 
 ## 1. Umfang
 
