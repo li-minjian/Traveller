@@ -4,9 +4,9 @@ The orchestrator names ids (`PlanChoice`); everything shown comes from the
 registry: flights, the place to stay, the ways, prices, times, the costs and
 the budget check of the route calculator. What is estimated, demo data,
 missing or was not reachable is listed. The model writes only the short
-summary, and that is replaced by the code's own sentence if it names a price
-or a time that is not in the data, or says the budget is kept or exceeded
-when the budget check does not.
+summary, in words only: it is replaced by the code's own sentence if it holds
+a digit (every price, time, date and duration is shown next to it from the
+data), or says the budget is kept or exceeded when the budget check does not.
 
 It is a proposal: nothing is booked, reserved or paid.
 """
@@ -99,7 +99,7 @@ def assemble(brief: dict, registry: Registry, choice, *, completed_by_code=(), i
         flags["missing"].append(interrupted)
 
     summary = (getattr(choice, "summary", None) or "").strip()
-    verified = summary and _numbers_verified(summary, proposal) and _budget_verified(summary, proposal)
+    verified = summary and not _DIGIT.search(summary) and _budget_verified(summary, proposal)
     proposal["summary_source"] = "model" if verified else "code"
     proposal["summary"] = summary if proposal["summary_source"] == "model" else _code_summary(proposal)
     return proposal
@@ -270,36 +270,8 @@ def _day(iso: str) -> str:
 # -- checking and writing the text ----------------------------------------------------
 
 
-_PRICE = re.compile(r"(\d[\d.]*(?:,\d+)?)\s*(?:€|EUR|Euro)", re.IGNORECASE)
-_TIME = re.compile(r"\b(\d{1,2}):(\d{2})\b")
-
-
-def _numbers_verified(summary: str, proposal: dict) -> bool:
-    """False if the summary names a price or a clock time that is not in the proposal."""
-    amounts, times = set(), set()
-    for item in proposal["sections"] + proposal["ways"]:
-        for key in ("departure", "arrival"):
-            if item.get(key):
-                moment = datetime.datetime.fromisoformat(item[key])
-                times.add((moment.hour, moment.minute))
-        if item.get("price"):
-            amounts.add(round(item["price"]["amount"], 2))
-    for block in (proposal.get("costs") or {}, proposal.get("budget") or {}):
-        for key in ("known_total", "limit", "remaining", "estimated_share"):
-            if block.get(key) is not None:
-                amounts.add(round(block[key], 2))
-    for match in _PRICE.finditer(summary):
-        text = match.group(1).replace(".", "").replace(",", ".")
-        try:
-            value = round(float(text), 2)
-        except ValueError:
-            return False
-        if not any(abs(value - amount) < 0.51 for amount in amounts):
-            return False
-    for hour, minute in _TIME.findall(summary):
-        if (int(hour), int(minute)) not in times:
-            return False
-    return True
+#: Any digit: prices, times, dates, durations and counts are shown from the data, not from the model's text.
+_DIGIT = re.compile(r"\d")
 
 
 #: Sentence ends; "1.500 €" stays one sentence.
@@ -313,9 +285,9 @@ _BUDGET_CLAIMS = {
 def _budget_verified(summary: str, proposal: dict) -> bool:
     """False if a sentence about the budget says it is kept or exceeded, and the route calculator's check does not.
 
-    The budget the traveller named is a verified number, so `_numbers_verified`
-    lets "Das Budget von 1.500 € wird eingehalten" through even while prices are
-    missing. In doubt (e.g. "nicht eingehalten") the code's sentence is shown.
+    Even without a number, "Das Budget wird eingehalten" is a claim; live,
+    Gemini wrote it while the hotel price was missing. In doubt (e.g. "nicht
+    eingehalten") the code's sentence is shown.
     """
     status = (proposal.get("budget") or {}).get("status")
     for sentence in _SENTENCE_END.split(summary):

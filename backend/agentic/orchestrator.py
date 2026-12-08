@@ -54,7 +54,7 @@ class PlanChoice(BaseModel):
 
     summary: str = Field(description=(
         "2 to 4 sentences in German for the traveller: what the proposal contains and why it fits. "
-        "Name no price or time that is not in a tool result."))
+        "In words only, without any digit: prices, times, dates and durations are shown next to it."))
     flight_id: str | None = Field(None, description="F… of the chosen flight option")
     stay_id: str | None = Field(None, description="P… of the chosen place to stay")
     trip_id: str | None = Field(None, description="R… from plan_door_to_door")
@@ -90,7 +90,8 @@ Regeln:
 - Was nicht gefunden wurde oder nicht erreichbar war, nicht wiederholt versuchen; es kommt in open_points.
 - Buchen, reservieren und bezahlen gehören nicht dazu.
 - Ende: PlanChoice mit den ids deiner Auswahl und einer kurzen Zusammenfassung auf Deutsch.
-  Die Zusammenfassung beschreibt nur, was in der gewählten Auswahl (trip_id, way_ids, place_ids) steht.
+  Die Zusammenfassung beschreibt nur, was in der gewählten Auswahl (trip_id, way_ids, place_ids) steht,
+  in Worten und ohne Ziffern: Preise, Zeiten, Daten und Dauern zeigt der Vorschlag selbst.
   Ob das Budget eingehalten wird, sagt die Budgetprüfung von plan_door_to_door; fehlen Preise, ist es noch nicht sicher."""
 
 

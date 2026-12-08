@@ -96,33 +96,35 @@ class CompleteTripTests(SimpleTestCase):
         self.assertEqual(sent["stay"]["latitude"], HOTEL["coordinates"]["latitude"])
         self.assertEqual(box.calls[0]["args"]["travelers"], 2)
 
-    def test_a_summary_with_an_invented_price_or_time_is_replaced(self):
-        outcome, _ = self.full_trip(summary="Alles zusammen nur 99 € und Abflug um 05:00.")
-        self.assertEqual(outcome.proposal["summary_source"], "code")
-        self.assertNotIn("99", outcome.proposal["summary"])
+    def test_a_summary_with_a_digit_is_replaced(self):
+        # Prices, times and dates are shown from the data; the model's text has none, even correct ones.
+        for summary in ("Alles zusammen nur 99 € und Abflug um 05:00.",       # invented
+                        "Abflug um 06:40, der Hinflug kostet für zwei 240,00 €.",  # in the data
+                        "Die Flüge kosten für zwei 500,00 €.",                 # a sum the model worked out
+                        "Hin am 20. Mai, zurück am 24."):
+            with self.subTest(summary):
+                outcome, _ = self.full_trip(summary=summary)
+                self.assertEqual(outcome.proposal["summary_source"], "code")
+                self.assertNotEqual(outcome.proposal["summary"], summary)
 
-    def test_a_summary_with_verified_numbers_stays(self):
-        outcome, _ = self.full_trip(summary="Abflug um 06:40, der Hinflug kostet für zwei 240,00 €.")
-        self.assertEqual(outcome.proposal["summary_source"], "model")
-
-    def test_a_sum_the_model_worked_out_itself_is_not_verified(self):
-        # Outbound 240 € + return 260 €: no tool answered 500 €.
-        outcome, _ = self.full_trip(summary="Die Flüge kosten für zwei 500,00 €.")
-        self.assertEqual(outcome.proposal["summary_source"], "code")
+    def test_a_summary_in_words_stays(self):
+        summary = "Ein früher Direktflug nach Lissabon und ein zentrales Hotel; der Hotelpreis fehlt noch."
+        outcome, _ = self.full_trip(summary=summary)
+        self.assertEqual((outcome.proposal["summary_source"], outcome.proposal["summary"]), ("model", summary))
 
     def test_a_summary_that_calls_an_unchecked_budget_kept_is_replaced(self):
         # Live, Gemini wrote this while the hotel had no price (budget check: unknown).
-        outcome, _ = self.full_trip(summary="Flüge und Hotel stehen. Das Gesamtbudget von 1.500 € wird eingehalten, "
+        outcome, _ = self.full_trip(summary="Flüge und Hotel stehen. Das Gesamtbudget wird eingehalten, "
                                             "wobei die Kosten für die Unterkunft noch offen sind.")
         self.assertEqual(outcome.proposal["budget"]["status"], "unknown")
         self.assertEqual(outcome.proposal["summary_source"], "code")
 
     def test_a_summary_that_says_the_budget_is_not_certain_yet_stays(self):
-        outcome, _ = self.full_trip(summary="Das Budget von 1.500 € ist noch nicht sicher, der Hotelpreis fehlt.")
+        outcome, _ = self.full_trip(summary="Ob das Budget passt, ist noch nicht sicher: Der Hotelpreis fehlt.")
         self.assertEqual(outcome.proposal["summary_source"], "model")
 
     def test_budget_wording_in_doubt_gets_the_codes_sentence(self):
-        outcome, _ = self.full_trip(summary="Ob das Budget von 1.500 € reicht, ist noch offen: Der Hotelpreis fehlt.")
+        outcome, _ = self.full_trip(summary="Ob das Budget reicht, ist noch offen: Der Hotelpreis fehlt.")
         self.assertEqual(outcome.proposal["summary_source"], "code")
 
 

@@ -33,8 +33,8 @@ export function ProposalView({ proposal }: { proposal: AgentProposal }) {
         <p className="m-0 text-[13px] leading-relaxed text-[#203b35]">{proposal.summary}</p>
         <p className="m-0 text-[11px] text-muted">
           {proposal.summary_source === 'model'
-            ? 'Zusammenfassung des Agenten; ihre Preise und Zeiten sind gegen die Tool-Ergebnisse geprüft.'
-            : 'Zusammenfassung vom System: Der Agent hat keine prüfbare geschrieben.'}
+            ? 'Zusammenfassung des Agenten, nur in Worten: Preise und Zeiten stehen unten, aus den Tool-Ergebnissen.'
+            : 'Zusammenfassung vom System: Die des Agenten fehlte, enthielt Zahlen oder eine ungeprüfte Budget-Aussage.'}
         </p>
       </header>
 
