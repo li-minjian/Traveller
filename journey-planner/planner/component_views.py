@@ -14,6 +14,8 @@ server offers as tools; the older endpoints (/geocode, /local-route,
 /place-search, /plan) answer from the same components.
 """
 
+import logging
+
 from django.http import JsonResponse
 from rest_framework.response import Response
 from rest_framework.views import APIView
@@ -33,6 +35,8 @@ from planner.contract import (
 )
 from planner.providers import get_geocoder, get_places, get_providers, get_taxi, get_transit
 from planner.views import _local
+
+logger = logging.getLogger(__name__)
 
 
 def _unavailable(message: str, code: str = "provider_unavailable") -> dict:
@@ -95,7 +99,8 @@ class TransitView(APIView):
         query = TransitQuery(Point.of(data["origin"]), Point.of(data["destination"]), **_times(data, request.data))
         try:
             answer = transit.search(query)
-        except SourceUnavailable:
+        except SourceUnavailable as error:
+            logger.warning("Transit component: %s", error)
             return Response({"status": "unavailable", "connections": [], "walk": None, "source": transit.name,
                              "error": _unavailable("The timetable could not be reached.")})
         found = bool(answer.connections or answer.walk)

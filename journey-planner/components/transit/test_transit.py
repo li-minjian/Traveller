@@ -1,5 +1,7 @@
 import datetime
+import email.message
 import unittest
+import urllib.error
 import urllib.parse
 
 from components.geo import Point
@@ -85,6 +87,44 @@ class TransitousTests(unittest.TestCase):
                 TransitousClient("agent", opener=answers(failure)).search(
                     TransitQuery(HOME, AIRPORT, arrive_by=DEADLINE)
                 )
+
+
+    def test_too_many_requests_at_once_is_asked_again(self):
+        waits = []
+        replies = [_too_many(retry_after="1"), _too_many(), ANSWER]
+
+        def opener(url, headers, timeout):
+            reply = replies.pop(0)
+            if isinstance(reply, Exception):
+                raise reply
+            return reply
+
+        answer = TransitousClient("agent", opener=opener, sleep=waits.append).search(
+            TransitQuery(HOME, AIRPORT, arrive_by=DEADLINE))
+        self.assertEqual([route["legs"][1]["line"] for route in answer.connections], ["RE7"])
+        # Retry-After when given, else 0.5 s, then 1 s.
+        self.assertEqual(waits, [1.0, 1.0])
+
+    def test_still_too_many_requests_is_unavailable(self):
+        waits = []
+        with self.assertRaises(TransitUnavailable):
+            TransitousClient("agent", opener=answers(_too_many()), sleep=waits.append).search(
+                TransitQuery(HOME, AIRPORT, arrive_by=DEADLINE))
+        self.assertEqual(waits, [0.5, 1.0])
+
+    def test_other_http_errors_are_not_repeated(self):
+        opener = answers(urllib.error.HTTPError("https://api.transitous.org", 500, "error", {}, None))
+        with self.assertRaises(TransitUnavailable):
+            TransitousClient("agent", opener=opener, sleep=self.fail).search(
+                TransitQuery(HOME, AIRPORT, arrive_by=DEADLINE))
+        self.assertEqual(len(opener.calls), 1)
+
+
+def _too_many(retry_after=None):
+    headers = email.message.Message()
+    if retry_after:
+        headers["Retry-After"] = retry_after
+    return urllib.error.HTTPError("https://api.transitous.org", 429, "Too Many Requests", headers, None)
 
 
 class PolylineTests(unittest.TestCase):

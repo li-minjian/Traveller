@@ -19,6 +19,8 @@ import datetime
 import json
 import logging
 import math
+import time
+import urllib.error
 import urllib.parse
 import urllib.request
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
@@ -40,17 +42,21 @@ LOCAL_MODES = "TRAM,SUBWAY,BUS,SUBURBAN,REGIONAL_RAIL,REGIONAL_FAST_RAIL,FERRY"
 NOT_LOCAL = {"COACH", "HIGHSPEED_RAIL", "LONG_DISTANCE", "NIGHT_RAIL", "AIRPLANE"}
 # The longest walk Transitous is asked for.
 MAX_DIRECT_WALK_SECONDS = 5400
+# Too many requests at once (HTTP 429): asked again twice, after 0.5 s and 1 s (or Retry-After, at most 2 s).
+RATE_LIMIT_RETRIES = 2
+MAX_RETRY_WAIT = 2.0
 
 
 class TransitousClient:
     name = "transitous"
     URL = "https://api.transitous.org/api/v1/plan"
 
-    def __init__(self, user_agent: str, timeout_seconds: float = 12.0, opener=None):
+    def __init__(self, user_agent: str, timeout_seconds: float = 12.0, opener=None, sleep=time.sleep):
         self._user_agent = user_agent
         self._timeout = timeout_seconds
         # `opener(url, headers, timeout) -> parsed JSON`; tests pass a fake.
         self._open = opener or _get_json
+        self._sleep = sleep
 
     def search(self, query: TransitQuery) -> TransitAnswer:
         moment = query.moment
@@ -58,7 +64,7 @@ class TransitousClient:
         connections: list[Route] = []
         walk = None
         try:
-            answer = self._open(url, {"User-Agent": self._user_agent}, self._timeout)
+            answer = self._get(url)
             if query.include_connections:
                 for itinerary in _usable(answer.get("itineraries") or [], query.arrive_by, query.depart_after):
                     legs = _legs(itinerary, query.origin, query.destination, moment.tzinfo)
@@ -71,8 +77,26 @@ class TransitousClient:
                     walk = make_route(legs, mode="walk", is_estimate=False, source=self.name)
                     break
         except (OSError, ValueError, KeyError, TypeError, AttributeError) as error:
-            raise TransitUnavailable(f"Transitous: {type(error).__name__}") from error
+            status = f" {error.code}" if isinstance(error, urllib.error.HTTPError) else ""
+            raise TransitUnavailable(f"Transitous: {type(error).__name__}{status}") from error
         return TransitAnswer(connections=tuple(connections), walk=walk, source=self.name)
+
+    def _get(self, url: str):
+        """One request; a refusal for too many requests at once (HTTP 429) is repeated after a short wait.
+
+        Transitous answers 429 when several requests from one address arrive
+        together, as they do when the route calculator or an agent asks for
+        several ways at the same time.
+        """
+        for attempt in range(RATE_LIMIT_RETRIES + 1):
+            try:
+                return self._open(url, {"User-Agent": self._user_agent}, self._timeout)
+            except urllib.error.HTTPError as error:
+                if error.code != 429 or attempt == RATE_LIMIT_RETRIES:
+                    raise
+                wait = _retry_after(error) or 0.5 * 2 ** attempt
+                logger.info("Transitous: too many requests, again in %.1f s", min(wait, MAX_RETRY_WAIT))
+                self._sleep(min(wait, MAX_RETRY_WAIT))
 
     @staticmethod
     def _params(query: TransitQuery) -> dict:
@@ -160,6 +184,13 @@ def _geometry(leg: dict, start: dict, end: dict) -> list[list[float]]:
         step = math.ceil(len(points) / MAX_POINTS)
         points = [*points[:-1:step], points[-1]]
     return [[round(lat, 6), round(lon, 6)] for lat, lon in points]
+
+
+def _retry_after(error) -> float | None:
+    try:
+        return float(error.headers.get("Retry-After"))
+    except (AttributeError, TypeError, ValueError):
+        return None
 
 
 def _get_json(url: str, headers: dict, timeout: float):
