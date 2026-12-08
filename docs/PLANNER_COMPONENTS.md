@@ -90,6 +90,8 @@ Alle `/components/*` antworten mit `status`: `ok`, `no_results` (die Quelle hat 
 | `POST /components/places` | `kind`, `center`, `limit`, `radius_km`, `category`, `cuisine`, `min_stars`, `offset`, `exclude_ids` | `places[]`, `total`, `has_more`, `radius_km`, `source` |
 | `POST /components/flights` | `origin`, `destination`, `departure.earliest/latest`, `travelers` | `flights[]` einer Richtung, `sources`, `demo_data` |
 
+Für den agentischen Modus ([AGENTIC_MODE.md](AGENTIC_MODE.md)) rechnet `POST /trip` (`planner/trip.py`) eine Flugoption von Tür zu Tür: Eingabe `journey` (eine Option von `/plan`), `travelers`, optional `home`, `stay`, `stay_price`, `budget`, `ways` (Modus je Weg); Antwort `parts` in der Reihenfolge Weg zum Flughafen, Hinflug, Weg zur Unterkunft, Unterkunft, Rückweg, Rückflug, Weg nach Hause, dazu `missing`, `costs`, `budget` (`within`, `over`, `unknown`) und `flags` (geschätzt, Demo-Daten, ohne Preis). Puffer wie im geführten Chat: 120 min vor Abflug am Flughafen, 30 min nach der Landung.
+
 ## Entscheidungen
 
 **Prozessgrenzen.** Die Komponenten sind Python-Pakete im Container des Journey Planners, keine eigenen Services. Gründe: Shared DEV deployt nur Backend und Planner (`deploy/cloud-run-dev.sh`); Geocoding, Fahrplan und Taxi haben keinen Zustand und keine eigenen Abhängigkeiten; ein weiterer Container brächte nur Netzwerk-Hops und Deployment-Aufwand. Die Grenze ist die Paket-Schnittstelle (`components/*/types.py`) – wer eine Komponente später herauslösen will, setzt dieselbe Schnittstelle als HTTP-Client um, wie es `components/places/client.py` für den Places Service schon tut. Flight Service und Places Service bleiben eigene Services wie bisher.

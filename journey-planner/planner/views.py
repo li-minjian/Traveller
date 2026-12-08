@@ -9,6 +9,7 @@ from planner.contract import (
     LocalRouteRequestSerializer,
     PlaceSearchRequestSerializer,
     SearchRequestSerializer,
+    TripRequestSerializer,
 )
 from planner.errors import error_body
 from planner.providers import (
@@ -24,6 +25,7 @@ from components.geocoding import GeocodeQuery
 from components.places import PlaceQuery
 from planner.local_ways import default_option
 from planner.service import plan
+from planner.trip import door_to_door
 
 # The endpoints below are the planner's interface since the first prototype
 # (docs/SEARCH_CONTRACT.md, docs/DOOR_TO_DOOR.md). They are adapters now: each
@@ -132,6 +134,30 @@ class LocalRouteView(APIView):
         except ProviderError:
             return Response({"status": "error", "route": None, "options": [], "error": _UNAVAILABLE})
         return Response({"status": "ok", "route": route, "options": options, "error": None})
+
+
+class TripView(APIView):
+    """POST /trip – one flight option from door to door: the ways around it, costs, budget (planner/trip.py)."""
+
+    def post(self, request):
+        serializer = TripRequestSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+        try:
+            trip = door_to_door(
+                data["journey"], router=get_local_routes(), travelers=data["travelers"],
+                home=_point(data.get("home")), stay=_point(data.get("stay")),
+                stay_price=data.get("stay_price"), budget=data.get("budget"), ways=data.get("ways"),
+            )
+        except ValueError as error:
+            return Response(error_body("validation_error", str(error)), status=400)
+        except ProviderError:
+            return Response({"status": "error", "trip": None, "error": _UNAVAILABLE})
+        return Response({"status": "ok", "trip": trip, "error": None})
+
+
+def _point(point) -> dict | None:
+    return dict(point) if point else None
 
 
 def _terminal(point) -> dict:

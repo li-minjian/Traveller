@@ -9,6 +9,7 @@ urlpatterns = [
     path("geocode", views.GeocodeView.as_view(), name="geocode"),
     path("local-route", views.LocalRouteView.as_view(), name="local-route"),
     path("place-search", views.PlaceSearchView.as_view(), name="place-search"),
+    path("trip", views.TripView.as_view(), name="trip"),
     # Each component on its own (planner/component_views.py, docs/PLANNER_COMPONENTS.md).
     path("components", component_views.overview, name="components"),
     path("components/geocoding", component_views.GeocodingView.as_view(), name="component-geocoding"),

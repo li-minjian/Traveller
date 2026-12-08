@@ -1,5 +1,7 @@
 """Search request of the Main-Agent, see docs/SEARCH_CONTRACT.md (AG04 #33)."""
 
+import datetime
+
 from rest_framework import serializers
 
 SUPPORTED_MODES = ("flight",)
@@ -145,3 +147,54 @@ class FlightComponentRequestSerializer(serializers.Serializer):
     destination = serializers.CharField(max_length=100)
     departure = DepartureSerializer()
     travelers = serializers.IntegerField(min_value=1, max_value=9, default=1)
+
+
+class StayPriceSerializer(serializers.Serializer):
+    """What the place to stay costs, if the traveller or a source knows it."""
+
+    amount = serializers.FloatField(min_value=0)
+    currency = serializers.RegexField(r"^[A-Za-z]{3}$")
+    basis = serializers.ChoiceField(choices=("per_night", "per_person_per_night", "trip_total"), default="per_night")
+
+
+class BudgetSerializer(serializers.Serializer):
+    amount = serializers.FloatField(min_value=0.01)
+    currency = serializers.RegexField(r"^[A-Za-z]{3}$")
+    basis = serializers.ChoiceField(choices=("trip_total", "per_person"), default="trip_total")
+
+
+class TripRequestSerializer(serializers.Serializer):
+    """POST /trip: one flight option of /plan, made a trip from door to door (planner/trip.py)."""
+
+    WAYS = ("access", "egress", "return_access", "return_egress")
+
+    journey = serializers.DictField()
+    travelers = serializers.IntegerField(min_value=1, max_value=9, default=1)
+    home = PointSerializer(required=False, allow_null=True)
+    stay = PointSerializer(required=False, allow_null=True)
+    stay_price = StayPriceSerializer(required=False, allow_null=True)
+    budget = BudgetSerializer(required=False, allow_null=True)
+    #: The mode per way; "auto" (default) is the way the planner would plan.
+    ways = serializers.DictField(child=serializers.ChoiceField(choices=("auto", "transit", "taxi", "walk")),
+                                 required=False)
+
+    def validate_journey(self, value):
+        for flight in (value, value.get("inbound")):
+            if flight is None:
+                continue
+            legs = flight.get("legs") if isinstance(flight, dict) else None
+            if not isinstance(legs, list) or not legs:
+                raise serializers.ValidationError("A flight needs its legs, as /plan answers them.")
+            for leg in legs:
+                try:
+                    datetime.datetime.fromisoformat(leg["departure"])
+                    datetime.datetime.fromisoformat(leg["arrival"])
+                except (KeyError, TypeError, ValueError):
+                    raise serializers.ValidationError("Every leg needs departure and arrival as ISO 8601.") from None
+        return value
+
+    def validate_ways(self, value):
+        unknown = set(value) - set(self.WAYS)
+        if unknown:
+            raise serializers.ValidationError(f"Unknown ways: {', '.join(sorted(unknown))}.")
+        return value
