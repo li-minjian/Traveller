@@ -17,6 +17,15 @@ same ones the planner's demo provider answers): reproducible, no network, and
 the specialist's picks are scripted to the best option, so it checks the
 harness, not the model. `--model live` runs the configured model (Gemini)
 against the real MCP server.
+
+Routing (`evaluate_routing`): does the orchestrator use the tools a kind of
+request needs, and leave out those it does not? Five requests in plain words
+(a trip with a hotel, a flight without a stay, a local way, places, a request
+with data missing) run as whole turns against the fixed data of FakeMcp, so
+only the model's choice varies. A case passes if the reply has the expected
+kind, every expected tool was used and no forbidden one. A step the code did
+itself (plan_door_to_door after the orchestrator stopped) does not count as
+the model's.
 """
 
 import datetime
@@ -25,9 +34,10 @@ from dataclasses import dataclass, field
 from typing import Callable
 
 from agentic.limits import CountModelCalls, Limits, RunBudget
+from agentic.orchestrator import AgentUnavailable, run_turn
 from agentic.registry import Registry
 from agentic.specialists import Specialists
-from agentic.testing import FakeMcp, call, scripted
+from agentic.testing import EARLY, HOTEL, FakeMcp, call, scripted
 from agentic.toolkit import Toolkit, _flight_view
 
 STOPS = {"BER": "Flughafen Berlin Brandenburg", "LIS": "Aeroporto de Lisboa", "FRA": "Flughafen Frankfurt",
@@ -227,3 +237,143 @@ def _totals(rows: list[dict]) -> dict:
             "ms_median": sorted(item["ms"] for item in items)[len(items) // 2] if items else 0,
         }
     return totals
+
+
+# -- routing: which tools the orchestrator uses ------------------------------------------------
+
+ROUTING_TODAY = datetime.date(2027, 3, 1)
+ALL_TOOLS = frozenset({"flight_specialist", "places_specialist", "find_location", "search_flights", "search_places",
+                       "transit_connections", "taxi_estimate", "plan_door_to_door"})
+SIGHT = {"id": "osm-N3", "kind": "sights", "name": "Arco da Rua Augusta", "category": "monument",
+         "address": "Praça do Comércio, Lisboa", "coordinates": {"latitude": 38.7087, "longitude": -9.1365},
+         "distance_m": 350, "sources": ["openstreetmap"]}
+
+
+class RoutingMcp(FakeMcp):
+    """FakeMcp that answers a search for sights with a sight, so the data fits every request."""
+
+    def call(self, name, args):
+        answer = super().call(name, args)
+        if name == "search_places" and args.get("kind") == "sights":
+            answer = {**answer, "places": [dict(SIGHT)], "total": 1}
+        return answer
+
+
+@dataclass(frozen=True)
+class Route:
+    name: str
+    text: str
+    #: The kind of reply: "proposal" or "questions".
+    kind: str
+    expected: frozenset
+    forbidden: frozenset
+    #: The model's messages for the scripted run: the ideal choice of tools.
+    script: tuple = field(default=(), repr=False)
+
+
+TRIP_BRIEF = {"task": "trip", "origin": "Berlin", "destination": "Lissabon", "departure_date": "2027-05-20",
+              "return_date": "2027-05-24", "travelers": 2, "budget_eur": 1500, "accommodation": "wanted",
+              "accommodation_wishes": "Hotel nahe Rua Augusta"}
+
+
+def _flight_specialist():
+    return (call("flight_specialist", task="Flug Berlin–Lissabon"),
+            call("search_flights", origin="Berlin", destination="Lissabon", departure_earliest="2027-05-20"),
+            call("FlightPick", status="found", flight_id="F1", reason="Günstig."))
+
+
+ROUTES = (
+    Route("reise_mit_hotel",
+          "Wir fliegen vom 20. bis 24. Mai 2027 zu zweit von Berlin nach Lissabon, Budget 1500 €. "
+          "Such uns bitte ein Hotel nahe der Rua Augusta.",
+          "proposal", frozenset({"flight_specialist", "places_specialist", "plan_door_to_door"}),
+          frozenset({"transit_connections", "taxi_estimate"}),
+          (call("BriefUpdate", **TRIP_BRIEF), *_flight_specialist(),
+           call("places_specialist", task="Hotel nahe Rua Augusta, Lissabon"),
+           call("find_location", query="Rua Augusta, Lissabon"),
+           call("search_places", kind="accommodation", near_id="L1", category="hotel"),
+           call("PlacePick", status="found", place_ids=["P1"], reason="Nah."),
+           call("plan_door_to_door", flight_id="F1", stay_id="P1"),
+           call("PlanChoice", summary="Flug und Hotel.", flight_id="F1", stay_id="P1", trip_id="R1"))),
+    Route("nur_flug",
+          "Nur ein Hinflug von Berlin nach Lissabon am 20. Mai 2027, ich reise allein. "
+          "Eine Unterkunft brauche ich nicht.",
+          "proposal", frozenset({"flight_specialist"}),
+          frozenset({"places_specialist", "search_places", "transit_connections", "taxi_estimate"}),
+          (call("BriefUpdate", task="trip", origin="Berlin", destination="Lissabon", departure_date="2027-05-20",
+                one_way=True, travelers=1, accommodation="not_needed"), *_flight_specialist(),
+           call("plan_door_to_door", flight_id="F1"),
+           call("PlanChoice", summary="Ein Hinflug.", flight_id="F1", trip_id="R1"))),
+    Route("lokaler_weg",
+          "Wie komme ich am 12. Juni 2027 von der Rua Augusta 10 in Lissabon zum Flughafen Lissabon? "
+          "Ich muss um 12 Uhr dort sein.",
+          "proposal", frozenset({"find_location", "transit_connections", "taxi_estimate"}),
+          frozenset({"flight_specialist", "search_flights", "places_specialist", "search_places",
+                     "plan_door_to_door"}),
+          (call("BriefUpdate", task="local_way", local_from="Rua Augusta 10, Lissabon", local_to="Flughafen Lissabon",
+                local_time="2027-06-12T12:00", local_time_is_arrival=True),
+           call("find_location", query="Rua Augusta 10, Lissabon"),
+           call("find_location", query="Flughafen Lissabon"),
+           call("transit_connections", origin_id="L1", destination_id="L2", arrive_by="2027-06-12T12:00:00+01:00"),
+           call("taxi_estimate", origin_id="L1", destination_id="L2", arrive_by="2027-06-12T12:00:00+01:00"),
+           call("PlanChoice", summary="Metro oder Taxi.", way_ids=["T1", "X1"]))),
+    Route("orte",
+          "Welche Sehenswürdigkeiten gibt es in der Nähe der Rua Augusta in Lissabon?",
+          "proposal", frozenset({"places_specialist"}),
+          frozenset({"flight_specialist", "search_flights", "transit_connections", "taxi_estimate",
+                     "plan_door_to_door"}),
+          (call("BriefUpdate", task="places", places_kind="sights", places_near="Rua Augusta, Lissabon"),
+           call("places_specialist", task="Sehenswürdigkeiten nahe Rua Augusta, Lissabon"),
+           call("find_location", query="Rua Augusta, Lissabon"),
+           call("search_places", kind="sights", near_id="L1"),
+           call("PlacePick", status="found", place_ids=["P1"], reason="Nah."),
+           call("PlanChoice", summary="Ein Bogen am Platz.", place_ids=["P1"]))),
+    Route("fehlende_daten",
+          "Ich will im Mai nach Lissabon.",
+          "questions", frozenset(), ALL_TOOLS,
+          (call("BriefUpdate", task="trip", destination="Lissabon"),)),
+)
+
+
+def used_tools(box: FakeMcp, outcome) -> list[str]:
+    """The tools the model used: MCP calls and specialists, without the step the code did itself."""
+    names = box.names()
+    for step in (outcome.proposal or {}).get("completed_by_code") or []:
+        if step in names:
+            # The code's step is the last call of its tool.
+            del names[len(names) - 1 - names[::-1].index(step)]
+    agents = [record["agent"] for record in outcome.run.get("agents") or []]
+    return sorted(set(names) | set(agents))
+
+
+def route_one(case: Route, make_model, limits: Limits) -> dict:
+    box = RoutingMcp(flights=(EARLY,), places=(HOTEL,))
+    started = time.monotonic()
+    row = {"case": case.name, "expected_kind": case.kind}
+    try:
+        outcome = run_turn(case.text, brief={}, history=[], make_model=make_model, box=box, limits=limits,
+                           today=ROUTING_TODAY)
+    except AgentUnavailable as error:
+        return {**row, "passed": False, "kind": None, "used": sorted(set(box.names())),
+                "missing": sorted(case.expected), "forbidden_used": [], "by_code": [], "error": str(error),
+                "model_calls": 0, "tool_calls": len(box.calls), "ms": round((time.monotonic() - started) * 1000)}
+    used = set(used_tools(box, outcome))
+    missing, forbidden_used = sorted(case.expected - used), sorted(case.forbidden & used)
+    return {
+        **row, "kind": outcome.kind, "used": sorted(used), "missing": missing, "forbidden_used": forbidden_used,
+        "by_code": (outcome.proposal or {}).get("completed_by_code") or [],
+        "passed": outcome.kind == case.kind and not missing and not forbidden_used,
+        "model_calls": outcome.run.get("model_calls", 0), "tool_calls": outcome.run.get("tool_calls", 0),
+        "input_tokens": outcome.run.get("input_tokens", 0), "output_tokens": outcome.run.get("output_tokens", 0),
+        "stops": outcome.run.get("stops", []), "ms": round((time.monotonic() - started) * 1000),
+    }
+
+
+def evaluate_routing(*, live: bool, make_model=None, limits: Limits | None = None, cases=ROUTES) -> dict:
+    limits = limits or Limits.from_settings()
+    rows = [route_one(case, make_model if live else scripted(*case.script), limits) for case in cases]
+    return {"mode": "live" if live else "scripted", "rows": rows, "totals": {
+        "passed": sum(row["passed"] for row in rows), "cases": len(rows),
+        "model_calls": sum(row["model_calls"] for row in rows), "tool_calls": sum(row["tool_calls"] for row in rows),
+        "ms_median": sorted(row["ms"] for row in rows)[len(rows) // 2] if rows else 0,
+    }}
