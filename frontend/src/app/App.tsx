@@ -3,13 +3,12 @@ import { useLayoutEffect, useRef } from 'react';
 import {
   Link,
   NavLink,
-  Navigate,
   Outlet,
   ScrollRestoration,
   createBrowserRouter,
   useLocation,
 } from 'react-router';
-import { ChatPage } from '../features/Chat';
+import { LandingChatRoute } from '../features/landing/LandingChatRoute';
 import { SystemStatusPage } from '../features/SystemStatus';
 
 function Layout() {
@@ -73,8 +72,8 @@ export const router = createBrowserRouter([
   {
     element: <Layout />,
     children: [
-      { index: true, element: <Navigate to="/chat" replace /> },
-      { path: 'chat', element: <ChatPage /> },
+      { index: true, lazy: async () => ({ Component: (await import('../features/landing/LandingPage')).LandingPage }) },
+      { path: 'chat', element: <LandingChatRoute /> },
       { path: 'status', element: <SystemStatusPage /> },
       {
         path: '*',

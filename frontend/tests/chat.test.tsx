@@ -5,6 +5,8 @@ import userEvent from '@testing-library/user-event';
 import { setupServer } from 'msw/node';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ChatPage } from '../src/features/Chat';
+import { createMemoryRouter, RouterProvider } from 'react-router';
+import { LandingChatRoute } from '../src/features/landing/LandingChatRoute';
 import { createMockHandlers } from '../src/mocks/handlers';
 import type { MockScenario } from '../src/mocks/handlers';
 
@@ -388,5 +390,24 @@ describe('planning chat', () => {
     expect((await screen.findByRole('alert')).textContent).toContain(expected);
     expect(input.value).toBe('Plan a trip');
     expect(input.disabled).toBe(false);
+  });
+});
+
+describe('landing draft handoff', () => {
+  it('prefills the existing chat without sending and clears navigation state', async () => {
+    server.use(...createMockHandlers({ scenario: 'success' }));
+    const router = createMemoryRouter([
+      { path: '/chat', element: <LandingChatRoute /> },
+    ], { initialEntries: [{ pathname: '/chat', state: { landingDraft: 'I want to travel' } }] });
+    render(<RouterProvider router={router} />);
+    const user = userEvent.setup();
+    const input = screen.getByRole<HTMLInputElement>('textbox', { name: 'Message' });
+    await waitFor(() => expect(input.disabled).toBe(false));
+    expect(input.value).toBe('I want to travel');
+    expect(router.state.location.state).toBeNull();
+    expect(within(screen.getByRole('log')).queryByText('I want to travel')).toBeNull();
+    await user.click(screen.getByRole('button', { name: 'Send' }));
+    await within(screen.getByRole('log')).findByText('Still needed: origin.');
+    expect(within(screen.getByRole('log')).getAllByText('I want to travel')).toHaveLength(1);
   });
 });
