@@ -22,7 +22,7 @@ from langgraph.errors import GraphRecursionError
 from pydantic import BaseModel, Field
 
 from agentic import brief as briefs
-from agentic.limits import CountModelCalls, DeadlineMiddleware, Limits, RunBudget, describe_error, rate_limit_retry
+from agentic.limits import CountModelCalls, DeadlineMiddleware, Limits, RunBudget, describe_error, model_retry
 from agentic.toolkit import Toolkit, _flight_view
 
 logger = logging.getLogger(__name__)
@@ -165,7 +165,7 @@ class Specialists:
                 DeadlineMiddleware(self.budget),
                 ModelCallLimitMiddleware(run_limit=self.limits.specialist_model_calls, exit_behavior="end"),
                 ToolCallLimitMiddleware(run_limit=self.limits.specialist_tool_calls, exit_behavior="continue"),
-                rate_limit_retry(self.budget),
+                model_retry(self.budget),
             ],
             response_format=ToolStrategy(schema),
             name=name,

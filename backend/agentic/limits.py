@@ -8,7 +8,8 @@ up, and the tools (agentic/toolkit.py) refuse further calls. A single model
 call can still run up to its own timeout past the deadline; the hard ceiling of
 a turn is AGENTIC_DEADLINE_SECONDS + AGENTIC_MODEL_TIMEOUT_SECONDS.
 
-A model call the provider refuses for its rate limit (HTTP 429) is repeated
+A model call the provider refuses for its rate limit (HTTP 429) or fails on
+its own side (HTTP 5xx, such as Gemini's 504 DEADLINE_EXCEEDED) is repeated
 twice at most (LangChain's ModelRetryMiddleware), and only while the wait and
 a whole call still fit into the time budget, so the ceiling stays the same.
 
@@ -23,7 +24,7 @@ from dataclasses import dataclass, field
 from django.conf import settings
 from langchain.agents.middleware import AgentMiddleware, ModelRetryMiddleware, hook_config
 from langchain_core.callbacks import BaseCallbackHandler
-from langchain_core.exceptions import ModelRateLimitError
+from langchain_core.exceptions import ModelAPIError, ModelRateLimitError
 from langchain_core.messages import AIMessage
 
 
@@ -158,9 +159,13 @@ def describe_error(error: Exception) -> str:
     return f"{type(error).__name__}: {text}" if text else type(error).__name__
 
 
-#: Waits between attempts after a rate limit: 2 s, then 4 s (Limits.retry_delay_seconds), never more than this.
+#: Waits between attempts: 2 s, then 4 s (Limits.retry_delay_seconds), never more than this.
 RETRY_MAX_DELAY = 8.0
-RATE_LIMIT_RETRIES = 2
+MODEL_RETRIES = 2
+#: Errors where another attempt can succeed: the provider's rate limit (429) and its own failures (5xx).
+#: LangChain classifies the provider's errors this way (langchain_core.exceptions). Not repeated: a
+#: timeout of our client (it already took its full time) and a rejected request (it would be rejected again).
+RETRYABLE = (ModelRateLimitError, ModelAPIError)
 
 
 def room_for_a_retry(budget: RunBudget) -> bool:
@@ -172,19 +177,34 @@ def room_for_a_retry(budget: RunBudget) -> bool:
     return left > budget.limits.model_timeout_seconds + RETRY_MAX_DELAY
 
 
-def rate_limit_retry(budget: RunBudget) -> ModelRetryMiddleware:
-    """Retries a model call the provider refused for its rate limit (HTTP 429), within the time budget.
+class _ModelRetry(ModelRetryMiddleware):
+    """LangChain's retry that counts only the retries it makes.
 
-    Other errors are not retried: a timeout already took its full time, and
-    a rejected request would be rejected again.
+    LangChain asks `retry_on` also after the last attempt, so the failures are
+    counted per model call. One agent calls its model one call after the other,
+    and every agent gets its own instance (see `model_retry`).
     """
 
-    def retry_on(error: Exception) -> bool:
-        if isinstance(error, ModelRateLimitError) and room_for_a_retry(budget):
-            budget.count("model_retries")
-            return True
-        return False
+    def __init__(self, budget: RunBudget):
+        self._failures = 0
 
-    return ModelRetryMiddleware(max_retries=RATE_LIMIT_RETRIES, retry_on=retry_on, on_failure="error",
-                                initial_delay=budget.limits.retry_delay_seconds, max_delay=RETRY_MAX_DELAY,
-                                jitter=budget.limits.retry_delay_seconds > 0)
+        def retry_on(error: Exception) -> bool:
+            if not (isinstance(error, RETRYABLE) and room_for_a_retry(budget)):
+                return False
+            self._failures += 1
+            if self._failures <= MODEL_RETRIES:
+                budget.count("model_retries")
+            return True
+
+        super().__init__(max_retries=MODEL_RETRIES, retry_on=retry_on, on_failure="error",
+                         initial_delay=budget.limits.retry_delay_seconds, max_delay=RETRY_MAX_DELAY,
+                         jitter=budget.limits.retry_delay_seconds > 0)
+
+    def wrap_model_call(self, request, handler):
+        self._failures = 0
+        return super().wrap_model_call(request, handler)
+
+
+def model_retry(budget: RunBudget) -> ModelRetryMiddleware:
+    """Retries a model call that failed with a RETRYABLE error, within the time budget."""
+    return _ModelRetry(budget)

@@ -31,7 +31,7 @@ Nachricht ──lesen──▶ Brief ──fehlt etwas?──▶ Rückfragen (al
 | `backend/agentic/toolkit.py` | die Werkzeuge als LangChain-Tools; jeder Aufruf geht über den MCP-Server und landet im Register |
 | `backend/agentic/registry.py` | Register der Tool-Ergebnisse: Das Modell sieht nur ids (`L…` Ort, `F…` Flug, `P…` Platz, `T…` Fahrplan, `X…` Taxi, `R…` Reise) |
 | `backend/agentic/proposal.py` | Vorschlag aus dem Register; Prüfung der Zusammenfassung |
-| `backend/agentic/limits.py` | Zeitbudget, Aufruf-Grenzen, Wiederholung bei Rate-Limit |
+| `backend/agentic/limits.py` | Zeitbudget, Aufruf-Grenzen, Wiederholung bei Rate-Limit und Serverfehler des Modells |
 | `backend/agentic/lease.py` | Lease statt Zeilensperre: zwei Züge derselben Unterhaltung laufen nie gleichzeitig |
 | `backend/agentic/brief.py` | was die Unterhaltung über die Reise weiß; Pflichtfelder; Fragen |
 | `backend/agentic/chat_model.py` | das Chat-Modell (Gemini über `langchain-google-genai`) aus den LLM-Settings |
@@ -52,7 +52,7 @@ Gemini ruft oft mehrere Werkzeuge auf einmal auf; LangGraph führt sie dann in T
 ## Nur geprüfte Daten
 
 - **Preise, Zeiten, Verfügbarkeit** kommen nur aus Tool-Ergebnissen. Das Modell nennt ids; Flugdaten, Reisende, Budget und Koordinaten setzt der Code aus Register und Brief ein. Eine id, die die eigene Suche eines Spezialisten nicht geliefert hat, wird nicht übernommen.
-- **Die Zusammenfassung des Modells** wird nur gezeigt, wenn jeder Preis und jede Uhrzeit darin in den Ergebnissen steht. Auch eine Summe, die das Modell selbst gebildet hat, zählt als ungeprüft; dann schreibt der Code die Zusammenfassung (`summary_source: "code"`).
+- **Die Zusammenfassung des Modells** wird nur gezeigt, wenn jeder Preis und jede Uhrzeit darin in den Ergebnissen steht. Auch eine Summe, die das Modell selbst gebildet hat, zählt als ungeprüft. Ebenso ein Satz, der das Budget „eingehalten“ oder „überschritten“ nennt, wenn die Budgetprüfung des Routenrechners das nicht sagt (live schrieb Gemini einmal „wird eingehalten“, obwohl der Hotelpreis fehlte). Dann schreibt der Code die Zusammenfassung (`summary_source: "code"`).
 - **Sichtbar markiert**: geschätzt (Taxi, Wege ohne Fahrplan), Demo-Daten (Demo-Flüge, Beispiel-Orte, Ersatz-Adresssuche), fehlend (z. B. Startadresse), nicht erreichbar (Dienst ausgefallen), nichts gefunden, bewusst nicht geplant (ohne Unterkunft).
 - **Budget** prüft der Routenrechner (`within`, `over`, `unknown`, solange Preise fehlen).
 - **Keine geratenen Eingaben**: Ohne genannte Startadresse wird kein Stadtzentrum als Zuhause genommen; der Weg zum Flughafen steht dann unter „Fehlt“.
@@ -69,7 +69,7 @@ Gemini ruft oft mehrere Werkzeuge auf einmal auf; LangGraph führt sie dann in T
 | `AGENTIC_MAX_TOOL_CALLS` | 16 | Toolaufrufe der ganzen Nachricht |
 | `AGENTIC_SPECIALIST_MAX_MODEL_CALLS` / `…_TOOL_CALLS` | 4 / 3 | je Spezialist |
 
-Obergrenze einer Nachricht: Zeitbudget plus ein Modell-Timeout. Ein Modellaufruf, den Gemini wegen seines Rate-Limits ablehnt (HTTP 429), wird höchstens zweimal wiederholt (LangChains `ModelRetryMiddleware`), aber nur, solange Wartezeit und ein ganzer Aufruf noch ins Zeitbudget passen. Ein Werkzeug, das in einer Nachricht nicht erreichbar war, wird in derselben Nachricht nicht noch einmal gefragt.
+Obergrenze einer Nachricht: Zeitbudget plus ein Modell-Timeout. Ein Modellaufruf, den Gemini wegen seines Rate-Limits ablehnt (HTTP 429) oder der auf Googles Seite scheitert (HTTP 5xx, z. B. 504 `DEADLINE_EXCEEDED`), wird höchstens zweimal wiederholt (LangChains `ModelRetryMiddleware`), aber nur, solange Wartezeit und ein ganzer Aufruf noch ins Zeitbudget passen. Ein Werkzeug, das in einer Nachricht nicht erreichbar war, wird in derselben Nachricht nicht noch einmal gefragt.
 
 **Keine Transaktion während externer Aufrufe**: Ein Zug nimmt per `UPDATE … WHERE lease abgelaufen` eine Lease auf die Unterhaltung (Autocommit, keine Zeilensperre), ruft Modell und Werkzeuge ohne offene Transaktion auf und speichert danach Nutzernachricht, Antwort und Brief in einer kurzen Transaktion. Ein zweiter Zug derselben Unterhaltung bekommt solange `409 conversation_busy`. Ein Test (`NoTransactionTests`) prüft, dass kein Toolaufruf in einer Transaktion läuft.
 
@@ -119,7 +119,7 @@ Einschätzung: Für einen einzelnen Agenten mit zwei Werkzeugen (geführter Chat
 
 | Dienst | live? | Bemerkung |
 | --- | --- | --- |
-| Gemini (`gemini-3.5-flash`, Vertex-Express-Endpunkt) | ja | `gemini-3.6-flash` antwortete für diesen Schlüssel mit 404; die Worktree-`.env` nutzt 3.5. Einmal HTTP 429 (Rate-Limit) → Wiederholung eingebaut |
+| Gemini (`gemini-3.5-flash`, Vertex-Express-Endpunkt) | ja | `gemini-3.6-flash` antwortete für diesen Schlüssel mit 404; die Worktree-`.env` nutzt 3.5. Einmal HTTP 429 (Rate-Limit), einmal 504 `DEADLINE_EXCEEDED` im letzten Orchestrator-Aufruf → Wiederholung für beide eingebaut |
 | Transitous (Fahrplan) | ja | echte Verbindungen in Berlin (S41, RB24, M4) und Lissabon (Buslinien 783, 711); Fahrplan nur für die nächsten Wochen, für Mai 2027 „nichts gefunden“ → geschätzter Weg, markiert |
 | Photon (Adresssuche, auch Grundlage der Live-Ortssuche) | nein | Zeitüberschreitung von Host und Container (20 s). Ersatz: `GEOCODER=dummy` und `PLACES_SOURCE=sample`, beides im Vorschlag als Demo-Daten markiert. Ein Lauf mit Photon-Ausfall zeigte „Nicht erreichbar: Ortssuche“ statt eines erfundenen Hotels |
 | Flight Service (Travelpayouts) | nein | kein Token; Demo-Flüge, markiert |
@@ -145,11 +145,11 @@ docker compose exec backend python manage.py agent_eval --model live    # mit Ge
 docker compose exec frontend npx vitest run tests/agentChat.test.tsx
 ```
 
-Die Backend-Tests nutzen ein Skript-Modell und einen nachgestellten MCP-Server (`agentic/testing.py`), auch für parallel laufende Spezialisten und das Rate-Limit. Die Frontend-Tests (`tests/agentChat.test.tsx`) prüfen Standardmodus, Erhalt beider Zustände, Rückfragen in derselben Unterhaltung, die Anzeige des Vorschlags und dass Fehler des agentischen Modus den geführten Chat nicht berühren.
+Die Backend-Tests nutzen ein Skript-Modell und einen nachgestellten MCP-Server (`agentic/testing.py`), auch für parallel laufende Spezialisten, das Rate-Limit und Serverfehler des Modells. Die Frontend-Tests (`tests/agentChat.test.tsx`) prüfen Standardmodus, Erhalt beider Zustände, Rückfragen in derselben Unterhaltung, die Anzeige des Vorschlags und dass Fehler des agentischen Modus den geführten Chat nicht berühren.
 
 ## Offene Punkte
 
 - Photon war während der Tests nicht erreichbar; die Live-Ortssuche hängt ganz daran.
 - Flugdaten sind Demo-Daten, bis ein Travelpayouts-Token gesetzt ist.
-- Ein Spezialist fiel einmal mit einem allgemeinen Gemini-Fehler nach 28 s aus; der Orchestrator startete ihn neu. Die Logzeile nennt jetzt den Grund (ohne Schlüssel).
+- Gemini scheiterte zweimal auf seiner Seite: einmal ein Spezialist nach 28 s (der Orchestrator startete ihn neu), einmal der letzte Orchestrator-Aufruf mit 504 nach rund 40 s (Vorschlag aus den gefundenen Teilen, „Planung unterbrochen“ markiert). Solche Fehler (5xx) werden jetzt im Zeitbudget wiederholt; ein solcher Lauf kann dadurch bis an das Zeitbudget heranreichen.
 - Hotelpreise gibt es in keiner Quelle; das Budget bleibt daher bei Reisen mit Unterkunft „noch nicht sicher“.

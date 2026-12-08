@@ -5,7 +5,8 @@ registry: flights, the place to stay, the ways, prices, times, the costs and
 the budget check of the route calculator. What is estimated, demo data,
 missing or was not reachable is listed. The model writes only the short
 summary, and that is replaced by the code's own sentence if it names a price
-or a time that is not in the data.
+or a time that is not in the data, or says the budget is kept or exceeded
+when the budget check does not.
 
 It is a proposal: nothing is booked, reserved or paid.
 """
@@ -98,7 +99,8 @@ def assemble(brief: dict, registry: Registry, choice, *, completed_by_code=(), i
         flags["missing"].append(interrupted)
 
     summary = (getattr(choice, "summary", None) or "").strip()
-    proposal["summary_source"] = "model" if summary and _numbers_verified(summary, proposal) else "code"
+    verified = summary and _numbers_verified(summary, proposal) and _budget_verified(summary, proposal)
+    proposal["summary_source"] = "model" if verified else "code"
     proposal["summary"] = summary if proposal["summary_source"] == "model" else _code_summary(proposal)
     return proposal
 
@@ -297,6 +299,31 @@ def _numbers_verified(summary: str, proposal: dict) -> bool:
     for hour, minute in _TIME.findall(summary):
         if (int(hour), int(minute)) not in times:
             return False
+    return True
+
+
+#: Sentence ends; "1.500 €" stays one sentence.
+_SENTENCE_END = re.compile(r"(?<=[.!?])\s+")
+_BUDGET_CLAIMS = {
+    "within": re.compile(r"eingehalten|einhalten|innerhalb|im rahmen|im budget|unter dem budget|reicht", re.IGNORECASE),
+    "over": re.compile(r"überschritten|überschreitet|übersteigt|über dem budget|zu teuer", re.IGNORECASE),
+}
+
+
+def _budget_verified(summary: str, proposal: dict) -> bool:
+    """False if a sentence about the budget says it is kept or exceeded, and the route calculator's check does not.
+
+    The budget the traveller named is a verified number, so `_numbers_verified`
+    lets "Das Budget von 1.500 € wird eingehalten" through even while prices are
+    missing. In doubt (e.g. "nicht eingehalten") the code's sentence is shown.
+    """
+    status = (proposal.get("budget") or {}).get("status")
+    for sentence in _SENTENCE_END.split(summary):
+        if "budget" not in sentence.lower():
+            continue
+        for claim, pattern in _BUDGET_CLAIMS.items():
+            if claim != status and pattern.search(sentence):
+                return False
     return True
 
 

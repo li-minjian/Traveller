@@ -31,7 +31,7 @@ from pydantic import BaseModel, Field
 from agentic import brief as briefs
 from agentic import proposal as proposals
 from agentic.limits import (
-    RATE_LIMIT_RETRIES, CountModelCalls, DeadlineMiddleware, Limits, RunBudget, describe_error, rate_limit_retry,
+    MODEL_RETRIES, RETRYABLE, CountModelCalls, DeadlineMiddleware, Limits, RunBudget, describe_error, model_retry,
     room_for_a_retry,
 )
 from agentic.registry import Registry
@@ -42,6 +42,7 @@ logger = logging.getLogger(__name__)
 
 HISTORY_LENGTH = 6
 WEEKDAYS = ("Montag", "Dienstag", "Mittwoch", "Donnerstag", "Freitag", "Samstag", "Sonntag")
+UNANSWERED = "Das Sprachmodell hat nicht geantwortet. Bitte versuch es gleich noch einmal."
 
 
 class AgentUnavailable(Exception):
@@ -89,7 +90,8 @@ Regeln:
 - Was nicht gefunden wurde oder nicht erreichbar war, nicht wiederholt versuchen; es kommt in open_points.
 - Buchen, reservieren und bezahlen gehören nicht dazu.
 - Ende: PlanChoice mit den ids deiner Auswahl und einer kurzen Zusammenfassung auf Deutsch.
-  Die Zusammenfassung beschreibt nur, was in der gewählten Auswahl (trip_id, way_ids, place_ids) steht."""
+  Die Zusammenfassung beschreibt nur, was in der gewählten Auswahl (trip_id, way_ids, place_ids) steht.
+  Ob das Budget eingehalten wird, sagt die Budgetprüfung von plan_door_to_door; fehlen Preise, ist es noch nicht sicher."""
 
 
 @dataclass
@@ -127,7 +129,7 @@ def run_turn(text: str, *, brief: dict, history: list[dict], make_model, box, li
             DeadlineMiddleware(budget),
             ModelCallLimitMiddleware(run_limit=limits.max_model_calls, exit_behavior="end"),
             ToolCallLimitMiddleware(run_limit=limits.max_tool_calls, exit_behavior="continue"),
-            rate_limit_retry(budget),
+            model_retry(budget),
         ],
         response_format=ToolStrategy(PlanChoice),
         name="orchestrator",
@@ -165,8 +167,8 @@ def read_message(model, brief: dict, history: list[dict], text: str, today: date
                  budget: RunBudget) -> briefs.BriefUpdate:
     """What the message says, as a BriefUpdate (one model call with the schema as its only tool).
 
-    Not an agent, so no middleware: a rate limit (429) is retried here, like
-    `rate_limit_retry` does for the agents.
+    Not an agent, so no middleware: a rate limit (429) or a failure on the
+    provider's side (5xx) is retried here, like `model_retry` does for the agents.
     """
     messages = [SystemMessage(READ_PROMPT.format(weekday=WEEKDAYS[today.weekday()], today=today.isoformat()))]
     for item in history[-HISTORY_LENGTH:]:
@@ -175,19 +177,21 @@ def read_message(model, brief: dict, history: list[dict], text: str, today: date
     messages.append(HumanMessage(f"Bisher bekannt:\n{known}\n\nNeue Nachricht:\n{text}"))
     reader = model.bind_tools([briefs.BriefUpdate], tool_choice="any") | PydanticToolsParser(
         tools=[briefs.BriefUpdate], first_tool_only=True)
-    for attempt in range(RATE_LIMIT_RETRIES + 1):
+    for attempt in range(MODEL_RETRIES + 1):
         try:
             return reader.invoke(messages) or briefs.BriefUpdate()
-        except ModelRateLimitError:
-            if attempt == RATE_LIMIT_RETRIES or not room_for_a_retry(budget):
-                logger.warning("Reading the message failed: rate limit")
-                raise AgentUnavailable("Das Sprachmodell nimmt gerade keine weiteren Anfragen an (Rate-Limit). "
-                                       "Bitte versuch es in einer Minute noch einmal.") from None
+        except RETRYABLE as error:
+            if attempt == MODEL_RETRIES or not room_for_a_retry(budget):
+                logger.warning("Reading the message failed: %s", describe_error(error))
+                if isinstance(error, ModelRateLimitError):
+                    raise AgentUnavailable("Das Sprachmodell nimmt gerade keine weiteren Anfragen an (Rate-Limit). "
+                                           "Bitte versuch es in einer Minute noch einmal.") from None
+                raise AgentUnavailable(UNANSWERED) from None
             budget.count("model_retries")
             time.sleep(budget.limits.retry_delay_seconds * 2 ** attempt)
         except Exception as error:  # noqa: BLE001 - any failure of the provider
             logger.warning("Reading the message failed: %s", describe_error(error))
-            raise AgentUnavailable("Das Sprachmodell hat nicht geantwortet. Bitte versuch es gleich noch einmal.") from None
+            raise AgentUnavailable(UNANSWERED) from None
 
 
 def _complete_trip(brief: dict, registry: Registry, toolkit: Toolkit, choice) -> list[str]:

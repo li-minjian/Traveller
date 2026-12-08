@@ -7,7 +7,7 @@ from django.test import SimpleTestCase
 
 from agentic.limits import Limits
 from agentic.orchestrator import AgentUnavailable, run_turn
-from agentic.testing import RATE_LIMITED, HOTEL, FakeMcp, call, calls, routed, scripted
+from agentic.testing import RATE_LIMITED, SERVER_ERROR, HOTEL, FakeMcp, call, calls, routed, scripted
 
 TODAY = datetime.date(2026, 12, 8)
 LIMITS = Limits(deadline_seconds=60, max_model_calls=10, max_tool_calls=16, specialist_model_calls=4,
@@ -108,6 +108,21 @@ class CompleteTripTests(SimpleTestCase):
     def test_a_sum_the_model_worked_out_itself_is_not_verified(self):
         # Outbound 240 € + return 260 €: no tool answered 500 €.
         outcome, _ = self.full_trip(summary="Die Flüge kosten für zwei 500,00 €.")
+        self.assertEqual(outcome.proposal["summary_source"], "code")
+
+    def test_a_summary_that_calls_an_unchecked_budget_kept_is_replaced(self):
+        # Live, Gemini wrote this while the hotel had no price (budget check: unknown).
+        outcome, _ = self.full_trip(summary="Flüge und Hotel stehen. Das Gesamtbudget von 1.500 € wird eingehalten, "
+                                            "wobei die Kosten für die Unterkunft noch offen sind.")
+        self.assertEqual(outcome.proposal["budget"]["status"], "unknown")
+        self.assertEqual(outcome.proposal["summary_source"], "code")
+
+    def test_a_summary_that_says_the_budget_is_not_certain_yet_stays(self):
+        outcome, _ = self.full_trip(summary="Das Budget von 1.500 € ist noch nicht sicher, der Hotelpreis fehlt.")
+        self.assertEqual(outcome.proposal["summary_source"], "model")
+
+    def test_budget_wording_in_doubt_gets_the_codes_sentence(self):
+        outcome, _ = self.full_trip(summary="Ob das Budget von 1.500 € reicht, ist noch offen: Der Hotelpreis fehlt.")
         self.assertEqual(outcome.proposal["summary_source"], "code")
 
 
@@ -330,6 +345,43 @@ class LimitTests(SimpleTestCase):
         # Reading the message and the orchestrator's first call were each refused once, then went through.
         self.assertEqual(outcome.run["stops"], [])
         self.assertEqual([section["kind"] for section in outcome.proposal["sections"]], ["outbound", "inbound"])
+
+    def test_a_model_call_that_failed_on_the_providers_side_is_repeated(self):
+        # Live, Gemini once answered the orchestrator's last call with 504 DEADLINE_EXCEEDED.
+        quick = dataclasses.replace(LIMITS, retry_delay_seconds=0)
+        outcome, box = turn(
+            "x", SERVER_ERROR, brief_update(**{**TRIP, "accommodation": None, "accommodation_wishes": None}),
+            *flight_specialist(),
+            call("plan_door_to_door", flight_id="F1"),
+            SERVER_ERROR, call("PlanChoice", summary="Flüge.", flight_id="F1", trip_id="R1"),
+            limits=quick,
+        )
+        self.assertEqual(outcome.run["model_retries"], 2)
+        self.assertEqual(box.names(), ["search_flights", "plan_door_to_door"])
+        self.assertEqual(outcome.run["stops"], [])
+
+    def test_what_was_found_is_shown_when_the_provider_keeps_failing(self):
+        quick = dataclasses.replace(LIMITS, retry_delay_seconds=0)
+        with self.assertLogs("agentic.orchestrator", "WARNING"):
+            outcome, _ = turn(
+                "x", brief_update(**{**TRIP, "accommodation": None, "accommodation_wishes": None}),
+                *flight_specialist(),
+                call("plan_door_to_door", flight_id="F1"),
+                SERVER_ERROR, SERVER_ERROR, SERVER_ERROR,
+                limits=quick,
+            )
+        self.assertEqual(outcome.run["model_retries"], 2)
+        self.assertIn("error:orchestrator", outcome.run["stops"])
+        self.assertIn("Planung unterbrochen: Das Sprachmodell hat nicht mehr geantwortet.",
+                      outcome.proposal["flags"]["missing"])
+        self.assertIn("outbound", [section["kind"] for section in outcome.proposal["sections"]])
+
+    def test_reading_the_message_gives_up_after_the_retries(self):
+        quick = dataclasses.replace(LIMITS, retry_delay_seconds=0)
+        with self.assertRaises(AgentUnavailable) as raised, self.assertLogs("agentic.orchestrator", "WARNING"):
+            turn("x", SERVER_ERROR, SERVER_ERROR, SERVER_ERROR, limits=quick)
+        self.assertIn("nicht geantwortet", str(raised.exception))
+        self.assertNotIn("Rate-Limit", str(raised.exception))
 
     def test_no_retry_when_the_time_budget_has_no_room_for_a_whole_call(self):
         tight = dataclasses.replace(LIMITS, retry_delay_seconds=0, deadline_seconds=10, model_timeout_seconds=30)

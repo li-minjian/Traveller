@@ -10,7 +10,7 @@ import threading
 from typing import Any
 
 from django.db import connection
-from langchain_core.exceptions import ModelRateLimitError
+from langchain_core.exceptions import ModelAPIError, ModelRateLimitError
 from langchain_core.language_models import BaseChatModel
 from langchain_core.language_models.fake_chat_models import GenericFakeChatModel
 from langchain_core.messages import AIMessage
@@ -31,13 +31,18 @@ class ScriptedModel(GenericFakeChatModel):
 
     def _generate(self, messages, stop=None, run_manager=None, **kwargs):
         result = super()._generate(messages, stop=stop, run_manager=run_manager, **kwargs)
-        if result.generations[0].message.content == RATE_LIMITED:
+        content = result.generations[0].message.content
+        if content == RATE_LIMITED:
             raise ModelRateLimitError("429 RESOURCE_EXHAUSTED (scripted)")
+        if content == SERVER_ERROR:
+            raise ModelAPIError("504 DEADLINE_EXCEEDED (scripted)")
         return result
 
 
 #: A script entry: this model call is refused with HTTP 429, as the provider does at its rate limit.
 RATE_LIMITED = "<rate limited>"
+#: A script entry: this model call fails on the provider's side, as Gemini's 504 DEADLINE_EXCEEDED does.
+SERVER_ERROR = "<server error>"
 
 
 class RoutedModel(BaseChatModel):
