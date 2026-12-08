@@ -253,8 +253,8 @@ cd domain-services/services/places-service && python3 -m unittest
 | Teil | Datei |
 | --- | --- |
 | Places Service | `domain-services/services/places-service/` |
-| Anbindung im Planner, `POST /place-search` | `journey-planner/planner/providers/place_search.py`, `views.py` |
-| Fußwege und „zu Fuß oder Nahverkehr“ | `journey-planner/planner/providers/local_routes.py` (`_short_way`) |
+| Anbindung im Planner, `POST /place-search` | `journey-planner/components/places/client.py`, `planner/views.py` |
+| Fußwege und „zu Fuß oder Nahverkehr“ | `journey-planner/planner/local_ways.py` (`_short_way`) |
 | Termine, Listen, Auswahl, Ändern, Unterkunftssuche | `backend/agent/day_plan.py` |
 | Wege am Tag | `backend/agent/day_ways.py` |
 | Einbindung in den Agenten | `backend/agent/main_agent.py` (Schritt 3) |

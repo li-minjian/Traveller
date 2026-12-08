@@ -151,7 +151,7 @@ class FailureTests(SimpleTestCase):
 
     def test_fallback_answers_with_sample_flights(self):
         fallback = FallbackFlightProvider(provider(Recorder(None, None)), DummyFlightProvider())
-        with self.assertLogs("planner.providers.flight_service", level="WARNING"):
+        with self.assertLogs("components.flights.service_client", level="WARNING"):
             journeys = fallback.search(validated())
         self.assertTrue(journeys)
         self.assertEqual({offer["provider"] for journey in journeys for offer in journey["offers"]}, {"dummy"})

@@ -201,7 +201,7 @@ class TransitousTests(SimpleTestCase):
         for value in ({"itineraries": []}, OSError("timeout"), {"itineraries": [{"broken": True}]}):
             with self.subTest(value=value):
                 router = TransitousRoutes("test-agent", opener=answers(value))
-                with self.assertLogs("planner.providers.local_routes", level="WARNING") if not isinstance(
+                with self.assertLogs("planner.local_ways", level="WARNING") if not isinstance(
                     value, dict
                 ) or value["itineraries"] else self.assertNoLogs("planner.providers.local_routes", level="WARNING"):
                     route = router.route(HOME, AIRPORT, arrive_by=DEADLINE)
@@ -301,7 +301,7 @@ class ShortWayTests(SimpleTestCase):
         self.assertIn("arriveBy=false", opener.calls[0]["url"])
 
     def test_without_an_answer_the_way_is_a_marked_estimate(self):
-        with self.assertLogs("planner.providers.local_routes", level="WARNING"):
+        with self.assertLogs("planner.local_ways", level="WARNING"):
             near, _ = self.route(OSError("timeout"))
         # About 500 m as the crow flies: a walk.
         self.assertEqual((near["mode"], near["is_estimate"], near["source"]), ("walk", True, "estimate"))
@@ -359,7 +359,7 @@ class WalkAmongTheWaysTests(SimpleTestCase):
         self.assertEqual([option["mode"] for option in options], ["transit", "taxi"])
 
     def test_without_an_answer_the_distance_decides(self):
-        with self.assertLogs("planner.providers.local_routes", level="WARNING"):
+        with self.assertLogs("planner.local_ways", level="WARNING"):
             options = self.options(OSError("timeout"))
         # About 560 m as the crow flies: an estimated walk, and no guessed bus.
         self.assertEqual([(option["mode"], option["is_estimate"]) for option in options],

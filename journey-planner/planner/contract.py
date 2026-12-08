@@ -111,3 +111,37 @@ class PlaceSearchRequestSerializer(serializers.Serializer):
         choices=("hotel", "hostel", "guest_house", "apartment"), required=False, allow_null=True
     )
     language = serializers.ChoiceField(choices=("de", "en"), default="de")
+
+
+# -- the components, each on its own (planner/component_views.py) ------------------
+
+
+class TimedRouteRequestSerializer(serializers.Serializer):
+    """A way between two points, tied to exactly one time (transit and taxi components)."""
+
+    origin = PointSerializer()
+    destination = PointSerializer()
+    arrive_by = serializers.DateTimeField(required=False, allow_null=True)
+    depart_after = serializers.DateTimeField(required=False, allow_null=True)
+
+    def validate(self, attrs):
+        return LocalRouteRequestSerializer.validate(self, attrs)
+
+
+class ComponentPlaceRequestSerializer(PlaceSearchRequestSerializer):
+    """The full interface of the Places Service: also paging, exclusions and stars."""
+
+    offset = serializers.IntegerField(min_value=0, max_value=200, default=0)
+    exclude_ids = serializers.ListField(
+        child=serializers.CharField(max_length=60), required=False, default=list, max_length=100
+    )
+    min_stars = serializers.FloatField(min_value=1, max_value=5, required=False, allow_null=True)
+
+
+class FlightComponentRequestSerializer(serializers.Serializer):
+    """Single flights of one direction, before the route calculator combines and ranks them."""
+
+    origin = serializers.CharField(max_length=100)
+    destination = serializers.CharField(max_length=100)
+    departure = DepartureSerializer()
+    travelers = serializers.IntegerField(min_value=1, max_value=9, default=1)

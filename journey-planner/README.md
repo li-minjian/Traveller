@@ -59,6 +59,10 @@ Die Tests brauchen kein Netz und keine Zugangsdaten. Sind `jsonschema` und `pyya
 - **Budget und Umstiege** darf der Provider an den Service weitergeben, wenn DS1 das vorsieht, um weniger Daten zu holen. Verlassen darf er sich darauf nicht, und der Grund für „keine Treffer“ wird dann ungenauer. Bei Hin- und Rückflug gilt `max_price` für beide Flüge zusammen und nicht für den einzelnen Flug.
 - **Weitere Verkehrsmittel:** Ein Provider mit anderem `mode` wird erst gefragt, wenn der Auftrag dieses Verkehrsmittel nennt. Dafür müssen `SUPPORTED_MODES` in `planner/contract.py`, `SEARCH_CONTRACT.md` und der Agent (`modes` in `backend/agent/main_agent.py`) erweitert werden. Das ist dann mehr als ein neuer Provider.
 
+## Komponenten und Routenrechner
+
+Geocoding, Fahrplan, Taxi-Schätzung, Orte und Flüge sind eigene Komponenten in `components/`, ohne Django aufrufbar und testbar (`python3 -m unittest discover -s components -t .`) und einzeln über `/components/*` erreichbar. Der Routenrechner in `planner/` kombiniert sie über die Schnittstellen in `planner/ports.py`. Was wo liegt, die Aufrufwege und die Entscheidungen: [docs/PLANNER_COMPONENTS.md](../docs/PLANNER_COMPONENTS.md).
+
 ## Adressen und Wege vor Ort (Versuch)
 
 Auf dem Testbranch hat der Planner drei weitere interne Endpunkte: `POST /geocode` (Adresse zu Koordinaten, über Photon), `POST /local-route` (Weg zum oder vom Flughafen und Wege zwischen zwei Orten eines Tages, über Transitous oder als Schätzung; mit `mode: "auto"` entscheidet er zwischen zu Fuß und Nahverkehr) und `POST /place-search` (Sehenswürdigkeiten, Restaurants und Unterkünfte aus dem Places Service, siehe [docs/DAY_PLAN.md](../docs/DAY_PLAN.md)). Dazu fragt er Flüge über `FLIGHT_PROVIDER` beim Flight Service ab. Beschreibung, Beispiele und Einstellungen stehen in [docs/DOOR_TO_DOOR.md](../docs/DOOR_TO_DOOR.md).

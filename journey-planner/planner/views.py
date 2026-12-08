@@ -18,9 +18,18 @@ from planner.providers import (
     get_places,
     get_providers,
 )
-from planner.providers.hubs import TERMINALS
-from planner.providers.local_routes import default_option
+from components.cities import terminal
+from components.geo import Point
+from components.geocoding import GeocodeQuery
+from components.places import PlaceQuery
+from planner.local_ways import default_option
 from planner.service import plan
+
+# The endpoints below are the planner's interface since the first prototype
+# (docs/SEARCH_CONTRACT.md, docs/DOOR_TO_DOOR.md). They are adapters now: each
+# answers from a component (components/) or from the route calculator
+# (planner/service.py, planner/local_ways.py) in its old shape. Each component
+# can also be called on its own under /components/… (planner/component_views.py).
 
 
 def health(request):
@@ -63,9 +72,10 @@ class GeocodeView(APIView):
         serializer.is_valid(raise_exception=True)
         data = serializer.validated_data
         try:
-            results = get_geocoder().geocode(data["query"], data.get("near") or None)
+            found = get_geocoder().search(GeocodeQuery(data["query"], data.get("near") or None))
         except ProviderError:
             return Response({"status": "error", "results": [], "error": _UNAVAILABLE})
+        results = [result.to_dict() for result in found]
         status = "ok" if results else "no_results"
         return Response({"status": status, "results": results, "error": None})
 
@@ -77,12 +87,13 @@ class PlaceSearchView(APIView):
         serializer = PlaceSearchRequestSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         data = serializer.validated_data
+        query = PlaceQuery(
+            kind=data["kind"], center=Point.of(data["center"]), limit=data["limit"],
+            radius_km=data.get("radius_km"), cuisine=data.get("cuisine") or None,
+            category=data.get("category") or None, language=data["language"],
+        )
         try:
-            places = get_places().search(
-                data["kind"], dict(data["center"]), limit=data["limit"],
-                radius_km=data.get("radius_km"), cuisine=data.get("cuisine") or None,
-                category=data.get("category") or None, language=data["language"],
-            )
+            places = get_places().find(query).places
         except ProviderError:
             return Response({"status": "error", "places": [], "error": _UNAVAILABLE})
         status = "ok" if places else "no_results"
@@ -126,7 +137,7 @@ class LocalRouteView(APIView):
 def _terminal(point) -> dict:
     """An airport is routed to its terminal, if that is known; the name stays."""
     point = dict(point)
-    known = TERMINALS.get((point.get("code") or "").upper())
+    known = terminal(point.get("code"))
     if known:
         point["latitude"], point["longitude"] = known
     return point

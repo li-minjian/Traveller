@@ -157,12 +157,12 @@ Die offene Frage steht im Prompt als `Asked field`. So wird eine kurze Antwort w
 | --- | --- | --- |
 | Am Flughafen sein | 120 Minuten vor Abflug | `AIRPORT_BUFFER_MINUTES` in `planning/itinerary.py` |
 | Flughafen verlassen | frühestens 30 Minuten nach der Landung | `ARRIVAL_BUFFER_MINUTES` |
-| Nur Nahverkehr | Für die Wege vor Ort fragt der Planner nur Tram, U-Bahn, S-Bahn, Bus, Regionalzug und Fähre ab. Fernbusse und Fernzüge brauchen ein eigenes Ticket und haben hier keine Preise. | `LOCAL_MODES` in `providers/local_routes.py` |
-| Welcher Weg vorn steht | Es zählt die Zeit vom Losgehen bis zum Termin am Flughafen (oder von der Landung bis zur Ankunft). Ein Umstieg zählt wie 10 Minuten, Fußweg zählt doppelt. Die späteste Abfahrt allein ist kein Ziel. | `_ranked` in `providers/local_routes.py` |
+| Nur Nahverkehr | Für die Wege vor Ort fragt der Planner nur Tram, U-Bahn, S-Bahn, Bus, Regionalzug und Fähre ab. Fernbusse und Fernzüge brauchen ein eigenes Ticket und haben hier keine Preise. | `LOCAL_MODES` in `components/transit/transitous.py` |
+| Welcher Weg vorn steht | Es zählt die Zeit vom Losgehen bis zum Termin am Flughafen (oder von der Landung bis zur Ankunft). Ein Umstieg zählt wie 10 Minuten, Fußweg zählt doppelt. Die späteste Abfahrt allein ist kein Ziel. | `_ranked` in `planner/local_ways.py` |
 | Taxi steht immer dabei | Der Planner liefert zu jedem Weg auch eine Taxi-Schätzung. Eingeplant wird trotzdem Bahn und Bus, bis der User etwas anderes sagt. | `options()` |
 | Ehrliche Empfehlung | Liegt die Fahrt vor 5 Uhr, hat sie 3 oder mehr Umstiege, 25 Minuten Fußweg oder dauert sie 90 Minuten, sagt der Agent, dass er ein Taxi nehmen würde, und nennt den Grund. | `taxi_advice` in `agent/texts.py` |
 | Taxi-Infos | Wählt der User ein Taxi, nennt der Agent, wie man eines bekommt. Die Angaben sind von Hand geprüft und kommen nicht vom LLM. Bisher gibt es nur Berlin; sonst kommt ein allgemeiner Hinweis. Gebucht wird hier nichts. | `agent/local_info.py` |
-| Flughafen heißt Terminal | Für vier Flughäfen (BER, MUC, FRA, LIS) führt der Weg zum Bahnhof am Terminal statt zur Mitte des Flugfelds. | `TERMINALS` in `providers/hubs.py` |
+| Flughafen heißt Terminal | Für vier Flughäfen (BER, MUC, FRA, LIS) führt der Weg zum Bahnhof am Terminal statt zur Mitte des Flugfelds. | `TERMINALS` in `components/cities/airports.py` |
 | Adresse zu weit weg | Liegt die gefundene Adresse mehr als 150 km vom Flughafen entfernt, wird sie nicht übernommen und der Agent fragt noch einmal. Das fängt falsche Treffer der Adresssuche ab. | `MAX_KM_TO_AIRPORT` in `agent/door_to_door.py` |
 | Anderer Flug | Die Wege zum und vom Flughafen werden `stale` und im selben Schritt neu geplant. Die Adressen bleiben. | `Itinerary.choose_main` |
 | Neue Suche | Ändert der User Datum, Personen, Budget oder Umstiege, sucht der Agent neu. Die alte Wahl gilt nicht mehr, die Adressen bleiben. | `Itinerary.clear_routes` |
@@ -320,9 +320,9 @@ Der Durchstich `ci/stack-smoke.py` führt den ganzen Ablauf im Offline-Stack dur
 | Muster des Offline-Ersatzes | `backend/llm/offline.py` |
 | Aufrufe des Planners | `backend/agent/planner_client.py` (`geocode`, `local_routes`) |
 | Beispielgespräch | `backend/planning/management/commands/demo_outbound.py` |
-| Adresssuche | `journey-planner/planner/providers/geocoding.py` |
-| Wege vor Ort | `journey-planner/planner/providers/local_routes.py` |
-| Flüge aus dem Flight Service | `journey-planner/planner/providers/flight_service.py`, `hubs.py` |
+| Adresssuche | `journey-planner/components/geocoding/` |
+| Wege vor Ort | `journey-planner/planner/local_ways.py` (Routenrechner), `components/transit/` (Fahrplan), `components/taxi/` (Schätzung) |
+| Flüge aus dem Flight Service | `journey-planner/components/flights/service_client.py`, `components/cities/airports.py` |
 | Endpunkte des Planners | `journey-planner/planner/views.py`, `contract.py`, `config/urls.py` |
 | Tage, Abschnitte und Kosten aus der gespeicherten Reise | `frontend/src/features/chat/route.ts` (`routeFromItinerary`) |
 | Tagesleiste und Zeitstrahl, Karte, Kosten | `frontend/src/features/chat/RoutePanel.tsx`, `RouteMap.tsx`, `CostPanel.tsx` |
@@ -343,10 +343,10 @@ Für die späteren sauberen Branches. Die Tickets sind auf Grundlage dieses Vers
 
 | Ticket | Was davon hier steckt |
 | --- | --- |
-| DS13-1 #111 Geocoding | `providers/geocoding.py`, `POST /geocode` – im Versuch im Planner statt als eigener Service, und mit Photon statt Google |
-| DS13-2 #112 Routen | Schätzung in `providers/local_routes.py` (`EstimateRoutes`) |
+| DS13-1 #111 Geocoding | `components/geocoding/`, `POST /geocode` – im Versuch im Planner statt als eigener Service, und mit Photon statt Google |
+| DS13-2 #112 Routen | Schätzung in `planner/local_ways.py` (`LocalRouter`), Taxi in `components/taxi/` |
 | DS10-1 #113, DS10-2 #114 Wege vor Ort | `TransitousRoutes`, `POST /local-route` – ebenfalls im Planner statt als eigener Service |
-| JP04-1 #115 Provider für den DS1-Vertrag | `providers/flight_service.py`, `FLIGHT_PROVIDER`, Flughäfen mit Koordinaten in den Legs |
+| JP04-1 #115 Provider für den DS1-Vertrag | `components/flights/service_client.py`, `FLIGHT_PROVIDER`, Flughäfen mit Koordinaten in den Legs |
 | JP06-1 #117 Hinreise von der Startadresse bis zur Unterkunft | Planung der Wege um den Flug: Puffer, `arrive_by`, `depart_after` (im Versuch im Backend, `agent/door_to_door.py`) |
 | JP06-2 #118 Rückreise und Summen über die ganze Reise | `return_access` und `return_egress`, Summe über beide Flüge und alle Wege mit Preis |
 | AG09-1 #119, AG09-2 #120 Startadresse und Unterkunft | neue Felder im Prompt, Lesen aus dem Chat, Fragen des Agenten – als eigene Tabellen statt im Reise-State |

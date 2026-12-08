@@ -87,7 +87,7 @@ class PlacesServiceTests(SimpleTestCase):
         for status, body in ((None, None), (500, None), (200, []), (200, {"status": "success"}),
                              (200, {"status": "unavailable", "places": []}), (400, {"status": "invalid_request"})):
             with self.subTest(status=status, body=body), self.assertRaises(ProviderError):
-                with self.assertLogs("planner.providers.place_search", level="WARNING") if not (
+                with self.assertLogs("components.places.client", level="WARNING") if not (
                     isinstance(body, dict) and body.get("status") == "unavailable"
                 ) else self.assertNoLogs("planner.providers.place_search", level="WARNING"):
                     PlacesServiceClient("http://places:8000", opener=service(status, body)).search("sights", LISBON)
@@ -136,7 +136,7 @@ class EndpointTests(SimpleTestCase):
 
     def test_a_failing_source_is_reported_not_raised(self):
         with override_settings(PLACES_PROVIDER="places-service", PLACES_SERVICE_URL="http://127.0.0.1:9"), \
-                self.assertLogs("planner.providers.place_search", level="WARNING"):
+                self.assertLogs("components.places.client", level="WARNING"):
             body = self.post(kind="sights").json()
         self.assertEqual((body["status"], body["places"]), ("error", []))
         self.assertEqual(body["error"]["code"], "provider_unavailable")
