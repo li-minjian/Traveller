@@ -11,20 +11,45 @@
 
 @theme {
   --font-sans: 'Plus Jakarta Sans Variable', 'Segoe UI', sans-serif;
+  /* Penpot reference: Inter for the itinerary UI, Lora for stop titles. */
+  --font-ui: 'Inter Variable', 'Inter', 'Segoe UI', sans-serif;
+  --font-serif: 'Lora Variable', 'Lora', Georgia, serif;
   --font-display: 'EB Garamond Variable', Georgia, serif;
+  --font-mono: 'JetBrains Mono Variable', ui-monospace, SFMono-Regular, Menlo,
+    monospace;
 
-  --color-ink: #071e24;
-  --color-teal: #245865;
-  --color-muted: #546265;
-  --color-canvas: #faf9f9;
+  /* Palette sampled from the "Trip Planning" Figma frame. */
+  --color-ink: #00151a;
+  --color-teal: #087e78;
+  --color-muted: #6f807b;
+  --color-canvas: #f7f8f6;
   --color-surface: #ffffff;
-  --color-mist: #f1f1ef;
-  --color-line: #dedfdb;
-  --color-tint: #edf5f5;
-  --color-forest: #0d3b2c;
-  --color-forest-deep: #071e24;
-  --color-forest-soft: #f2f8f3;
-  --color-forest-line: #b9cbbf;
+  --color-paper: #fbfdfe;
+  --color-mist: #f0f4f2;
+  --color-line: #e4ece8;
+  --color-tint: #eff8f5;
+  --color-mint: #ddf4ef;
+  --color-map: #e4ece8;
+  --color-forest: #087e78;
+  --color-forest-deep: #00151a;
+  --color-forest-soft: #eff8f5;
+  --color-forest-line: #cfe3dd;
+}
+
+/* Match keyboard focus rings in the workspace to the teal accent. */
+.chat-workspace :focus-visible {
+  outline: 2px solid var(--color-teal);
+  outline-offset: 3px;
+}
+
+/* The Penpot timeline uses the light mint accent for its hover/focus highlight. */
+.chat-workspace .timeline-day:focus-visible {
+  outline-color: #b2ebdf;
+  outline-offset: 2px;
+}
+
+.chat-workspace .timeline-day[aria-selected='true']:focus-visible {
+  outline: none;
 }
 
 /*
@@ -35,12 +60,12 @@
 .leaflet-container {
   width: 100%;
   height: 100%;
-  background: #eef0e8;
+  background: var(--color-map);
   font-family: var(--font-sans);
 }
 
 .leaflet-container:focus-visible {
-  outline: 2px solid #347c89;
+  outline: 2px solid var(--color-teal);
   outline-offset: -2px;
 }
 
@@ -53,7 +78,7 @@
   overflow: hidden;
   border: 0 !important;
   border-radius: 8px !important;
-  box-shadow: 0 1px 5px rgb(0 0 0 / 0.18) !important;
+  box-shadow: 0 1px 5px rgb(0 21 26 / 0.16) !important;
 }
 
 .leaflet-control-zoom a {
@@ -66,7 +91,7 @@
 }
 
 .leaflet-control-zoom a:hover {
-  background: var(--color-forest-soft) !important;
+  background: var(--color-tint) !important;
 }
 
 .leaflet-control-attribution {
@@ -78,7 +103,7 @@
 }
 
 .leaflet-control-attribution a {
-  color: var(--color-forest);
+  color: var(--color-teal);
 }
 
 .leaflet-tooltip.map-tooltip {
@@ -87,9 +112,9 @@
   border-radius: 6px;
   background: #fff;
   color: var(--color-forest-deep);
-  box-shadow: 0 2px 8px rgb(0 0 0 / 0.14);
+  box-shadow: 0 2px 8px rgb(0 21 26 / 0.14);
   font-family: var(--font-sans);
-  font-size: 0.72rem;
+  font-size: 0.7rem;
   font-weight: 650;
   white-space: nowrap;
 }
@@ -100,5 +125,6 @@
 
 /* Soften the key-free OSM tiles toward the pale reference map. */
 .map-soft-tiles .leaflet-tile-pane {
-  filter: sepia(0.1) saturate(0.62) contrast(0.94) brightness(1.06);
+  filter: grayscale(0.3) sepia(0.12) saturate(0.52) contrast(0.9)
+    brightness(1.08);
 }

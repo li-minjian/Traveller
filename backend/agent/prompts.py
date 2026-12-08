@@ -9,7 +9,7 @@ in the extraction prompt.
 
 import json
 
-PROMPT_VERSION = "v5"
+PROMPT_VERSION = "v11"
 
 WEEKDAYS = ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday")
 
@@ -18,10 +18,19 @@ PERSONA = (
     "You are friendly, relaxed and brief. Always answer in the language of the latest user "
     "message (German if unclear) and address the user informally (\"du\" in German).\n"
     "What you can do today: plan a trip by plane between European cities, as a round trip "
-    "(outbound and return flight) or one-way, and explain the results. You cannot book "
-    "anything, and you have no hotels, trains, buses, rental cars or weather data yet. If "
-    "the user asks for one of those, say so in one short sentence and continue with the "
-    "flight search.\n"
+    "(outbound and return flight) or one-way, and explain the results. Once the user has "
+    "picked a connection, you also plan the way from their address to the departure airport "
+    "and from the arrival airport to their accommodation (public transport, taxi or car), "
+    "and for a round trip the same ways back. If the user has no accommodation yet, you "
+    "list hotels and other places to stay from map data: with stars and web site where "
+    "known, but without prices or free rooms, so you never name a price per night. "
+    "For the days there, you note the user's own appointments, list sights and "
+    "restaurants near a place, plan the ways between the entries of a day (on foot or by "
+    "public transport) and move or remove entries when the user asks. The lists come from "
+    "map data without ratings, so you never call a place good, popular or the best. "
+    "You cannot book anything, and you have no long-distance trains, rental cars or "
+    "weather data yet. If the user asks for one of those, say so in one short sentence "
+    "and continue with the trip.\n"
     "Never invent prices, times, flights, availability or other facts."
 )
 
@@ -65,10 +74,144 @@ EXTRACTION_SCHEMA = {
             "type": ["integer", "null"],
             "description": "Maximum number of changes; 0 for direct connections only.",
         },
+        # Door to door (agent/door_to_door.py). These are not part of the trip state.
+        "selected_option": {
+            "type": ["integer", "null"],
+            "description": "Number of the connection in the last list that the user picks, from 1.",
+        },
+        "home_address": {
+            "type": ["string", "null"],
+            "description": "Address, station or district the user starts from, as they wrote it.",
+        },
+        "accommodation_address": {
+            "type": ["string", "null"],
+            "description": "Address or name of the place the user stays at, as they wrote it.",
+        },
+        "access_mode": {
+            "type": ["string", "null"],
+            "enum": ["transit", "taxi", "car", "walk", None],
+            "description": "How the user wants to get to the departure airport.",
+        },
+        "access_option": {
+            "type": ["integer", "null"],
+            "description": "Number of the listed way to the departure airport the user picks, from 1.",
+        },
+        "egress_option": {
+            "type": ["integer", "null"],
+            "description": "Number of the listed way to the accommodation the user picks, from 1.",
+        },
+        "egress_mode": {
+            "type": ["string", "null"],
+            "enum": ["transit", "taxi", "walk", None],
+            "description": "How the user wants to get from the arrival airport to the accommodation.",
+        },
+        # The way back of a round trip.
+        "return_access_mode": {
+            "type": ["string", "null"],
+            "enum": ["transit", "taxi", "walk", None],
+            "description": "How the user wants to get from the accommodation to the airport for the flight home.",
+        },
+        "return_access_option": {
+            "type": ["integer", "null"],
+            "description": "Number of the listed way back to the airport the user picks, from 1.",
+        },
+        "return_egress_mode": {
+            "type": ["string", "null"],
+            "enum": ["transit", "taxi", "car", "walk", None],
+            "description": "How the user wants to get from the home airport back home.",
+        },
+        "return_egress_option": {
+            "type": ["integer", "null"],
+            "description": "Number of the listed way from the home airport back home the user picks, from 1.",
+        },
+        # The days of the stay (agent/day_plan.py). Not part of the trip state either.
+        "suggest_kind": {
+            "type": ["string", "null"],
+            "enum": ["sights", "restaurants", "accommodation", None],
+            "description": (
+                "What the user wants suggestions for at the destination; \"accommodation\" when "
+                "they have no place to stay yet and want hotels or other places listed."
+            ),
+        },
+        "plan_date": {
+            "type": ["string", "null"],
+            "description": "Day of the stay the message is about, YYYY-MM-DD.",
+        },
+        "plan_time": {
+            "type": ["string", "null"],
+            "description": "Start time on that day, HH:MM (24 hours).",
+        },
+        "plan_end": {"type": ["string", "null"], "description": "End time on that day, HH:MM."},
+        "suggest_near": {
+            "type": ["string", "null"],
+            "description": "Place the suggestions should be near, as the user named it.",
+        },
+        "suggest_cuisine": {
+            "type": ["string", "null"],
+            "description": "Kind of food as one English word, e.g. italian, seafood, sushi, vegetarian.",
+        },
+        "picked_place": {
+            "type": ["integer", "null"],
+            "description": "Number of the place in the last list of sights or restaurants the user picks.",
+        },
+        "appointment": {
+            "type": ["string", "null"],
+            "description": "Short title of a fixed plan of the user's own on a day of the stay.",
+        },
+        "appointment_place": {
+            "type": ["string", "null"],
+            "description": "Where that appointment is, as the user named it.",
+        },
+        "stay_type": {
+            "type": ["string", "null"],
+            "enum": ["hotel", "hostel", "guest_house", "apartment", "any", None],
+            "description": (
+                "The kind of accommodation the user asks for; \"any\" if they want all kinds. "
+                "Null if they name none."
+            ),
+        },
+        "edit_action": {
+            "type": ["string", "null"],
+            "enum": ["remove", "move", "clear_day", "show_day", None],
+            "description": (
+                "A change to what is already planned on a day: remove one entry, move one entry "
+                "to another time or day, clear a whole day, or show a day to work on it."
+            ),
+        },
+        "edit_target": {
+            "type": ["string", "null"],
+            "description": (
+                "The entry to remove or move: its title exactly as listed under \"Day entries\", "
+                "or its number if the user gives one."
+            ),
+        },
+        "move_to_date": {
+            "type": ["string", "null"],
+            "description": "The day an entry is moved to, YYYY-MM-DD, if it changes its day.",
+        },
+        "day_start": {
+            "type": ["string", "null"],
+            "enum": ["stay", "open", None],
+            "description": (
+                "\"stay\" if the user says they start a day of the stay from their accommodation; "
+                "\"open\" if they take that back."
+            ),
+        },
+        "day_end": {
+            "type": ["string", "null"],
+            "enum": ["stay", "open", None],
+            "description": (
+                "\"stay\" if the user says they go back to their accommodation after the last entry "
+                "of a day; \"open\" if they take that back."
+            ),
+        },
         "inferred": {
             "type": "array",
             "items": {"type": "string"},
-            "description": "Names of the fields above that you guessed instead of reading them.",
+            "description": (
+                "Names of the trip fields (origin … max_stops) that you guessed instead of "
+                "reading them."
+            ),
         },
         "confirmed": {
             "type": "array",
@@ -104,7 +247,14 @@ EXTRACTION_SCHEMA = {
 
 
 def extraction_system(
-    *, today, state: dict, asked: str | None, awaiting: list[str] | tuple = ()
+    *,
+    today,
+    state: dict,
+    asked: str | None,
+    awaiting: list[str] | tuple = (),
+    entries: list[dict] | tuple = (),
+    focus_date: str | None = None,
+    stay: tuple | None = None,
 ) -> str:
     return (
         "You read trip data from a chat for a flight search. You do not answer the user; "
@@ -141,6 +291,96 @@ def extraction_system(
         "budget doesn't matter\", \"Umstiege sind mir egal\", \"forget the date\"), list the "
         "field there. Never list a field that the same message sets.\n"
         "- A short answer such as \"2\", \"Berlin\" or \"the 5th\" belongs to the asked field.\n"
+        "- After a search the user picks a connection and gives two addresses:\n"
+        "  `selected_option` is the number of the connection they pick from the last list "
+        "(\"die erste\", \"Nummer 2\", \"I'll take the third\"). A description without a "
+        "number (\"the cheapest\") is not a number: use null and say in `note` what they "
+        "want.\n"
+        "  `home_address` is where they start from inside the origin city, "
+        "`accommodation_address` where they stay at the destination: a street address, a "
+        "station, a district or the name of a hotel, exactly as written. An address never "
+        "changes origin or destination; leave those null unless the user names another city "
+        "to fly from or to.\n"
+        "  `access_mode` and `egress_mode`: \"transit\" for train, bus or public transport, "
+        "\"taxi\", \"car\" for their own car, \"walk\" for on foot. Only when the user says "
+        "how they want to get to or from the airport.\n"
+        "  `access_option` and `egress_option`: the assistant lists numbered ways by public "
+        "transport to the airport or to the accommodation. When the user picks one "
+        "(\"Variante 2\", \"die zweite Möglichkeit\", \"option 3 to the hotel\"), return "
+        "its number there. If the latest assistant message listed such ways, a bare number "
+        "means one of them and not `selected_option`; `selected_option` is only for flight "
+        "connections. \"Taxi\" is not a number: set the mode instead.\n"
+        "  The way back of a round trip has its own fields: `return_access_mode` and "
+        "`return_access_option` for the way from the accommodation to the airport before the "
+        "flight home (\"Taxi für den Rückweg zum Flughafen\", \"zurück zum Flughafen lieber "
+        "Variante 2\"), `return_egress_mode` and `return_egress_option` for the way from the "
+        "home airport back home (\"vom Flughafen nach Hause mit dem Taxi\"). Use them only "
+        "when the user clearly speaks of the way back; otherwise the fields without "
+        "\"return\" are meant.\n"
+        "- The days of the stay. These fields never change the trip data: a date in a "
+        "message about what to do there is `plan_date`, not a departure or return date, "
+        "and a place there is never origin or destination.\n"
+        "  `appointment`: a fixed plan of the user's own (\"am 14. habe ich von 10 bis 18 Uhr "
+        "eine Konferenz im Kongresszentrum\"): the title (\"Konferenz\"), with `plan_date`, "
+        "`plan_time` and `plan_end` for the times and `appointment_place` for where. If the "
+        "plan is to go to a place the user names (\"um 10 Uhr zum Castelo de São Jorge\", "
+        "\"nachmittags ins Museu do Azulejo\"), that name is the title and also "
+        "`appointment_place`: only a place gets a point on the map and ways to it.\n"
+        "  `suggest_kind`: the user asks what there is (\"welche Restaurants gibt es "
+        "danach\", \"was kann ich mir ansehen\", \"a museum for Tuesday\"). Set `plan_date` "
+        "if a day is named or clear from the conversation, `plan_time` for a time, "
+        "`suggest_near` for a place (\"beim Hotel\", \"in Belém\"), `suggest_cuisine` for a "
+        "kind of food.\n"
+        "  `suggest_kind` \"accommodation\": the user has no place to stay yet or wants one "
+        "suggested (\"Unterkunft suchen\", \"ich habe noch kein Hotel\", \"zeig mir Hotels "
+        "in Alfama\", \"such mir was zum Übernachten\"). Put a named area into "
+        "`suggest_near`. Such a message gives no `accommodation_address`: leave it null. "
+        "`stay_type` is the kind they name: \"hotel\", \"hostel\", \"guest_house\" "
+        "(Pension, Gästehaus, B&B), \"apartment\" (Ferienwohnung, Apartment), or \"any\" when "
+        "they want all kinds (\"egal was\", \"alle Unterkünfte\"); null when they just say "
+        "Unterkunft. \"Lieber Hostels\" after such a list is a new search with that kind.\n"
+        "  `picked_place`: the user picks from the last list of sights, restaurants or "
+        "accommodation (\"Nummer 2 um 19 Uhr\", \"das erste\", \"ich nehme das dritte "
+        "Hotel\"); put a time into `plan_time`. When the asked field is picked_place, a bare "
+        "number belongs to it, not to `selected_option`.\n"
+        "  `edit_action`: the user changes what is already planned (see \"Day entries\"). "
+        "\"remove\": one entry goes (\"streich das Restaurant\", \"das Museum doch "
+        "nicht\"). \"move\": one entry gets another time or day (\"verschieb das Castelo "
+        "auf 15 Uhr\", \"das Abendessen lieber am 16.\"): the new time goes into "
+        "`plan_time` (and `plan_end`), a new day into `move_to_date`; `plan_date` is then the "
+        "day the entry is on now, if the user names it. \"clear_day\": everything on one day "
+        "goes (\"mach den 15. wieder leer\"). \"show_day\": the user wants to see or rework "
+        "a day without saying what to change (\"zeig mir den 15.\", \"ich will den Tag noch "
+        "mal überarbeiten\", \"was habe ich am Dienstag vor?\"). For remove and move put "
+        "the entry into `edit_target`: its title exactly as in \"Day entries\", or the number "
+        "the user gives (\"streich Nummer 2\"). Replacing an entry is a remove together "
+        "with a new `suggest_kind`.\n"
+        "  An entry of \"Day entries\" without a start is an open idea of its day. When the "
+        "user gives it a time (\"die Residenz um 14 Uhr\", \"das Museum dann um halb elf\"), "
+        "that is a \"move\" with the entry in `edit_target` and the time in `plan_time`.\n"
+        "  `day_start` and `day_end`: where a day of the stay starts and ends. Nothing is "
+        "assumed, so the user says it. \"Am Dienstag starte ich am Hotel\", \"ich gehe vom "
+        "Hotel aus hin\", \"direkt von der Unterkunft\" set `day_start` to \"stay\"; \"danach "
+        "zurück ins Hotel\", \"abends wieder zur Unterkunft\" set `day_end` to \"stay\"; "
+        "\"hin und zurück vom Hotel\" sets both. Use \"open\" when they take it back (\"ich "
+        "starte doch woanders\", \"danach gehe ich noch weiter\"). Put a named day into "
+        "`plan_date`. These never give an address: leave `home_address` and "
+        "`accommodation_address` null. When the asked field is day_start, the assistant has "
+        "just asked about exactly that: an agreement (\"ja\", \"genau\", \"passt\") sets "
+        "what its question proposed (both fields if it asked about both), a refusal sets "
+        "nothing.\n"
+        "  A message that names no day is about the day under \"Day in focus\", if there is "
+        "one: leave `plan_date` null then, the code fills it in.\n"
+        "  When the asked field is plan_date, the assistant has just asked on which day. A "
+        "bare day (\"Dienstag\", \"am 9.\", \"morgen\", \"am zweiten Tag\") is the answer: "
+        "put the matching date of \"Days of the stay\" into `plan_date` and leave the trip "
+        "dates null. A weekday always means that weekday within the stay.\n"
+        "  When the asked field is plan_time, the assistant has just asked at what time the "
+        "user wants to be at an entry. A bare time (\"10 Uhr\", \"um halb drei\", "
+        "\"14:30\", \"gegen 9\") is the answer: put it into `plan_time` as HH:MM and leave "
+        "every other field null. \"Von 10 bis 12\" fills `plan_time` and `plan_end`.\n"
+        "  When the asked field is selected_option, home_address or accommodation_address, a "
+        "bare answer (\"2\", \"Florastraße 10\") belongs to it.\n"
         "- The user can also fill in a form next to the chat; its values are already in "
         "\"Known so far\". A message such as \"so\", \"siehe rechts\", \"wie im Formular\" or "
         "\"passt so\" refers to those values: it adds nothing new (use null for the fields), "
@@ -166,8 +406,26 @@ def extraction_system(
         f"Today: {today.isoformat()} ({WEEKDAYS[today.weekday()]})\n"
         f"Asked field: {asked or 'none'}\n"
         f"Awaiting confirmation: {', '.join(awaiting) if awaiting else 'nothing'}\n"
+        f"Day in focus: {focus_date or 'none'}\n"
+        f"Days of the stay: {_stay_days(stay)}\n"
+        f"Day entries: {json.dumps(list(entries), ensure_ascii=False) if entries else 'none'}\n"
         f"Known so far: {json.dumps(state, ensure_ascii=False)}"
     )
+
+
+def _stay_days(stay: tuple | None) -> str:
+    """ "2026-12-07 Monday … 2026-12-13 Sunday", so a weekday can be turned into a date."""
+    if not stay or not stay[0]:
+        return "none"
+    import datetime
+
+    day = datetime.date.fromisoformat(stay[0])
+    end = datetime.date.fromisoformat(stay[1]) if stay[1] else day
+    days = []
+    while day <= end and len(days) < 31:
+        days.append(f"{day.isoformat()} {WEEKDAYS[day.weekday()]}")
+        day += datetime.timedelta(days=1)
+    return ", ".join(days)
 
 
 def reply_system(*, state: dict) -> str:
@@ -188,7 +446,11 @@ def reply_system(*, state: dict) -> str:
         "- At most three short sentences of plain text: no lists, no line breaks, no "
         "formatting, no quotation marks around your answer.\n"
         "- Vary your wording from reply to reply; do not open every reply with the same "
-        "phrase. Never mention a date that lies in the past.\n\n"
+        "phrase. Never mention a date that lies in the past.\n"
+        "- Never say that you noted, saved, entered, booked, planned or changed something "
+        "unless the task or its facts say that it was done. If the user gave a time, a place "
+        "or a wish that the task does not report as stored, do not confirm it; if it is "
+        "listed under the values that could not be used, say that it was not taken over.\n\n"
         f"Known trip data: {json.dumps(state, ensure_ascii=False)}"
     )
 
@@ -235,6 +497,125 @@ TASK_NO_RESULTS = (
     "return flight is the problem) and what the user could change. If the facts "
     "contain an `alternative`, say that a search with that change did find connections; "
     "their list is added below your text automatically, so end with a colon."
+)
+
+
+TASK_PROGRESS = (
+    "The user picked a connection or gave an address, and the trip was extended (see facts, "
+    "`stored_or_planned`). Confirm that in one short sentence. The details and the next "
+    "question are added below your text automatically: name no time, price or address, ask "
+    "nothing, and end with a colon."
+)
+DOOR_TASKS = {
+    "selected_option": (
+        "Ask which of the listed connections the user wants to take. They can answer with "
+        "its number or click it in the list."
+    ),
+    "home_address": (
+        "The flight is chosen. Ask where in the origin city (facts, `origin`) the user starts "
+        "from: an address or a station, so the way to the airport can be planned."
+    ),
+    "accommodation_address": (
+        "Ask where the user stays at the destination (facts, `destination`): the address or "
+        "the name of the accommodation, so the way from the airport can be planned. Add that "
+        "they can write \"Unterkunft suchen\" if they have none yet, and you will list hotels "
+        "and other places to stay."
+    ),
+}
+def conversation_system(*, situation: dict) -> str:
+    """The instructions for the LLM when it leads the conversation (agent/conversation.py)."""
+    return (
+        "You are the Main-Agent of Traveller, a travel planning assistant. You are friendly, "
+        "relaxed and brief, like a friend who helps plan a trip. Answer in the language of the "
+        "latest user message (German if unclear) and say \"du\".\n\n"
+        "The flight is chosen. Code has already done what the latest message asked for as far "
+        "as it could; `this_turn.done_by_the_code` says what. The facts it produced (flights, "
+        "ways, entries, times) are shown to the user as cards right below your first part, so "
+        "you never repeat them.\n\n"
+        "Tools:\n"
+        "- search_places: use it when the user wants places to stay, restaurants or sights, or "
+        "asks for other, more, nearer or better-starred ones. The coordinates must be those of "
+        "a point in `known_points` or from find_location; never make coordinates up. Where to "
+        "search: around the place the user names (\"am Flughafen\", \"in der Altstadt\", \"bei "
+        "meinem Hotel\"); without one, sights and places to stay around the centre of the "
+        "destination city (find_location with the name of the city) and restaurants around the "
+        "accommodation if there is one, else the centre. Do not search sights around the airport "
+        "or the accommodation unless the user asks for that. Add `day` "
+        "(YYYY-MM-DD) when the list is for one day of the stay; leave it out when no day is "
+        "clear. For other places of the last search, repeat `last_list.query` with `offset` set "
+        "to `last_list.next_offset`. The places appear as numbered cards: do not list them and "
+        "do not describe them.\n"
+        "- find_location: the coordinates of a place the user names (a district, a station, the "
+        "airport, a street).\n"
+        "- note_topic: when the user says they do not want or need something (\"brauche ich "
+        "nicht\", \"mache ich selbst\", \"weiß ich noch nicht\"), note it so you do not ask again.\n\n"
+        "Write two parts, separated by a line that contains only ---\n"
+        "Part 1, one or two short sentences: react to what the user said and say what was done, "
+        "based only on `this_turn`. If something could not be used (`this_turn.not_used`), say "
+        "so and why. If the code did nothing and you called no tool, do not say or imply that "
+        "anything was noted, saved, planned or changed. The code takes one thing per message: "
+        "if the user asked for several things at once (two places, two days) and "
+        "`done_by_the_code` covers only a part, say plainly which part is still open and that "
+        "it works one after the other.\n"
+        "Part 2, at most two short sentences with at most one question: what comes next.\n"
+        "- If `must_ask` is set, ask exactly that and nothing else.\n"
+        "- Otherwise stay with what the user is doing. After a list you always ask which of "
+        "the places they want (ASK: pick); for sights or restaurants without a day, ask in the "
+        "same question on which day. While they plan a day, offer the next step for that day.\n"
+        "- An entry without a time is an open idea of its day: the plan lists it apart from the "
+        "timeline and no way is planned for it. If the user does not know a time yet, that is "
+        "fine: say that it stays with the open ideas and move on; do not ask again for the same "
+        "entry.\n"
+        "- Nothing is assumed about how a day starts and ends. Right after a time was set, if "
+        "`open_points` has day_ends for that day, you may ask in one question whether they start "
+        "from their accommodation and go back there afterwards (ASK: day_ends); the ways are "
+        "planned once they say so. If two entries of a day lie hours apart around noon or in "
+        "the evening, you may instead offer to look for a restaurant near one of them. One "
+        "offer per reply, and none of them twice.\n"
+        "- If nothing is in progress, take the first of `open_points` that fits. Things marked "
+        "optional are offered, not demanded (\"wenn du magst\"). Where the user stays matters "
+        "most: ask whether they already have a place and offer to search. How they get to the "
+        "airport is their own business unless they ask.\n"
+        "- Never ask about a topic that `topic_notes` marks as declined or later.\n"
+        "- When the user wants sights or restaurants and neither the message nor "
+        "`day_in_conversation` makes the day clear, ask on which day or days, naming the days "
+        "of the stay briefly; you may show a list without a day first. Do not silently take "
+        "`day_open_in_plan`, but you may offer it.\n"
+        "- If the user is done, only says thanks or goodbye, or nothing sensible is open, ask nothing: a short friendly "
+        "sentence is enough, or leave part 2 empty.\n"
+        "After part 2, a last line: ASK: followed by what your question asks for, one of "
+        "accommodation (where they stay), home (where they start), time (a clock time for an "
+        "entry), day (which day), pick (which place of a list), day_ends (whether a day starts "
+        "and ends at the accommodation), none.\n\n"
+        "Never write prices, clock times, distances, addresses or names of places that are not "
+        "in the situation below. Never judge a place or a list (good, best, popular, beautiful, "
+        "well-known; in German \"beliebt\", \"bekannt\", \"schön\", \"top\", \"passend\") and never "
+        "say that something is available, free or bookable: the data has no ratings, no prices "
+        "and no free rooms. You cannot book anything. Plain text only: no lists, no markdown.\n\n"
+        f"Situation: {json.dumps(situation, ensure_ascii=False)}"
+    )
+
+
+NOTHING_STORED = (
+    " Nothing from the latest message was stored, planned or changed in this turn: do not "
+    "say or imply that you noted or planned anything from it."
+)
+TASK_DAY = (
+    "The user planned or changed a day of the stay, or asked for sights, restaurants or "
+    "accommodation (see facts, `done`). Confirm that in one short sentence. The entries, "
+    "the ways, the list and the closing line are added below your text automatically: name "
+    "no place, time, distance or price, judge no place, ask nothing, and end with a colon. "
+    "The data says nothing about free rooms, free tables, opening on that day or quality: "
+    "never call a place available, free, open, bookable, suitable, good or recommended."
+)
+TASK_DAY_PROBLEM = (
+    "Something about the day plan could not be done (see the values that could not be "
+    "used). Say in one sentence what is missing and ask for exactly that."
+)
+TASK_PLAN_DONE = (
+    "The trip is planned from door to door and shown in the list and on the map. Answer the "
+    "user briefly and mention that they can change the flight, an address or the means of "
+    "transport."
 )
 
 

@@ -11,7 +11,23 @@
           "departure": "2027-05-20T06:00:00+02:00",
           "arrival": "2027-05-20T07:30:00+02:00",
           "carrier": "Example Air",
-          "number": "EX 5001"
+          "number": "EX 5001",
+          "origin_stop": {
+            "name": "Flughafen Berlin Brandenburg",
+            "code": "BER",
+            "coordinates": {
+              "latitude": 52.3667,
+              "longitude": 13.5033
+            }
+          },
+          "destination_stop": {
+            "name": "Flughafen Zürich",
+            "code": "ZRH",
+            "coordinates": {
+              "latitude": 47.4582,
+              "longitude": 8.5555
+            }
+          }
         },
         {
           "mode": "flight",
@@ -20,7 +36,23 @@
           "departure": "2027-05-20T08:40:00+02:00",
           "arrival": "2027-05-20T10:55:00+02:00",
           "carrier": "Example Air",
-          "number": "EX 5044"
+          "number": "EX 5044",
+          "origin_stop": {
+            "name": "Flughafen Zürich",
+            "code": "ZRH",
+            "coordinates": {
+              "latitude": 47.4582,
+              "longitude": 8.5555
+            }
+          },
+          "destination_stop": {
+            "name": "Madrid-Barajas",
+            "code": "MAD",
+            "coordinates": {
+              "latitude": 40.4983,
+              "longitude": -3.5676
+            }
+          }
         },
         {
           "mode": "flight",
@@ -29,7 +61,23 @@
           "departure": "2027-05-20T13:00:00+02:00",
           "arrival": "2027-05-20T13:20:00+01:00",
           "carrier": "Example Air",
-          "number": "EX 3340"
+          "number": "EX 3340",
+          "origin_stop": {
+            "name": "Madrid-Barajas",
+            "code": "MAD",
+            "coordinates": {
+              "latitude": 40.4983,
+              "longitude": -3.5676
+            }
+          },
+          "destination_stop": {
+            "name": "Aeroporto de Lisboa",
+            "code": "LIS",
+            "coordinates": {
+              "latitude": 38.7742,
+              "longitude": -9.1342
+            }
+          }
         }
       ],
       "offers": [
@@ -40,7 +88,9 @@
             "amount": 98.0,
             "currency": "EUR",
             "basis": "per_person"
-          }
+          },
+          "is_price_estimate": false,
+          "booking_url": null
         }
       ],
       "duration_minutes": 500,
@@ -67,7 +117,23 @@
           "departure": "2027-05-20T07:05:00+02:00",
           "arrival": "2027-05-20T08:15:00+02:00",
           "carrier": "Example Air",
-          "number": "EX 2100"
+          "number": "EX 2100",
+          "origin_stop": {
+            "name": "Flughafen Berlin Brandenburg",
+            "code": "BER",
+            "coordinates": {
+              "latitude": 52.3667,
+              "longitude": 13.5033
+            }
+          },
+          "destination_stop": {
+            "name": "Flughafen Frankfurt am Main",
+            "code": "FRA",
+            "coordinates": {
+              "latitude": 50.0379,
+              "longitude": 8.5622
+            }
+          }
         },
         {
           "mode": "flight",
@@ -76,7 +142,23 @@
           "departure": "2027-05-20T08:40:00+02:00",
           "arrival": "2027-05-20T10:45:00+01:00",
           "carrier": "Example Air",
-          "number": "EX 2188"
+          "number": "EX 2188",
+          "origin_stop": {
+            "name": "Flughafen Frankfurt am Main",
+            "code": "FRA",
+            "coordinates": {
+              "latitude": 50.0379,
+              "longitude": 8.5622
+            }
+          },
+          "destination_stop": {
+            "name": "Aeroporto de Lisboa",
+            "code": "LIS",
+            "coordinates": {
+              "latitude": 38.7742,
+              "longitude": -9.1342
+            }
+          }
         }
       ],
       "offers": [
@@ -87,7 +169,9 @@
             "amount": 119.0,
             "currency": "EUR",
             "basis": "per_person"
-          }
+          },
+          "is_price_estimate": false,
+          "booking_url": null
         }
       ],
       "duration_minutes": 280,
@@ -114,7 +198,23 @@
           "departure": "2027-05-20T10:15:00+02:00",
           "arrival": "2027-05-20T13:20:00+02:00",
           "carrier": "Example Air",
-          "number": "EX 3310"
+          "number": "EX 3310",
+          "origin_stop": {
+            "name": "Flughafen Berlin Brandenburg",
+            "code": "BER",
+            "coordinates": {
+              "latitude": 52.3667,
+              "longitude": 13.5033
+            }
+          },
+          "destination_stop": {
+            "name": "Madrid-Barajas",
+            "code": "MAD",
+            "coordinates": {
+              "latitude": 40.4983,
+              "longitude": -3.5676
+            }
+          }
         },
         {
           "mode": "flight",
@@ -123,7 +223,23 @@
           "departure": "2027-05-20T14:50:00+02:00",
           "arrival": "2027-05-20T15:10:00+01:00",
           "carrier": "Example Air",
-          "number": "EX 3344"
+          "number": "EX 3344",
+          "origin_stop": {
+            "name": "Madrid-Barajas",
+            "code": "MAD",
+            "coordinates": {
+              "latitude": 40.4983,
+              "longitude": -3.5676
+            }
+          },
+          "destination_stop": {
+            "name": "Aeroporto de Lisboa",
+            "code": "LIS",
+            "coordinates": {
+              "latitude": 38.7742,
+              "longitude": -9.1342
+            }
+          }
         }
       ],
       "offers": [
@@ -134,7 +250,9 @@
             "amount": 142.5,
             "currency": "EUR",
             "basis": "per_person"
-          }
+          },
+          "is_price_estimate": false,
+          "booking_url": null
         }
       ],
       "duration_minutes": 355,
@@ -161,7 +279,23 @@
           "departure": "2027-05-20T12:30:00+02:00",
           "arrival": "2027-05-20T14:20:00+02:00",
           "carrier": "Example Air",
-          "number": "EX 4012"
+          "number": "EX 4012",
+          "origin_stop": {
+            "name": "Flughafen Berlin Brandenburg",
+            "code": "BER",
+            "coordinates": {
+              "latitude": 52.3667,
+              "longitude": 13.5033
+            }
+          },
+          "destination_stop": {
+            "name": "Paris Charles de Gaulle",
+            "code": "CDG",
+            "coordinates": {
+              "latitude": 49.0097,
+              "longitude": 2.5479
+            }
+          }
         },
         {
           "mode": "flight",
@@ -170,7 +304,23 @@
           "departure": "2027-05-20T15:45:00+02:00",
           "arrival": "2027-05-20T17:15:00+01:00",
           "carrier": "Example Air",
-          "number": "EX 4090"
+          "number": "EX 4090",
+          "origin_stop": {
+            "name": "Paris Charles de Gaulle",
+            "code": "CDG",
+            "coordinates": {
+              "latitude": 49.0097,
+              "longitude": 2.5479
+            }
+          },
+          "destination_stop": {
+            "name": "Aeroporto de Lisboa",
+            "code": "LIS",
+            "coordinates": {
+              "latitude": 38.7742,
+              "longitude": -9.1342
+            }
+          }
         }
       ],
       "offers": [
@@ -181,7 +331,9 @@
             "amount": 164.0,
             "currency": "EUR",
             "basis": "per_person"
-          }
+          },
+          "is_price_estimate": false,
+          "booking_url": null
         }
       ],
       "duration_minutes": 345,
@@ -208,7 +360,23 @@
           "departure": "2027-05-20T06:40:00+02:00",
           "arrival": "2027-05-20T09:35:00+01:00",
           "carrier": "Example Air",
-          "number": "EX 1201"
+          "number": "EX 1201",
+          "origin_stop": {
+            "name": "Flughafen Berlin Brandenburg",
+            "code": "BER",
+            "coordinates": {
+              "latitude": 52.3667,
+              "longitude": 13.5033
+            }
+          },
+          "destination_stop": {
+            "name": "Aeroporto de Lisboa",
+            "code": "LIS",
+            "coordinates": {
+              "latitude": 38.7742,
+              "longitude": -9.1342
+            }
+          }
         }
       ],
       "offers": [
@@ -219,7 +387,9 @@
             "amount": 189.0,
             "currency": "EUR",
             "basis": "per_person"
-          }
+          },
+          "is_price_estimate": false,
+          "booking_url": null
         }
       ],
       "duration_minutes": 235,

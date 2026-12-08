@@ -23,12 +23,16 @@ from llm.base import (
     LLMTimeout,
     LLMUnavailable,
     Message,
+    Tool,
+    ToolCall,
 )
 
 _ROLES = {"user": "user", "assistant": "model"}
 
 
 class GeminiClient(LLMClient):
+    supports_tools = True
+
     def __init__(
         self,
         *,
@@ -37,8 +41,9 @@ class GeminiClient(LLMClient):
         endpoint: str,
         timeout_seconds: float,
         max_attempts: int = 2,
+        rate_limit_wait_seconds: float = 2.0,
     ):
-        super().__init__(max_attempts=max_attempts)
+        super().__init__(max_attempts=max_attempts, rate_limit_wait_seconds=rate_limit_wait_seconds)
         self.model = model
         self._api_key = api_key
         # `endpoint` is a URL with the placeholder {model}.
@@ -64,6 +69,65 @@ class GeminiClient(LLMClient):
                 "temperature": 0,
             }
         return _read_generation(self._post(body))
+
+    # -- tools (function calling) -------------------------------------------
+
+    def _tool_start(self, messages: list[Message], system: str | None, tools: list[Tool]):
+        return {
+            "contents": [
+                {"role": _ROLES[message.role], "parts": [{"text": message.content}]}
+                for message in messages
+            ],
+            "system": system,
+            "tools": [{
+                "functionDeclarations": [
+                    {"name": tool.name, "description": tool.description,
+                     "parametersJsonSchema": tool.parameters}
+                    for tool in tools
+                ],
+            }],
+        }
+
+    def _tool_step(self, state, *, final: bool):
+        body: dict = {"contents": state["contents"], "tools": state["tools"]}
+        if state["system"]:
+            body["systemInstruction"] = {"parts": [{"text": state["system"]}]}
+        if final:
+            # Enough rounds: the model must answer with text now.
+            body["toolConfig"] = {"functionCallingConfig": {"mode": "NONE"}}
+        payload = self._post(body)
+        try:
+            content = payload["candidates"][0]["content"]
+            parts = content.get("parts") or []
+        except (KeyError, IndexError, TypeError, AttributeError):
+            raise LLMInvalidResponse("The LLM provider returned no candidate.") from None
+        calls = [
+            ToolCall(name=str(part["functionCall"].get("name")), args=dict(part["functionCall"].get("args") or {}))
+            for part in parts if isinstance(part, dict) and isinstance(part.get("functionCall"), dict)
+        ]
+        # Thoughts of the model are not part of the answer.
+        text = "".join(
+            part.get("text", "") for part in parts if isinstance(part, dict) and not part.get("thought")
+        )
+        if not calls and not text.strip():
+            raise LLMInvalidResponse("The LLM provider returned neither text nor a tool call.")
+        # The model's turn goes back unchanged: it may carry signatures the
+        # provider wants to see again together with the results of the calls.
+        state["contents"].append(content)
+        usage = payload.get("usageMetadata") or {}
+        generation = Generation(
+            text=text, input_tokens=usage.get("promptTokenCount"), output_tokens=usage.get("candidatesTokenCount"),
+        )
+        return generation, (text, calls)
+
+    def _tool_results(self, state, calls, results) -> None:
+        state["contents"].append({
+            "role": "user",
+            "parts": [
+                {"functionResponse": {"name": call.name, "response": result}}
+                for call, result in zip(calls, results)
+            ],
+        })
 
     def _post(self, body: dict) -> dict:
         request = urllib.request.Request(

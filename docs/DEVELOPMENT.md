@@ -49,22 +49,32 @@ Alle Werte stehen in der `.env` im Repo-Root. [`.env.example`](../.env.example) 
 | `POSTGRES_PASSWORD` | ja | – | Passwort des Datenbankbenutzers |
 | `POSTGRES_HOST` | nein | `localhost` | Host der Datenbank; Compose setzt für das Backend selbst `db` |
 | `POSTGRES_PORT` | nein | `5432` | Port der Datenbank; Compose setzt `5432` |
-| `LLM_PROVIDER` | nein | `offline` | `offline` (regelbasierter Ersatz, ohne Zugangsdaten und ohne Netz) oder `gemini` (echtes LLM) |
-| `LLM_API_KEY` | bei `gemini` | – | API-Schlüssel für Gemini; nur in der eigenen `.env` |
-| `LLM_MODEL` | nein | `gemini-3.6-flash` | Modellname bei `gemini`. Zur Wahl des Modells siehe [LLM-Zugang](#llm-zugang). |
-| `LLM_ENDPOINT` | nein | `https://aiplatform.googleapis.com/v1/publishers/google/models/{model}:generateContent` | Adresse des Gemini-Aufrufs mit dem Platzhalter `{model}`. Standard ist die Gemini-Plattform von Google Cloud. |
+| `LLM_PROVIDER` | nein | `offline` | `offline` (regelbasierter Ersatz, ohne Zugangsdaten und ohne Netz), `gemini` (echtes LLM) oder `openai-compatible` (selbst gehostetes oder anderes Modell, siehe [Eigenes Modell](#eigenes-modell)) |
+| `LLM_API_KEY` | bei `gemini` | – | API-Schlüssel; nur in der eigenen `.env`. Bei `openai-compatible` nur, wenn der Server einen verlangt. |
+| `LLM_MODEL` | nein | `gemini-3.6-flash` | Modellname. Zur Wahl des Modells siehe [LLM-Zugang](#llm-zugang). |
+| `LLM_ENDPOINT` | bei `openai-compatible` | `https://aiplatform.googleapis.com/v1/publishers/google/models/{model}:generateContent` | Bei `gemini`: Adresse des Aufrufs mit dem Platzhalter `{model}`. Bei `openai-compatible`: die volle Adresse des Chat-Completions-Endpunkts. |
 | `LLM_TIMEOUT_SECONDS` | nein | `20` | Timeout eines LLM-Aufrufs |
 | `LLM_MAX_ATTEMPTS` | nein | `2` | Versuche pro Aufruf bei Timeout, Ausfall oder unbrauchbarer Antwort |
+| `LLM_RATE_LIMIT_WAIT_SECONDS` | nein | `2` | Nach einem Rate-Limit (HTTP 429) wird der Aufruf nach so vielen Sekunden einmal wiederholt. `0`: nie. |
+| `LLM_JSON_MODE` | nein | `json_schema` | Nur bei `openai-compatible`: `json_schema` (der Server erzwingt das Schema) oder `json_object` (das Schema steht im Prompt). |
 | `OPTIMIZATION_AGENT_ENABLED` | nein | `true` | `false` schaltet den Optimization Agent ab: keine Prüfung der Ergebnisse, keine gelockerte Suche bei „keine Treffer“ |
 | `JOURNEY_PLANNER_URL` | nein | `http://localhost:8001` | Adresse des Journey Planners aus Sicht des Backends; Compose setzt `http://journey-planner:8001` |
 | `JOURNEY_PLANNER_TIMEOUT_SECONDS` | nein | `10` | Timeout eines Aufrufs des Journey Planners |
-| `FLIGHT_PROVIDER` | nein | `dummy` | Woher der Journey Planner Flüge bekommt. Bisher gibt es nur `dummy` (erfundene Beispielflüge). |
+| `FLIGHT_PROVIDER` | nein | `dummy` (in Docker Compose `auto`) | Woher der Journey Planner Flüge bekommt: `dummy` (erfundene Beispielflüge), `flight-service` (der Flight Service aus `domain-services/services/flight-service`) oder `auto` (Flight Service; ist er nicht erreichbar, die Beispielflüge). |
+| `GEOCODER` | nein | `dummy` (in Docker Compose `photon`) | Woher der Journey Planner Koordinaten zu einer Adresse bekommt: `dummy` (feste Punkte, kein Netz) oder `photon` (Suche auf OpenStreetMap-Daten, ohne Konto). Siehe [DOOR_TO_DOOR.md](DOOR_TO_DOOR.md#datenquellen). |
+| `LOCAL_ROUTES` | nein | `estimate` (in Docker Compose `transitous`) | Woher die Wege zum Flughafen und zur Unterkunft kommen: `estimate` (aus der Entfernung geschätzt, kein Netz) oder `transitous` (echte Fahrpläne für Bus und Bahn, ohne Konto). |
+| `HTTP_USER_AGENT` | nein | `traveller-prototype/0.1` | Name, mit dem sich der Planner bei Photon und Transitous meldet. Beide Dienste bitten um einen Namen und eine Kontaktmöglichkeit; wer sie regelmäßig nutzt, trägt hier beides ein. |
+| `MCP_SERVER_URL` | nein | leer (in Docker Compose `http://mcp-server:8000/mcp`) | Wo der Main-Agent seine Werkzeuge findet. Gesetzt und mit einem LLM, das Werkzeuge kann, führt das LLM das Gespräch nach der Flugwahl. Siehe [CONVERSATION.md](CONVERSATION.md). |
+| `AGENT_MODE` | nein | `auto` | `form` schaltet das vom LLM geführte Gespräch ab; es gelten die festen Fragen. |
+| `PLACES_PROVIDER` | nein | `dummy` (in Docker Compose `places-service`) | Woher der Journey Planner Sehenswürdigkeiten und Restaurants bekommt: `dummy` (erfundene Orte, kein Netz) oder `places-service` (der Places Service, ohne Konto). Siehe [DAY_PLAN.md](DAY_PLAN.md). |
+| `PLACES_SOURCE` | nein | `live` | Liest der Places Service: `live` (OpenStreetMap, Wikidata, Wikipedia) oder `sample` (erfundene Orte, kein Netz). |
+| `TRAVELPAYOUTS_API_TOKEN` | nur für den Flight Service | – | Token für Travelpayouts. Ohne Token startet der Container `flight-service` nicht; mit `FLIGHT_PROVIDER=auto` antwortet der Planner dann mit Beispielflügen. |
 | `WATCH_POLLING` | nein | `false` | `true`, falls Dateiänderungen den Frontend-Container nicht erreichen. Unter Windows mit Docker ist das nötig, siehe [Häufige Fehler](#häufige-fehler). |
 | `API_PROXY_TARGET` | nein | `http://localhost:8000` | Ziel des Vite-Proxys für `/api`; Compose setzt `http://backend:8000` |
 
 Die Postgres-Variablen liest auch das offizielle `postgres`-Image, deshalb teilen sich Datenbank und Backend dieselbe `.env`.
 
-`FLIGHT_PROVIDER` liest nur der Journey Planner. Er bekommt nicht die ganze `.env`, sondern nur die Variablen, die `compose.yaml` bei `journey-planner` unter `environment` nennt: `FLIGHT_PROVIDER` und `DJANGO_DEBUG`. Alle anderen Variablen der Tabelle außer `WATCH_POLLING` und `API_PROXY_TARGET` liest das Backend.
+`FLIGHT_PROVIDER`, `GEOCODER`, `LOCAL_ROUTES`, `PLACES_PROVIDER` und `HTTP_USER_AGENT` liest nur der Journey Planner. Er bekommt nicht die ganze `.env`, sondern nur die Variablen, die `compose.yaml` bei `journey-planner` unter `environment` nennt: diese fünf und `DJANGO_DEBUG`. Alle anderen Variablen der Tabelle außer `WATCH_POLLING` und `API_PROXY_TARGET` liest das Backend.
 
 - **Fehlt eine Pflichtvariable** oder ist sie leer, bricht Django beim Start ab, zum Beispiel mit `Environment variable DJANGO_SECRET_KEY is not set.`
 - **Ist eine optionale Variable leer**, gilt ihr Standardwert.
@@ -73,7 +83,7 @@ Die Postgres-Variablen liest auch das offizielle `postgres`-Image, deshalb teile
 
 ### LLM-Zugang
 
-Ohne weitere Einstellung arbeitet das Backend mit `LLM_PROVIDER=offline`. Das ist kein LLM, sondern ein regelbasierter Ersatz in [`backend/llm/offline.py`](../backend/llm/offline.py): Er erkennt einige feste Muster in deutschen und englischen Sätzen, etwa „von Berlin nach Lissabon“, Datumsangaben wie „20. Mai“ oder „20.05.2027“, „2 Personen“, „300 € pro Person“ und „direkt“. Ein Datum nach „zurück“, „Rückflug“, „Rückreise“, „bis“, „return“ oder „back“ liest er als Rückflug, ebenso eine bloße Datumsangabe als Antwort auf die Frage nach dem Rückflug. „Nur Hinflug“, „ohne Rückflug“ oder „one way“ liest er als Reise ohne Rückflug. Eine Nachricht, die nur aus einer Zustimmung besteht („ja“, „passt“, „genau“, „ok“), liest er als Bestätigung. Als Antwort gibt er den deutschen Text aus, den der Agent ohne LLM sagen würde (`backend/agent/texts.py`); der Agent reicht ihn bei jedem Aufruf als `fallback` mit. Damit läuft der Chat ohne Zugangsdaten und ohne Netz. Freie Formulierungen versteht der Ersatz nicht, er rät keine Werte, erkennt keine Rücknahme wie „Budget ist mir egal“ und antwortet immer deutsch. Er stuft jede Nachricht als Reisedaten ein; deshalb sucht der Agent mit ihm nach jeder Nachricht erneut, sobald alle Pflichtangaben da sind.
+Ohne weitere Einstellung arbeitet das Backend mit `LLM_PROVIDER=offline`. Das ist kein LLM, sondern ein regelbasierter Ersatz in [`backend/llm/offline.py`](../backend/llm/offline.py): Er erkennt einige feste Muster in deutschen und englischen Sätzen, etwa „von Berlin nach Lissabon“, Datumsangaben wie „20. Mai“ oder „20.05.2027“, „2 Personen“, „300 € pro Person“ und „direkt“. Ein Datum nach „zurück“, „Rückflug“, „Rückreise“, „bis“, „return“ oder „back“ liest er als Rückflug, ebenso eine bloße Datumsangabe als Antwort auf die Frage nach dem Rückflug. „Nur Hinflug“, „ohne Rückflug“ oder „one way“ liest er als Reise ohne Rückflug. Eine Nachricht, die nur aus einer Zustimmung besteht („ja“, „passt“, „genau“, „ok“), liest er als Bestätigung. Als Antwort gibt er den deutschen Text aus, den der Agent ohne LLM sagen würde (`backend/agent/texts.py`); der Agent reicht ihn bei jedem Aufruf als `fallback` mit. Damit läuft der Chat ohne Zugangsdaten und ohne Netz. Freie Formulierungen versteht der Ersatz nicht, er rät keine Werte, erkennt keine Rücknahme wie „Budget ist mir egal“ und antwortet immer deutsch. Er stuft jede Nachricht als Reisedaten ein; deshalb sucht der Agent mit ihm nach jeder Nachricht erneut, sobald alle Pflichtangaben da sind. Für die Reise von Tür zu Tür ([DOOR_TO_DOOR.md](DOOR_TO_DOOR.md)) erkennt er außerdem die Auswahl einer Verbindung („ich nehme die erste“, „Nummer 2“), Adressen („ich wohne in der Florastraße 10“, „mein Hotel ist in der …“ oder eine bloße Adresse als Antwort auf die Frage danach) und „Taxi“, „mit dem Auto“, „Bahn“ als Verkehrsmittel für den Weg zum Flughafen.
 
 Für das echte LLM in der eigenen `.env` `LLM_PROVIDER=gemini` und `LLM_API_KEY=…` setzen, danach `docker compose up -d`. Der Schlüssel gehört nie ins Repository. Mit Gemini liest das LLM jede Nachricht und schreibt die Antworten selbst, in der Sprache der Nachricht. Die Liste der Verbindungen hängt weiterhin der Code an.
 
@@ -96,6 +106,32 @@ Ein Schlüssel der Gemini API aus AI Studio braucht eine andere Adresse: `LLM_EN
 
 Das Fake-LLM mit festgelegten Antworten (`backend/llm/fake.py`) ist nur für Tests gedacht und lässt sich nicht über `LLM_PROVIDER` wählen.
 
+#### Eigenes Modell
+
+Mit `LLM_PROVIDER=openai-compatible` spricht das Backend jeden Server an, der das Chat-Completions-Format von OpenAI versteht. Das können selbst gehostete Modellserver (Ollama, vLLM, llama.cpp, LM Studio) und viele Anbieter. Umstellen ist reine Konfiguration in der `.env`:
+
+```sh
+LLM_PROVIDER=openai-compatible
+LLM_ENDPOINT=http://host.docker.internal:11434/v1/chat/completions   # Beispiel: Ollama auf dem eigenen Rechner
+LLM_MODEL=llama3.1
+LLM_API_KEY=                 # leer lassen, wenn der Server keinen Schlüssel will
+LLM_JSON_MODE=json_schema    # oder json_object, wenn der Server kein Schema erzwingen kann
+LLM_TIMEOUT_SECONDS=60       # lokale Modelle brauchen oft länger
+```
+
+Danach `docker compose up -d`. Der Code steht in [`backend/llm/openai_compatible.py`](../backend/llm/openai_compatible.py); der Rest des Backends merkt vom Wechsel nichts, weil alle Aufrufe über `get_llm_client()` laufen.
+
+**Stand der Prüfung:** Der Client ist mit nachgestellten Antworten getestet (`backend/llm/test_openai_compatible.py`). Gegen einen echten selbst gehosteten Server lief er noch nicht. Wie gut ein kleineres Modell die Nachrichten liest, ist offen; der Prompt ist mit `gemini-3.6-flash` erprobt.
+
+#### Wenn das LLM stolpert (AG13)
+
+- **Rate-Limit:** Ein Aufruf mit HTTP 429 wird nach `LLM_RATE_LIMIT_WAIT_SECONDS` einmal wiederholt. Ein zweites Rate-Limit ist ein Fehler, denn jeder Aufruf zählt gegen das eben überschrittene Kontingent.
+- **Nur das Formulieren scheitert:** Die Nachricht ist gelesen, die Arbeit ist getan. Der User bekommt dann den Text, den der Code ohne LLM schreibt. Zeiten, Preise und Listen kamen nie vom LLM, es fehlt also nichts.
+- **Schon das Lesen scheitert:** `503`, nichts wird gespeichert, die Nachricht kann erneut gesendet werden.
+- **Zwei Nachrichten gleichzeitig:** Die zweite wartet, bis die erste gespeichert ist (Zeilensperre auf der Sitzung).
+
+Tests: `backend/agent/test_robust.py`, `backend/llm/tests.py`.
+
 ## Starten, stoppen, Logs
 
 | Aufgabe | Befehl |
@@ -103,7 +139,7 @@ Das Fake-LLM mit festgelegten Antworten (`backend/llm/fake.py`) ist nur für Tes
 | alles starten | `docker compose up -d` |
 | nach Änderung an einer `requirements.txt` (`backend/`, `journey-planner/`) oder einem Dockerfile | `docker compose up --build -d` |
 | Status ansehen | `docker compose ps` |
-| Logs verfolgen | `docker compose logs -f backend`, ebenso für `frontend`, `journey-planner` und `db` |
+| Logs verfolgen | `docker compose logs -f backend`, ebenso für `frontend`, `journey-planner`, `flight-service`, `places-service`, `mcp-server` und `db` |
 | einen Service neu starten | `docker compose restart backend` |
 | Django-Befehl ausführen | `docker compose exec backend python manage.py <befehl>` |
 | Datenbank-Konsole | `docker compose exec db sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB"'` |
@@ -158,6 +194,7 @@ Imported 1225 cases (1225 new, 0 updated, 0 unchanged), rejected 0.
 | Backend-Tests | `docker compose exec backend python manage.py test` |
 | einzelne App oder Klasse | `docker compose exec backend python manage.py test reference_data` |
 | Tests des Journey Planners | `docker compose exec journey-planner python manage.py test` |
+| Tests des MCP-Servers | `python -m unittest discover -s mcp-server/tests -t mcp-server` |
 | Frontend-Typprüfung | `docker compose exec frontend npm run typecheck` |
 | Frontend-Lint | `docker compose exec frontend npm run lint` |
 | Frontend-Unit-Tests | `docker compose exec frontend npm test` |

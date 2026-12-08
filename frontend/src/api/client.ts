@@ -128,6 +128,13 @@ export type TripStateResponse = {
   missing_fields: string[];
 };
 
+export type Coordinates = { latitude: number; longitude: number };
+/** The concrete airport or station of a leg, e.g. "BER". */
+export type Stop = {
+  name: string | null;
+  code: string | null;
+  coordinates: Coordinates | null;
+};
 export type Leg = {
   mode: string;
   origin: string;
@@ -137,8 +144,18 @@ export type Leg = {
   arrival: string;
   carrier: string | null;
   number: string | null;
+  /** Missing in results stored before stops existed. */
+  origin_stop?: Stop | null;
+  destination_stop?: Stop | null;
 };
-export type Offer = { id: string; provider: string; price: Money };
+export type Offer = {
+  id: string;
+  provider: string;
+  price: Money;
+  /** True for cached or table prices that are not a bookable quote. */
+  is_price_estimate?: boolean;
+  booking_url?: string | null;
+};
 /** One direction of a journey. */
 export type FlightPart = {
   id: string;
@@ -178,6 +195,94 @@ export type SearchResult = {
   } | null;
 };
 
+/**
+ * A sight or a restaurant as the Places Service delivers it (OpenStreetMap,
+ * Wikidata, Wikipedia). Everything except the name can be missing.
+ */
+export type PlaceInfo = {
+  id: string;
+  kind: 'sight' | 'restaurant' | 'accommodation';
+  name: string;
+  /** "museum", "attraction", "viewpoint", "restaurant", "hotel", "hostel" … */
+  category?: string | null;
+  coordinates?: Coordinates | null;
+  /** From the point the search was centred on. */
+  distance_m?: number | null;
+  address?: string | null;
+  description?: string | null;
+  image_url?: string | null;
+  wikipedia_url?: string | null;
+  website?: string | null;
+  phone?: string | null;
+  /** In OpenStreetMap's notation, e.g. "Tu-Su 10:00-18:00". */
+  opening_hours?: string | null;
+  /** Whether it costs an entrance fee, and how much, if someone wrote it down. */
+  fee?: boolean | null;
+  charge?: string | null;
+  cuisine?: string[];
+  /** Sights: number of Wikipedia language editions with an article. */
+  popularity?: number | null;
+  /** Accommodation: the stars someone wrote down (1 to 5), if any. */
+  stars?: number | null;
+  /**
+   * Accommodation: a link where the user can look up prices for the nights of
+   * the trip. The data itself has no prices and no free rooms.
+   */
+  price_url?: string | null;
+  sources?: string[];
+};
+/** A list of places the agent offered with an answer. */
+export type PlaceSuggestions = {
+  kind: 'sights' | 'restaurants' | 'accommodation';
+  /**
+   * The day of the stay the list is for, YYYY-MM-DD. Null for accommodation,
+   * and for a list the user asked for without naming a day.
+   */
+  date: string | null;
+  /** Accommodation: the kind that was asked for ("hotel", "hostel" …), null for all. */
+  category?: string | null;
+  /** HH:MM the user asked for, or null. */
+  time: string | null;
+  near: { label: string; latitude: number; longitude: number };
+  /** How far around `near` was searched, if the search had a radius. */
+  radius_km?: number | null;
+  /** Where this list starts in everything that was found, and whether there is more. */
+  offset?: number;
+  total?: number | null;
+  has_more?: boolean;
+  places: PlaceInfo[];
+};
+/**
+ * The ways the planner offers for one way of the trip, as a question with
+ * answers to click. The answer that is planned is marked.
+ */
+export type WayChoice = {
+  kind: 'access' | 'egress' | 'return_access' | 'return_egress';
+  /** "Wie möchtest du zum Flughafen kommen?" */
+  title: string;
+  /** An honest hint, e.g. that a taxi is the better choice at night. */
+  advice: string | null;
+  options: {
+    /** What a click sends: "option:2" for the second connection, "mode:taxi". */
+    key: string;
+    mode: 'transit' | 'taxi' | 'car' | 'walk';
+    /** "03:15–04:00 Uhr · 45 min · ohne Umstieg · S9" */
+    label: string;
+    chosen: boolean;
+  }[];
+};
+/** An entry in a day of the stay. */
+export type DayItem = {
+  date: string;
+  /** HH:MM local time, or null if the user gave none. */
+  start: string | null;
+  end: string | null;
+  kind: 'appointment' | 'sight' | 'restaurant';
+  title: string;
+  /** For an appointment: the place the user named, possibly without coordinates. */
+  place: Partial<PlaceInfo>;
+};
+
 export type ChatMessage = {
   id: string;
   role: 'user' | 'assistant';
@@ -185,6 +290,10 @@ export type ChatMessage = {
   /** ISO 8601 timestamp in UTC. */
   created_at: string;
   result: SearchResult | null;
+  /** Missing in answers of a backend without the Places Service. */
+  suggestions?: PlaceSuggestions | null;
+  /** Ways that were planned with this answer and can be changed by a click. */
+  choices?: WayChoice[] | null;
 };
 
 export type ChatTurn = {
@@ -194,8 +303,166 @@ export type ChatTurn = {
   missing_fields: string[];
 };
 
-/** With only `fields` the turn has no user message; the agent still replies. */
-export type ChatInput = { text?: string; fields?: TripFieldsInput };
+/**
+ * With only `fields` the turn has no user message; the agent still replies.
+ * `selected_journey` is the ID of a connection of the last search result:
+ * the user picked it by clicking it.
+ */
+export type ChatInput = {
+  text?: string;
+  fields?: TripFieldsInput & {
+    selected_journey?: string;
+    /** ID of a place of the last list of sights, restaurants or accommodation. */
+    picked_place?: string;
+    /**
+     * The day the user has open in the plan, YYYY-MM-DD. A message that names
+     * no day ("welche Restaurants gibt es?") is about this one.
+     */
+    selected_day?: string;
+    /** Answers clicked in the question window of the ways: `{access: "mode:taxi"}`. */
+    way_choices?: Record<string, string>;
+    /**
+     * A click in the plan: this day starts at the accommodation, or ends there.
+     * Sent without a text; the backend writes the click into the chat in words.
+     */
+    day_ends?: { date: string; start?: DayEnd; end?: DayEnd };
+    /**
+     * A click in the plan on an entry of a day: give it a time, or remove it.
+     * Sent without a text, like `day_ends`.
+     */
+    entry?:
+      | { date: string; title: string; start: string; end?: string }
+      | { date: string; title: string; remove: true };
+  };
+};
+/** "stay": at the accommodation. "open": nothing is said, so no way is planned. */
+export type DayEnd = 'stay' | 'open';
+
+/** Where the user starts or stays, as the address search found it. */
+export type TripPlace = {
+  role: 'home' | 'accommodation';
+  /** What the user wrote. */
+  address: string;
+  label: string;
+  latitude: number;
+  longitude: number;
+  source: string;
+  /** An accommodation picked from a list: what is known about it. Empty for a typed address. */
+  info?: Partial<PlaceInfo>;
+};
+export type TripStop = {
+  name: string;
+  /** Airport code; null for stops, addresses and stations. */
+  code: string | null;
+  latitude: number;
+  longitude: number;
+};
+export type TripLegMode = 'flight' | 'walk' | 'transit' | 'taxi' | 'car';
+/** One section of a route without a change. */
+export type TripLeg = {
+  mode: TripLegMode;
+  /** For public transport: "subway", "bus", "regional_rail" … */
+  vehicle: string | null;
+  origin: TripStop;
+  destination: TripStop;
+  /** ISO local time with offset. */
+  departure: string;
+  arrival: string;
+  operator: string | null;
+  /** Flight number or line. */
+  number: string | null;
+  distance_km: number | null;
+  /** Points [latitude, longitude] of the line on the map; empty for flights. */
+  geometry: [number, number][];
+};
+/**
+ * access: home → airport, main: the flight, egress: airport → accommodation;
+ * for a round trip the same back: return_access, return, return_egress.
+ */
+export type TripRouteKind =
+  | 'access'
+  | 'main'
+  | 'egress'
+  | 'return_access'
+  | 'return'
+  | 'return_egress';
+/** The ways to and from an airport. */
+export type TripWayKind = 'access' | 'egress' | 'return_access' | 'return_egress';
+export type StoredRoute = {
+  kind: TripRouteKind;
+  /** A stale route belongs to an earlier flight and is planned again. */
+  state: 'chosen' | 'stale';
+  mode: 'flight' | 'transit' | 'taxi' | 'car' | 'walk';
+  journey_id: string | null;
+  /** True if the times are computed from the distance, not from a timetable. */
+  is_estimate: boolean;
+  source: string;
+  price: Money | null;
+  is_price_estimate: boolean;
+  booking_url: string | null;
+  departure: string;
+  arrival: string;
+  duration_minutes: number;
+  /** Changes on the way, and minutes on foot. */
+  transfers: number;
+  walk_minutes: number;
+  legs: TripLeg[];
+  /** Only for a taxi: how to get one. Information, nothing is booked here. */
+  contacts?: TaxiContact[];
+};
+/**
+ * A way between two entries of a day at the destination (or from and to the
+ * accommodation): on foot or by public transport.
+ */
+export type DayWay = Omit<StoredRoute, 'kind'> & {
+  kind: 'day';
+  date: string;
+  /** Index of the entry of that day the way leads to; null: back to the accommodation. */
+  position: number | null;
+  from: string;
+  to: string;
+  /** Minutes the way starts before the entry before it ends; null if it fits. */
+  conflict_minutes: number | null;
+};
+/** A local taxi service (`local`) or a ride app that works in many cities (`app`). */
+export type TaxiContact = {
+  name: string;
+  phone: string | null;
+  url: string;
+  kind: 'local' | 'app';
+};
+/** The trip from door to door, as stored for a planning session. */
+export type TripItinerary = {
+  /** "empty" until a connection is chosen. */
+  status: 'empty' | 'planned';
+  title: string | null;
+  places: { home: TripPlace | null; accommodation: TripPlace | null };
+  modes: Partial<Record<TripWayKind, string>>;
+  /** In travel order: access, main, egress, return_access, return, return_egress. */
+  routes: StoredRoute[];
+  /** The ways the user can choose from: public transport first, then a taxi. */
+  options: Partial<Record<TripWayKind, StoredRoute[]>>;
+  /** What the user does on the days of the stay, ordered by day and time. */
+  items?: DayItem[];
+  /** The ways between the entries of a day, per date (YYYY-MM-DD). */
+  day_ways?: Record<string, DayWay[]>;
+  /**
+   * For every day with entries: whether it starts and ends at the
+   * accommodation. Nothing is assumed: "open" until the user says so (the day
+   * of arrival starts there, the day of the flight home ends there).
+   */
+  day_ends?: Record<string, { start: DayEnd; end: DayEnd }>;
+  /**
+   * Every way to or from an airport that has more than one answer, as it is
+   * planned right now. The chat pins these as questions.
+   */
+  way_choices?: WayChoice[];
+  airport_buffer_minutes: number;
+  /** Everything that has a price; `unpriced` names the routes without one. */
+  total_price:
+    | (Money & { is_estimate: boolean; unpriced: TripRouteKind[] })
+    | null;
+};
 
 /**
  * - `unreachable`: no answer from Django (connection failed, or the proxy or
@@ -360,6 +627,13 @@ export const backend = {
   getTripState: (sessionId: string, signal?: AbortSignal) =>
     request<TripStateResponse>(
       `/planning-sessions/${encodeURIComponent(sessionId)}/trip-state/`,
+      { signal },
+    ),
+
+  /** The stored trip from door to door: chosen flight, addresses, ways. */
+  getItinerary: (sessionId: string, signal?: AbortSignal) =>
+    request<TripItinerary>(
+      `/planning-sessions/${encodeURIComponent(sessionId)}/itinerary/`,
       { signal },
     ),
 
