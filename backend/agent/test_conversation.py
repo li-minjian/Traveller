@@ -124,6 +124,17 @@ class LedByTheLlmTests(Conversation):
         self.session.refresh_from_db()
         self.assertEqual(self.session.asked_topic, "accommodation")
 
+    def test_the_planner_tools_of_the_agentic_mode_are_not_offered_here(self):
+        planner_tools = [Tool(name, "For the agentic mode.", {"type": "object", "properties": {}}) for name in (
+            "search_flights", "transit_connections", "taxi_estimate", "plan_door_to_door")]
+        self.box.tools = lambda: [SEARCH_TOOL, *planner_tools, FIND_TOOL]
+        _, llm = self.turn(
+            HOME,
+            extraction(home_address="Florastraße 10, Pankow"),
+            answer("Dein Startpunkt ist eingetragen.", "Hast du schon eine Unterkunft?", "accommodation"),
+        )
+        self.assertEqual(llm.calls[1]["tools"], ["search_places", "find_location", "note_topic"])
+
     def test_the_heading_is_not_repeated_while_the_conversation_stays_with_one_part(self):
         ask = answer("Dein Startpunkt ist eingetragen.", "Hast du schon eine Unterkunft?", "accommodation")
         first, _ = self.turn(HOME, extraction(home_address="Florastraße 10, Pankow"), ask)

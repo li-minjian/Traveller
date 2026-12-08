@@ -130,6 +130,15 @@ class FindLocationTests(unittest.TestCase):
             {"label": "3", "latitude": 1, "longitude": 1},
         ])
 
+    def test_says_when_the_coordinates_come_from_the_stand_in(self):
+        post = service(200, {"status": "ok", "results": [
+            {"label": "Florastraße 1, Berlin", "latitude": 52.56, "longitude": 13.41, "source": "dummy"},
+        ]})
+        answer = tools.find_location(SETTINGS, query="Florastraße 1, Berlin", post=post)
+        self.assertTrue(answer["demo_data"])
+        self.assertIn("Stand-in", answer["notes"])
+        self.assertEqual(answer["results"], [{"label": "Florastraße 1, Berlin", "latitude": 52.56, "longitude": 13.41}])
+
     def test_nothing_found_and_no_answer(self):
         self.assertEqual(tools.find_location(SETTINGS, query="Xyz", post=service(200, {"status": "no_results", "results": []})),
                          {"status": "no_results", "results": []})
@@ -140,6 +149,87 @@ class FindLocationTests(unittest.TestCase):
         post = service(200, {})
         self.assertEqual(tools.find_location(SETTINGS, query="  ", post=post)["status"], "invalid")
         self.assertEqual(post.calls, [])
+
+
+FLIGHT = {
+    "id": "dummy-a", "legs": [{"origin": "Berlin", "destination": "Lissabon", "departure": "2027-05-20T06:40:00+02:00",
+                               "arrival": "2027-05-20T09:35:00+01:00"}],
+    "offers": [{"provider": "dummy", "price": {"amount": 160.0, "currency": "EUR", "basis": "per_person"}}],
+    "inbound": None,
+}
+HOME = {"origin_latitude": 52.57, "origin_longitude": 13.41, "destination_latitude": 52.36, "destination_longitude": 13.5}
+
+
+class SearchFlightsTests(unittest.TestCase):
+    def test_asks_the_route_calculator_for_a_round_trip(self):
+        post = service(200, {"status": "ok", "journeys": [FLIGHT], "no_results": None, "error": None})
+        found = tools.search_flights(SETTINGS, origin="Berlin", destination="Lissabon", departure_earliest="2027-05-20",
+                                     return_earliest="2027-05-24", travelers=2, max_price_eur=900, max_stops=0, post=post)
+        self.assertEqual((found["status"], found["journeys"], found["demo_data"]), ("ok", [FLIGHT], True))
+        call = post.calls[0]
+        self.assertEqual(call["url"], "http://planner:8001/plan")
+        self.assertEqual(call["body"]["departure"], {"earliest": "2027-05-20", "latest": "2027-05-20"})
+        self.assertEqual(call["body"]["return"], {"earliest": "2027-05-24", "latest": "2027-05-24"})
+        self.assertEqual(call["body"]["max_price"], {"amount": 900.0, "currency": "EUR", "basis": "trip_total"})
+        self.assertEqual((call["body"]["max_stops"], call["body"]["modes"]), (0, ["flight"]))
+
+    def test_one_way_nothing_found_and_failures(self):
+        post = service(200, {"status": "no_results", "journeys": [], "no_results": {"reason": "budget"}})
+        found = tools.search_flights(SETTINGS, origin="Berlin", destination="Lissabon", departure_earliest="2027-05-20",
+                                     post=post)
+        self.assertEqual((found["status"], found["no_results"]), ("no_results", {"reason": "budget"}))
+        self.assertIsNone(post.calls[0]["body"]["return"])
+        for status, body in ((None, None), (502, None), (200, {"status": "error", "error": {"code": "provider_unavailable"}})):
+            self.assertEqual(tools.search_flights(SETTINGS, origin="A", destination="B", departure_earliest="2027-05-20",
+                                                  post=service(status, body))["status"], "unavailable")
+        rejected = tools.search_flights(SETTINGS, origin="A", destination="B", departure_earliest="20.05.",
+                                        post=service(400, {"error": {"fields": {"departure": ["bad date"]}}}))
+        self.assertEqual(rejected["status"], "invalid")
+        self.assertIn("bad date", rejected["message"])
+
+
+class LocalWayTests(unittest.TestCase):
+    def test_transit_and_taxi_need_exactly_one_time(self):
+        for tool in (tools.transit_connections, tools.taxi_estimate):
+            post = service(200, {})
+            self.assertEqual(tool(SETTINGS, **HOME, post=post)["status"], "invalid")
+            self.assertEqual(tool(SETTINGS, **HOME, arrive_by="x", depart_after="y", post=post)["status"], "invalid")
+            self.assertEqual(post.calls, [])
+
+    def test_transit_passes_the_timetable_on_and_says_when_it_is_missing(self):
+        ride = {"mode": "transit", "is_estimate": False}
+        post = service(200, {"status": "ok", "connections": [ride], "walk": None, "source": "transitous"})
+        found = tools.transit_connections(SETTINGS, **HOME, arrive_by="2027-05-20T04:40:00+02:00", post=post)
+        self.assertEqual((found["status"], found["connections"]), ("ok", [ride]))
+        self.assertEqual(post.calls[0]["url"], "http://planner:8001/components/transit")
+        self.assertEqual(post.calls[0]["body"]["arrive_by"], "2027-05-20T04:40:00+02:00")
+        missing = tools.transit_connections(SETTINGS, **HOME, arrive_by="x", post=service(200, {
+            "status": "unavailable", "connections": [], "error": {"code": "not_configured", "message": "No timetable"}}))
+        self.assertEqual((missing["status"], missing["message"]), ("unavailable", "No timetable"))
+
+    def test_taxi_is_an_estimate(self):
+        estimate = {"is_estimate": True, "price": {"amount": 61.0, "currency": "EUR"}}
+        found = tools.taxi_estimate(SETTINGS, **HOME, depart_after="2027-05-20T10:05:00+01:00",
+                                    post=service(200, {"status": "ok", "estimate": estimate}))
+        self.assertEqual(found["estimate"], estimate)
+        self.assertIn("estimate", found["notes"])
+
+
+class DoorToDoorTests(unittest.TestCase):
+    def test_hands_the_option_to_the_route_calculator_unchanged(self):
+        post = service(200, {"status": "ok", "trip": {"status": "complete"}})
+        home = {"latitude": 52.57, "longitude": 13.41, "label": "Florastraße 10"}
+        found = tools.plan_door_to_door(SETTINGS, journey=FLIGHT, travelers=2, home=home, post=post)
+        self.assertEqual(found, {"status": "ok", "trip": {"status": "complete"}})
+        self.assertEqual(post.calls[0]["url"], "http://planner:8001/trip")
+        self.assertEqual(post.calls[0]["body"], {"journey": FLIGHT, "travelers": 2, "home": home})
+
+    def test_no_option_no_call(self):
+        post = service(200, {})
+        self.assertEqual(tools.plan_door_to_door(SETTINGS, journey={"legs": []}, post=post)["status"], "invalid")
+        self.assertEqual(post.calls, [])
+        self.assertEqual(tools.plan_door_to_door(SETTINGS, journey=FLIGHT, post=service(None, None))["status"],
+                         "unavailable")
 
 
 if __name__ == "__main__":

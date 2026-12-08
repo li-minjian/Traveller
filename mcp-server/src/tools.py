@@ -153,9 +153,180 @@ def find_location(settings: Settings, *, query: str, near: str | None = None, po
     )
     if status != 200 or not isinstance(answer, dict) or answer.get("status") == "error":
         return {"status": "unavailable", "message": "The address search cannot be reached right now.", "results": []}
-    results = [
-        {"label": item.get("label") or query, "latitude": item["latitude"], "longitude": item["longitude"]}
-        for item in (answer.get("results") or [])
+    found = [
+        item for item in (answer.get("results") or [])
         if isinstance(item, dict) and "latitude" in item and "longitude" in item
     ][:3]
-    return {"status": "ok" if results else "no_results", "results": results}
+    results = [
+        {"label": item.get("label") or query, "latitude": item["latitude"], "longitude": item["longitude"]}
+        for item in found
+    ]
+    reply = {"status": "ok" if results else "no_results", "results": results}
+    if any(item.get("source") == "dummy" for item in found):
+        # The planner's stand-in (GEOCODER=dummy) guesses a point near the city centre.
+        reply["demo_data"] = True
+        reply["notes"] = "Stand-in address search: the coordinates are only near the named city, not the real address."
+    return reply
+
+
+# --- The components and the route calculator of the Journey Planner (#188) ---------------------
+#
+# These four tools answer from the Journey Planner (docs/PLANNER_COMPONENTS.md). They pass the
+# planner's data on unchanged, so a client can hand a flight option to `plan_door_to_door` as it
+# came. Every price and time in the answers comes from a source or is marked `is_estimate`.
+
+
+def _planner(settings: Settings, path: str, body: dict, post, what: str) -> tuple[dict | None, dict | None]:
+    """(answer, None), or (None, the tool's answer) when the planner rejected or missed the call."""
+    status, answer = post(settings.planner_url.rstrip("/") + path, body, settings.timeout_seconds)
+    if status == 400:
+        error = answer.get("error", {}) if isinstance(answer, dict) else {}
+        detail = error.get("fields") or error.get("message") or {}
+        return None, {"status": "invalid",
+                      "message": f"The {what} rejected the request: " + json.dumps(detail, ensure_ascii=False)}
+    if status != 200 or not isinstance(answer, dict) or answer.get("status") == "error":
+        return None, {"status": "unavailable", "message": f"The {what} cannot be reached right now."}
+    return answer, None
+
+
+def _point(latitude: float, longitude: float, label: str | None = None) -> dict:
+    return {"latitude": float(latitude), "longitude": float(longitude), "label": label or None}
+
+
+def _one_time(arrive_by: str | None, depart_after: str | None) -> dict | None:
+    if bool(arrive_by) == bool(depart_after):
+        return None
+    return {"arrive_by": arrive_by} if arrive_by else {"depart_after": depart_after}
+
+
+def search_flights(
+    settings: Settings,
+    *,
+    origin: str,
+    destination: str,
+    departure_earliest: str,
+    departure_latest: str | None = None,
+    return_earliest: str | None = None,
+    return_latest: str | None = None,
+    travelers: int = 1,
+    max_price_eur: float | None = None,
+    max_price_basis: str = "trip_total",
+    max_stops: int | None = None,
+    post=post_json,
+) -> dict:
+    body = {
+        "origin": str(origin)[:100],
+        "destination": str(destination)[:100],
+        "departure": {"earliest": departure_earliest, "latest": departure_latest or departure_earliest},
+        "return": (
+            {"earliest": return_earliest, "latest": return_latest or return_earliest} if return_earliest else None
+        ),
+        "travelers": max(1, min(int(travelers), 9)),
+        "max_price": (
+            {"amount": float(max_price_eur), "currency": "EUR",
+             "basis": max_price_basis if max_price_basis in ("trip_total", "per_person") else "trip_total"}
+            if max_price_eur else None
+        ),
+        "max_stops": max_stops,
+        "modes": ["flight"],
+    }
+    answer, failed = _planner(settings, "/plan", body, post, "flight search")
+    if failed:
+        return {**failed, "journeys": []}
+    journeys = answer.get("journeys") or []
+    demo = any(
+        offer.get("provider") == "dummy"
+        for journey in journeys
+        for flight in (journey, journey.get("inbound") or {})
+        for offer in flight.get("offers") or []
+    )
+    return {
+        "status": "ok" if journeys else "no_results",
+        "journeys": journeys,
+        "no_results": answer.get("no_results"),
+        "demo_data": demo,
+        "notes": ("At most five options, best first (price, then duration). `price` is per person unless its "
+                  "basis says otherwise; `total_price` covers outbound and return. Offers from provider "
+                  "'dummy' are invented demo flights."),
+    }
+
+
+def transit_connections(
+    settings: Settings,
+    *,
+    origin_latitude: float,
+    origin_longitude: float,
+    destination_latitude: float,
+    destination_longitude: float,
+    origin_label: str | None = None,
+    destination_label: str | None = None,
+    arrive_by: str | None = None,
+    depart_after: str | None = None,
+    post=post_json,
+) -> dict:
+    time = _one_time(arrive_by, depart_after)
+    if time is None:
+        return {"status": "invalid", "message": "Give exactly one of arrive_by and depart_after.",
+                "connections": [], "walk": None}
+    body = {"origin": _point(origin_latitude, origin_longitude, origin_label),
+            "destination": _point(destination_latitude, destination_longitude, destination_label), **time}
+    answer, failed = _planner(settings, "/components/transit", body, post, "timetable")
+    if failed:
+        return {**failed, "connections": [], "walk": None}
+    if answer.get("status") == "unavailable":
+        return {"status": "unavailable", "message": (answer.get("error") or {}).get("message"),
+                "connections": [], "walk": None}
+    return {"status": answer.get("status"), "connections": answer.get("connections") or [],
+            "walk": answer.get("walk"), "source": answer.get("source"),
+            "notes": "Timetable connections of local public transport; fares are not known."}
+
+
+def taxi_estimate(
+    settings: Settings,
+    *,
+    origin_latitude: float,
+    origin_longitude: float,
+    destination_latitude: float,
+    destination_longitude: float,
+    origin_label: str | None = None,
+    destination_label: str | None = None,
+    arrive_by: str | None = None,
+    depart_after: str | None = None,
+    post=post_json,
+) -> dict:
+    time = _one_time(arrive_by, depart_after)
+    if time is None:
+        return {"status": "invalid", "message": "Give exactly one of arrive_by and depart_after."}
+    body = {"origin": _point(origin_latitude, origin_longitude, origin_label),
+            "destination": _point(destination_latitude, destination_longitude, destination_label), **time}
+    answer, failed = _planner(settings, "/components/taxi", body, post, "taxi estimate")
+    if failed:
+        return failed
+    return {"status": "ok", "estimate": answer.get("estimate"),
+            "notes": "An estimate from the distance, not a fare of a taxi company."}
+
+
+def plan_door_to_door(
+    settings: Settings,
+    *,
+    journey: dict,
+    travelers: int = 1,
+    home: dict | None = None,
+    stay: dict | None = None,
+    stay_price: dict | None = None,
+    budget: dict | None = None,
+    ways: dict | None = None,
+    post=post_json,
+) -> dict:
+    if not isinstance(journey, dict) or not journey.get("legs"):
+        return {"status": "invalid", "message": "journey must be one option of search_flights, unchanged.",
+                "trip": None}
+    body = {"journey": journey, "travelers": max(1, min(int(travelers), 9))}
+    for name, value in (("home", home), ("stay", stay), ("stay_price", stay_price), ("budget", budget),
+                        ("ways", ways)):
+        if value:
+            body[name] = value
+    answer, failed = _planner(settings, "/trip", body, post, "route calculator")
+    if failed:
+        return {**failed, "trip": None}
+    return {"status": "ok", "trip": answer.get("trip")}

@@ -57,6 +57,8 @@ LIST_LENGTH = 6
 #: Coordinates of a search must lie this close to a point the code knows.
 KNOWN_POINT_METRES = 400
 HISTORY_LENGTH = 10
+#: The tools of the MCP server this conversation hands to the LLM.
+GUIDED_TOOLS = ("search_places", "find_location")
 _ASK = re.compile(r"^\s*ASK:\s*([a-z_]+)\s*$", re.IGNORECASE | re.MULTILINE)
 _SPLIT = re.compile(r"^\s*-{3,}\s*$", re.MULTILINE)
 _CLOCK = re.compile(r"\b\d{1,2}[:.]\d{2}\b")
@@ -284,7 +286,9 @@ def run(
         state, itinerary, suggestions=suggestions, done=done, not_used=not_used, must_ask=must_ask,
         tab_day=tab_day, talk_day=talk_day, has_blocks=bool(blocks),
     )
-    tools = [*_with_day(toolbox.tools()), NOTE_TOPIC]
+    # The MCP server also offers the planner's tools for the agentic mode (backend/agentic/);
+    # the guided chat keeps to its two.
+    tools = [*_with_day([tool for tool in toolbox.tools() if tool.name in GUIDED_TOOLS]), NOTE_TOPIC]
     outcome = llm.run_tools(
         [*history[-HISTORY_LENGTH:], Message("user", text or "(Der Nutzer hat in der Oberfläche etwas angeklickt.)")],
         system=prompts.conversation_system(situation=data),

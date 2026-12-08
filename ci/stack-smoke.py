@@ -226,7 +226,11 @@ class StackSmokeTest(unittest.TestCase):
         from agent.toolbox import McpToolBox
 
         box = McpToolBox(os.environ["MCP_SERVER_URL"], timeout_seconds=15)
-        self.assertEqual({tool.name for tool in box.tools()}, {"search_places", "find_location"})
+        self.assertEqual({tool.name for tool in box.tools()}, {
+            # The guided chat uses the first two (agent/conversation.py), the agentic mode all of them.
+            "search_places", "find_location",
+            "search_flights", "transit_connections", "taxi_estimate", "plan_door_to_door",
+        })
         found = box.call("search_places", {
             "kind": "accommodation", "latitude": 38.7223, "longitude": -9.1393, "category": "hotel", "limit": 2,
         })
