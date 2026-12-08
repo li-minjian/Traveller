@@ -472,6 +472,111 @@ export type TripItinerary = {
  */
 export type ApiErrorKind = 'unreachable' | 'unavailable' | 'http';
 
+/* ── The agentic mode (backend/agentic) ─────────────────────────────────── */
+
+export type AgentPrice = { amount: number; currency: string };
+
+/** One part of a proposed trip, or a local way: always from a tool result. */
+export type AgentSection = {
+  kind: string;
+  label: string;
+  /** Times, durations and prices are estimates, not from a timetable or an offer. */
+  is_estimate: boolean;
+  /** Invented demo data (stand-in flights, sample places, stand-in addresses). */
+  demo_data: boolean;
+  price: AgentPrice | null;
+  source: string | string[] | null;
+  departure?: string;
+  arrival?: string;
+  mode?: string;
+  detail?: string;
+  duration_minutes?: number;
+  flight_id?: string;
+  nights?: number;
+  place?: AgentPlace;
+  id?: string;
+};
+
+export type AgentPlace = {
+  id: string;
+  name: string | null;
+  kind: string | null;
+  category: string | null;
+  stars: number | null;
+  address: string | null;
+  distance_m: number | null;
+  website: string | null;
+  coordinates: Coordinates | null;
+  demo_data: boolean;
+};
+
+export type AgentProposal = {
+  task: 'trip' | 'local_way' | 'places';
+  title: string;
+  summary: string;
+  /** "model": the model's text, its numbers checked against the tool results; "code": written by the backend. */
+  summary_source: 'model' | 'code';
+  sections: AgentSection[];
+  ways: AgentSection[];
+  places: AgentPlace[];
+  costs: {
+    currency: string;
+    known_total: number;
+    estimated_share: number;
+    unpriced: string[];
+  } | null;
+  budget: {
+    limit: number;
+    currency: string;
+    status: 'within' | 'over' | 'unknown';
+    remaining: number;
+  } | null;
+  flags: {
+    estimates: string[];
+    demo_data: string[];
+    missing: string[];
+    unavailable: string[];
+    not_found: string[];
+    not_planned: string[];
+  };
+  open_points: string[];
+  /** Always says that nothing is booked. */
+  booking: string;
+  run?: AgentRunSummary;
+};
+
+export type AgentRunSummary = {
+  model_calls: number;
+  tool_calls: number;
+  specialist_calls: number;
+  duration_ms: number;
+  stops: string[];
+};
+
+export type AgentQuestion = { field: string; question: string };
+
+export type AgentMessage = {
+  id: string;
+  role: 'user' | 'assistant';
+  kind: 'text' | 'questions' | 'proposal';
+  content: string;
+  questions: AgentQuestion[] | null;
+  proposal: AgentProposal | null;
+  /** ISO 8601 timestamp in UTC. */
+  created_at: string;
+};
+
+export type AgentConversation = {
+  id: string;
+  created_at: string;
+  messages: AgentMessage[];
+};
+
+export type AgentTurn = {
+  user_message: AgentMessage;
+  reply: AgentMessage;
+};
+
 export class ApiError extends Error {
   readonly kind: ApiErrorKind;
   readonly status: number | null;
@@ -643,6 +748,31 @@ export const backend = {
    */
   listPlaces: (signal?: AbortSignal) =>
     request<Paginated<Place>>('/places/', { signal }),
+
+  /** A conversation of the agentic mode (backend/agentic). */
+  createAgentConversation: (signal?: AbortSignal) =>
+    request<AgentConversation>('/agent-conversations/', {
+      method: 'POST',
+      body: JSON.stringify({}),
+      signal,
+    }),
+
+  getAgentConversation: (id: string, signal?: AbortSignal) =>
+    request<AgentConversation>(
+      `/agent-conversations/${encodeURIComponent(id)}/`,
+      { signal },
+    ),
+
+  /**
+   * One turn of the agentic mode: questions or a proposal. Takes up to about
+   * two minutes. Answers 503 `agent_unavailable` without a tool-capable model
+   * and 409 `conversation_busy` while another message of it runs.
+   */
+  sendAgentMessage: (id: string, text: string, signal?: AbortSignal) =>
+    request<AgentTurn>(
+      `/agent-conversations/${encodeURIComponent(id)}/messages/`,
+      { method: 'POST', body: JSON.stringify({ text }), signal },
+    ),
 
   listReferenceCases: (query: ReferenceCaseQuery = {}, signal?: AbortSignal) => {
     const params = new URLSearchParams();

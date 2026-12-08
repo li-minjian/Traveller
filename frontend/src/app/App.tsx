@@ -9,7 +9,7 @@ import {
   createBrowserRouter,
   useLocation,
 } from 'react-router';
-import { ChatPage } from '../features/Chat';
+import { ChatPage } from '../features/ChatPage';
 import { SystemStatusPage } from '../features/SystemStatus';
 
 function Layout() {

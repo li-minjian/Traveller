@@ -4,7 +4,7 @@ import { cleanup, render, screen, waitFor, within } from '@testing-library/react
 import userEvent from '@testing-library/user-event';
 import { setupServer } from 'msw/node';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { ChatPage } from '../src/features/Chat';
+import { ChatPage } from '../src/features/ChatPage';
 import { createMockHandlers } from '../src/mocks/handlers';
 import type { MockScenario } from '../src/mocks/handlers';
 

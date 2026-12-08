@@ -190,7 +190,11 @@ type Start = { fresh: boolean };
 /** The running chat request; a click on a connection has no text. */
 type Pending = { text: string | null };
 
-export function ChatPage() {
+/**
+ * The guided chat: question, choice to click, search result.
+ * `modeSwitch` goes into its header (features/ChatPage.tsx).
+ */
+export function GuidedChat({ modeSwitch }: { modeSwitch?: ReactNode } = {}) {
   const inputId = useId();
   const { container, columns, dragging, handle } = useColumns();
   const list = useRef<HTMLDivElement>(null);
@@ -756,6 +760,7 @@ export function ChatPage() {
             >
               Traveller
             </h2>
+            {modeSwitch}
 
             <div className="ml-auto flex items-center gap-0.5">
               <button

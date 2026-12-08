@@ -1,4 +1,5 @@
 import { setupWorker } from 'msw/browser';
+import { createAgentHandlers } from './agent';
 import { createMockHandlers } from './handlers';
 import type { MockScenario } from './handlers';
 
@@ -8,7 +9,9 @@ export async function startMockApi() {
     requested === 'empty' || requested === 'backend-error' || requested === 'api-error'
       ? requested
       : 'success';
-  const worker = setupWorker(...createMockHandlers({
+  const agent = createAgentHandlers({ responseDelay: 1200 });
+  // The agentic mode's handlers first: the guided ones end with a catch-all 404.
+  const worker = setupWorker(...agent.handlers, ...createMockHandlers({
     scenario, storage: sessionStorage, responseDelay: 400,
   }));
   await worker.start({
