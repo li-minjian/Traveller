@@ -3,8 +3,10 @@ import { TextArea } from '@astryxdesign/core/TextArea';
 import { Theme } from '@astryxdesign/core/theme';
 import { neutralTheme } from '@astryxdesign/theme-neutral/built';
 import { ArrowUpRight, MapPin, Route, Wallet } from 'lucide-react';
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router';
+import '@astryxdesign/core/astryx.css';
+import '@astryxdesign/theme-neutral/theme.css';
 
 const examples = [
   'A long weekend in Lisbon',
@@ -14,6 +16,7 @@ const examples = [
 
 export function LandingPage() {
   const [draft, setDraft] = useState('');
+  const composer = useRef<HTMLTextAreaElement>(null);
   const navigate = useNavigate();
 
   function reviewRequest() {
@@ -43,6 +46,7 @@ export function LandingPage() {
             }}
           >
             <TextArea
+              ref={composer}
               label="Where would you like to go?"
               placeholder="Tell us where you want to go, when, or what you have in mind…"
               rows={3}
@@ -64,7 +68,14 @@ export function LandingPage() {
           </form>
           <div className="mt-5 flex flex-wrap justify-center gap-2" aria-label="Example travel ideas">
             {examples.map((example) => (
-              <Button key={example} label={example} onClick={() => setDraft(example)} />
+              <Button
+                key={example}
+                label={example}
+                onClick={() => {
+                  setDraft(example);
+                  composer.current?.focus();
+                }}
+              />
             ))}
           </div>
           <Link className="mt-7 inline-flex items-center gap-1 text-sm font-semibold text-teal underline-offset-4 hover:underline" to="/chat">

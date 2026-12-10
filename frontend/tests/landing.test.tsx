@@ -44,10 +44,14 @@ describe('Traveller landing page', () => {
     expect(await screen.findByText('Weekend in Rome')).toBeTruthy();
   });
 
-  it('fills an example without navigating', async () => {
+  it('fills and focuses the draft without navigating when a keyboard user selects an example', async () => {
     const user = openLanding();
-    await user.click(screen.getByRole('button', { name: 'A long weekend in Lisbon' }));
-    expect(screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'Where would you like to go?' }).value).toBe('A long weekend in Lisbon');
+    const example = screen.getByRole('button', { name: 'A long weekend in Lisbon' });
+    const composer = screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'Where would you like to go?' });
+    example.focus();
+    await user.keyboard('{Enter}');
+    expect(composer.value).toBe('A long weekend in Lisbon');
+    expect(document.activeElement).toBe(composer);
   });
 
   it('allows guests to open the planner directly', async () => {
