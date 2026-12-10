@@ -44,3 +44,18 @@ Die neutralen Komponenten eignen sich für den begrenzten lokalen Einsatz.
 Die Vite-Warnungen zu großen Chunks und Direktiven des Herstellers bleiben
 beobachtbar. Settings, Kontrast und finale Design-Abnahme haben eigene
 Prüfkriterien.
+
+## Landing R2
+
+`/` zeigt Hero mit Composer, Einstieg und Reiseideen, anschließend
+Funktionsübersicht, Workspace-Vorschau, Abschlussaktion und Footer. Die
+Originalillustrationen aus R2 liegen als SVG-Sprite beim Landing-Code.
+Die Vorschau kennzeichnet die Beispieldaten als Illustration. Ideen und
+Beispiele befüllen den Composer und geben ihm den Fokus zurück. Sign-in
+bleibt bis zur Integration aus #180 deaktiviert. Der Gastzugang und der
+Status-Link verwenden die bestehenden Routen.
+
+Die Seite verwendet die bereits geladene Inter Variable. Bei 621–950 px
+und ab 1550 px begrenzt sie die Überschrift geringfügig, damit die
+zweiteilige Setzung mit dieser Schrift in den vorgesehenen Ausschnitt
+passt. Weiß auf den Illustrationen erhält einen dunkleren Verlauf.
