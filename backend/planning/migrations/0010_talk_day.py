@@ -13,6 +13,6 @@ class Migration(migrations.Migration):
         migrations.AddField(
             model_name='planningsession',
             name='talk_day',
-            field=models.CharField(blank=True, default='', max_length=10),
+            field=models.CharField(blank=True, default='', db_default='', max_length=10),
         ),
     ]

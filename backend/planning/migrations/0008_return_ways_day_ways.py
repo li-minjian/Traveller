@@ -18,17 +18,17 @@ class Migration(migrations.Migration):
         migrations.AddField(
             model_name='planningsession',
             name='day_ways',
-            field=models.JSONField(blank=True, default=dict),
+            field=models.JSONField(blank=True, default=dict, db_default={}),
         ),
         migrations.AddField(
             model_name='planningsession',
             name='return_access_mode',
-            field=models.CharField(default='transit', max_length=10),
+            field=models.CharField(default='transit', db_default='transit', max_length=10),
         ),
         migrations.AddField(
             model_name='planningsession',
             name='return_egress_mode',
-            field=models.CharField(default='transit', max_length=10),
+            field=models.CharField(default='transit', db_default='transit', max_length=10),
         ),
         migrations.AlterField(
             model_name='route',

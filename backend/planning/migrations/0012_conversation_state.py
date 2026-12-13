@@ -13,7 +13,7 @@ class Migration(migrations.Migration):
         migrations.AddField(
             model_name='planningsession',
             name='asked_topic',
-            field=models.CharField(blank=True, default='', max_length=20),
+            field=models.CharField(blank=True, default='', db_default='', max_length=20),
         ),
         migrations.AddField(
             model_name='planningsession',
@@ -23,6 +23,6 @@ class Migration(migrations.Migration):
         migrations.AddField(
             model_name='planningsession',
             name='topic_notes',
-            field=models.JSONField(blank=True, default=dict),
+            field=models.JSONField(blank=True, default=dict, db_default={}),
         ),
     ]

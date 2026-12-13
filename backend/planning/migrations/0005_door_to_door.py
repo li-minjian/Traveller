@@ -14,12 +14,12 @@ class Migration(migrations.Migration):
         migrations.AddField(
             model_name='planningsession',
             name='access_mode',
-            field=models.CharField(default='transit', max_length=10),
+            field=models.CharField(default='transit', db_default='transit', max_length=10),
         ),
         migrations.AddField(
             model_name='planningsession',
             name='egress_mode',
-            field=models.CharField(default='transit', max_length=10),
+            field=models.CharField(default='transit', db_default='transit', max_length=10),
         ),
         migrations.CreateModel(
             name='Route',
