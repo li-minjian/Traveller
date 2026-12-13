@@ -40,6 +40,8 @@ steps:
       - 'BACKEND_KEY_VERSION=${_BACKEND_KEY_VERSION}'
       - 'PLANNER_KEY_VERSION=${_PLANNER_KEY_VERSION}'
       - 'BACKEND_HOST=${_BACKEND_HOST}'
+      - 'LLM_PROVIDER=${_LLM_PROVIDER}'
+      - 'LLM_MODEL=${_LLM_MODEL}'
 substitutions:
   _REGION: europe-west1
   _ARTIFACT_REPO: cloud-run-source-deploy
@@ -52,6 +54,8 @@ substitutions:
   _BACKEND_KEY_VERSION: '1'
   _PLANNER_KEY_VERSION: '1'
   _BACKEND_HOST: ''
+  _LLM_PROVIDER: 'offline'
+  _LLM_MODEL: ''
 options:
   logging: CLOUD_LOGGING_ONLY
 timeout: 900s

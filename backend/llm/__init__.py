@@ -9,6 +9,8 @@
 Which provider answers is configuration (LLM_PROVIDER), see docs/DEVELOPMENT.md.
 """
 
+import re
+
 from django.conf import settings
 from django.core.exceptions import ImproperlyConfigured
 
@@ -50,14 +52,30 @@ def get_llm_client() -> LLMClient:
 
         return OfflineLLM()
     if provider == "gemini":
-        if not settings.LLM_API_KEY:
-            raise ImproperlyConfigured("LLM_PROVIDER=gemini requires LLM_API_KEY.")
         from llm.gemini import GeminiClient
 
+        auth_mode = settings.LLM_GEMINI_AUTH
+        endpoint = settings.LLM_ENDPOINT
+        api_key = settings.LLM_API_KEY
+        if auth_mode == "adc":
+            project, location = settings.LLM_GEMINI_PROJECT, settings.LLM_GEMINI_LOCATION
+            if not re.fullmatch(r"[a-z][a-z0-9-]*[a-z0-9]|[0-9]+", project) or not re.fullmatch(
+                r"[a-z][a-z0-9-]*", location
+            ):
+                raise ImproperlyConfigured("Gemini ADC requires a valid LLM_GEMINI_PROJECT and LLM_GEMINI_LOCATION.")
+            host = "aiplatform.googleapis.com" if location == "global" else f"{location}-aiplatform.googleapis.com"
+            endpoint = f"https://{host}/v1/projects/{project}/locations/{location}/publishers/google/models/{{model}}:generateContent"
+            api_key = ""
+        elif auth_mode != "api-key":
+            raise ImproperlyConfigured("LLM_GEMINI_AUTH must be api-key or adc.")
+        elif not api_key:
+            raise ImproperlyConfigured("Gemini API-key authentication requires LLM_API_KEY.")
+
         return GeminiClient(
-            api_key=settings.LLM_API_KEY,
+            api_key=api_key,
             model=settings.LLM_MODEL,
-            endpoint=settings.LLM_ENDPOINT,
+            endpoint=endpoint,
+            max_output_tokens=settings.LLM_MAX_OUTPUT_TOKENS,
             timeout_seconds=settings.LLM_TIMEOUT_SECONDS,
             max_attempts=settings.LLM_MAX_ATTEMPTS,
             rate_limit_wait_seconds=settings.LLM_RATE_LIMIT_WAIT_SECONDS,

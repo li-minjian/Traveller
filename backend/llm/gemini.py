@@ -1,18 +1,10 @@
-"""Gemini over its REST API, authenticated with an API key.
-
-The default address is the Gemini platform of Google Cloud (Agent Platform,
-formerly Vertex AI). Its API keys belong to a service account of the Cloud
-project; that account needs the role "Agent Platform User". The Gemini API of
-AI Studio takes the same request at a different address, see LLM_ENDPOINT in
-docs/DEVELOPMENT.md.
-
-Uses only the standard library, so no extra dependency is needed.
-"""
+"""Gemini REST client using an API key locally or ADC on the standard endpoint."""
 
 import json
 import socket
 import urllib.error
 import urllib.request
+from functools import lru_cache, partial
 
 from llm.base import (
     Generation,
@@ -30,6 +22,16 @@ from llm.base import (
 _ROLES = {"user": "user", "assistant": "model"}
 
 
+@lru_cache(maxsize=1)
+def _adc_credentials():
+    from google.auth import default
+    from google.auth.transport.urllib3 import Request
+
+    request = partial(Request(), timeout=5)
+    credentials, _ = default(scopes=("https://www.googleapis.com/auth/cloud-platform",), request=request)
+    return credentials, request
+
+
 class GeminiClient(LLMClient):
     supports_tools = True
 
@@ -42,6 +44,7 @@ class GeminiClient(LLMClient):
         timeout_seconds: float,
         max_attempts: int = 2,
         rate_limit_wait_seconds: float = 2.0,
+        max_output_tokens: int = 0,
     ):
         super().__init__(max_attempts=max_attempts, rate_limit_wait_seconds=rate_limit_wait_seconds)
         self.model = model
@@ -49,6 +52,7 @@ class GeminiClient(LLMClient):
         # `endpoint` is a URL with the placeholder {model}.
         self._url = endpoint.replace("{model}", model)
         self._timeout = timeout_seconds
+        self._max_output_tokens = max_output_tokens
 
     def _generate(
         self, messages: list[Message], system: str | None, schema: dict | None
@@ -130,12 +134,27 @@ class GeminiClient(LLMClient):
         })
 
     def _post(self, body: dict) -> dict:
+        if self._max_output_tokens:
+            body.setdefault("generationConfig", {})["maxOutputTokens"] = self._max_output_tokens
+        auth_headers = {}
+        if self._api_key:
+            auth_headers["x-goog-api-key"] = self._api_key
+        else:
+            from google.auth.exceptions import GoogleAuthError
+
+            try:
+                credentials, auth_request = _adc_credentials()
+                credentials.before_request(auth_request, "POST", self._url, auth_headers)
+            except GoogleAuthError:
+                raise LLMUnavailable("Gemini could not obtain Application Default Credentials.") from None
         request = urllib.request.Request(
             self._url,
             data=json.dumps(body).encode("utf-8"),
-            headers={"Content-Type": "application/json", "x-goog-api-key": self._api_key},
+            headers={"Content-Type": "application/json"},
             method="POST",
         )
+        for name, value in auth_headers.items():
+            request.add_unredirected_header(name, value)
         try:
             with urllib.request.urlopen(request, timeout=self._timeout) as response:
                 payload = response.read()
@@ -149,7 +168,7 @@ class GeminiClient(LLMClient):
                 raise LLMUnavailable(f"The LLM provider answered with {error.code}.") from None
             raise LLMError(
                 f"The LLM provider rejected the request with {error.code}. "
-                "Check LLM_API_KEY and LLM_MODEL."
+                "Check Gemini credentials, project permissions, and LLM_MODEL."
             ) from None
         except (TimeoutError, socket.timeout):
             raise LLMTimeout("The LLM provider did not answer in time.") from None
@@ -166,7 +185,7 @@ class GeminiClient(LLMClient):
 def _read_generation(payload: dict) -> Generation:
     try:
         parts = payload["candidates"][0]["content"]["parts"]
-        text = "".join(part.get("text", "") for part in parts)
+        text = "".join(part.get("text", "") for part in parts if not part.get("thought"))
     except (KeyError, IndexError, TypeError, AttributeError):
         # Also the case when the prompt or the answer was blocked.
         raise LLMInvalidResponse("The LLM provider returned no candidate text.") from None

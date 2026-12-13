@@ -6,8 +6,15 @@ psycopg[binary]==3.3.8
 python-dotenv==1.2.4
 
 gunicorn==27.0.1
+google-auth==2.63.5
+urllib3==2.8.0
 
 # Transitive Abhängigkeiten
 asgiref==3.13.0
+cffi==2.1.1
+cryptography==51.0.1
+pyasn1==0.6.5
+pyasn1-modules==0.4.2
+pycparser==3.12
 psycopg-binary==3.3.8
 sqlparse==0.6.1

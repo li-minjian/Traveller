@@ -174,6 +174,33 @@ class GeminiClientTests(SimpleTestCase):
         self.assertIn("input_tokens=12 output_tokens=5", logs.output[0])
         self.assertNotIn("test-key-123", "\n".join(logs.output))
 
+    def test_adc_sends_a_nonredirected_bearer_and_bounded_output(self):
+        from google.oauth2.credentials import Credentials
+
+        credentials = Credentials(token="synthetic-access-token")
+        with (
+            patch("llm.gemini._adc_credentials", return_value=(credentials, None)),
+            patch("llm.gemini.urllib.request.urlopen", return_value=_http_response(GEMINI_ANSWER)) as urlopen,
+        ):
+            result = self.make_client(api_key="", max_output_tokens=1024).structured(HELLO, schema=SCHEMA)
+        self.assertEqual(result, {"city": "Lisbon"})
+        request = urlopen.call_args.args[0]
+        self.assertEqual(request.unredirected_hdrs.get("Authorization"), "Bearer synthetic-access-token")
+        self.assertIsNone(request.get_header("X-goog-api-key"))
+        self.assertEqual(json.loads(request.data)["generationConfig"]["maxOutputTokens"], 1024)
+
+    def test_adc_failure_is_handled_without_sending_a_model_request(self):
+        from google.auth.exceptions import DefaultCredentialsError
+
+        with (
+            patch("llm.gemini._adc_credentials", side_effect=DefaultCredentialsError("private detail")),
+            patch("llm.gemini.urllib.request.urlopen") as urlopen,
+            self.assertRaises(LLMUnavailable) as raised,
+        ):
+            self.make_client(api_key="").chat(HELLO)
+        self.assertNotIn("private detail", str(raised.exception))
+        urlopen.assert_not_called()
+
     def test_plain_chat_sends_no_generation_config(self):
         answer = {"candidates": [{"content": {"parts": [{"text": "Hi"}]}}]}
         with (
@@ -245,6 +272,21 @@ class FactoryTests(SimpleTestCase):
         self.assertIsInstance(client, GeminiClient)
         self.assertEqual(client.model, "m")
         self.assertEqual(client._url, "https://llm.example.invalid/x/m:generateContent")
+
+    @override_settings(
+        LLM_PROVIDER="gemini", LLM_GEMINI_AUTH="adc", LLM_GEMINI_PROJECT="bpvs-traveler",
+        LLM_GEMINI_LOCATION="global", LLM_MODEL="gemini-3.5-flash-lite", LLM_API_KEY="",
+    )
+    def test_adc_uses_standard_project_endpoint_without_a_key(self):
+        client = get_llm_client()
+        self.assertEqual(client._url, "https://aiplatform.googleapis.com/v1/projects/bpvs-traveler/"
+                                     "locations/global/publishers/google/models/gemini-3.5-flash-lite:generateContent")
+        self.assertEqual(client._api_key, "")
+
+    @override_settings(LLM_PROVIDER="gemini", LLM_GEMINI_AUTH="adc", LLM_GEMINI_PROJECT="")
+    def test_adc_requires_project_configuration(self):
+        with self.assertRaisesMessage(ImproperlyConfigured, "LLM_GEMINI_PROJECT"):
+            get_llm_client()
 
     @override_settings(LLM_PROVIDER="gemini", LLM_API_KEY="")
     def test_gemini_without_key_fails_clearly(self):

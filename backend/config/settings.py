@@ -104,6 +104,10 @@ if POSTGRES_SSLMODE == "verify-full":
 LLM_PROVIDER = env("LLM_PROVIDER", "offline").strip().lower()
 LLM_MODEL = env("LLM_MODEL", "gemini-3.6-flash")
 LLM_API_KEY = env("LLM_API_KEY", "")
+LLM_GEMINI_AUTH = env("LLM_GEMINI_AUTH", "api-key").strip().lower()
+LLM_GEMINI_PROJECT = env("LLM_GEMINI_PROJECT", "").strip()
+LLM_GEMINI_LOCATION = env("LLM_GEMINI_LOCATION", "global").strip()
+LLM_MAX_OUTPUT_TOKENS = int(env("LLM_MAX_OUTPUT_TOKENS", "0"))
 LLM_ENDPOINT = env(
     "LLM_ENDPOINT",
     "https://aiplatform.googleapis.com/v1/publishers/google/models/{model}:generateContent",
