@@ -205,6 +205,8 @@ def handle_message(
             )
         except LLMError as error:
             # The message is read and the work is done; only the wording failed.
+            if settings.AGENT_REQUIRE_PROVIDERS:
+                raise
             logger.warning("LLM failed while wording the reply, the draft is sent: %s", type(error).__name__)
             flags["used_draft"] = True
             answer = draft
@@ -456,6 +458,8 @@ def _led_by_llm(
             closing_draft=closing_draft,
         )
     except (LLMError, ToolError) as error:
+        if settings.AGENT_REQUIRE_PROVIDERS:
+            raise
         logger.warning("The LLM could not lead this turn, the fixed texts are used: %s", type(error).__name__)
         return None
     parts = [talk.intro, *blocks]

@@ -290,6 +290,8 @@ def run(
         system=prompts.conversation_system(situation=data),
         tools=tools,
         execute=execute,
+        max_rounds=settings.AGENT_TOOL_MAX_ROUNDS,
+        max_calls=settings.AGENT_TOOL_MAX_CALLS,
     )
 
     intro, closing, asked = parse(outcome.text)

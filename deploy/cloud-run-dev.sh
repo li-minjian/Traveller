@@ -20,6 +20,7 @@ fi
 source deploy/validate-dev-llm.sh
 source deploy/validate-dev-flight.sh
 source deploy/validate-dev-places.sh
+source deploy/validate-dev-mcp.sh
 
 registry="$REGION-docker.pkg.dev/$PROJECT_ID/$ARTIFACT_REPO"
 backend_image="$registry/traveller-backend:$COMMIT_SHA"
@@ -33,13 +34,16 @@ target=(--project="$PROJECT_ID" --region="$REGION" --quiet)
 user_agent='traveller/1.0 (+https://github.com/li-minjian/Traveller)'
 
 require_private_service() {
-  local service=$1
-  shift
+  local service=$1 optional_invoker=$2
+  shift 2
   local disabled invokers
   disabled=$(gcloud run services describe "$service" "${target[@]}" \
     --format='value(metadata.annotations."run.googleapis.com/invoker-iam-disabled")')
   invokers=$(gcloud run services get-iam-policy "$service" "${target[@]}" \
     --flatten='bindings[].members' --filter='bindings.role=roles/run.invoker' --format='value(bindings.members)')
+  if [[ -n "$optional_invoker" ]]; then
+    invokers=$(awk -v optional="$optional_invoker" '$0 != optional' <<< "$invokers")
+  fi
   if [[ "$disabled" == true || $(sort <<< "$invokers") != $(printf '%s\n' "$@" | sort) ]]; then
     echo "$service must require Cloud Run IAM and have only the configured service invokers." >&2
     exit 1
@@ -50,8 +54,9 @@ backend_secrets="DJANGO_SECRET_KEY=traveller-backend-key:$BACKEND_KEY_VERSION,PO
 django_env="LLM_PROVIDER=$LLM_PROVIDER"
 if [[ "$LLM_PROVIDER" == gemini ]]; then
   django_env+="|LLM_MODEL=$LLM_MODEL|LLM_GEMINI_AUTH=adc|LLM_GEMINI_PROJECT=$PROJECT_ID|LLM_GEMINI_LOCATION=global"
-  django_env+='|AGENT_MODE=form|LLM_MAX_OUTPUT_TOKENS=4096'
+  django_env+="|AGENT_MODE=$AGENT_MODE|LLM_MAX_OUTPUT_TOKENS=4096"
   django_env+='|LLM_TIMEOUT_SECONDS=18|LLM_MAX_ATTEMPTS=1|LLM_RATE_LIMIT_WAIT_SECONDS=0'
+  django_env+='|AGENT_TURN_TIMEOUT_SECONDS=70|AGENT_REQUIRE_PROVIDERS=true'
 fi
 planner_env="PLANNER_ALLOWED_HOSTS=$planner_host,FLIGHT_PROVIDER=$FLIGHT_PROVIDER,DJANGO_DEBUG=false"
 if [[ "$LLM_PROVIDER" == gemini || "$FLIGHT_PROVIDER" == flight-service ]]; then
@@ -68,14 +73,27 @@ if [[ "$FLIGHT_PROVIDER" == flight-service ]]; then
     echo 'Travelpayouts secret version must be enabled and its metadata readable before deployment.' >&2
     exit 1
   fi
-  require_private_service "$flight_service" "serviceAccount:$planner_sa"
+  require_private_service "$flight_service" "" "serviceAccount:$planner_sa"
   planner_env+=",FLIGHT_SERVICE_URL=https://$flight_host,FLIGHT_SERVICE_USE_CLOUD_RUN_IAM=true"
+fi
+mcp_service=traveller-mcp-server
+mcp_sa="traveller-mcp@$PROJECT_ID.iam.gserviceaccount.com"
+if [[ "$MCP_ENABLED" == true ]]; then
+  mcp_host="$mcp_service-$PROJECT_NUMBER.$REGION.run.app"
+  require_private_service "$mcp_service" "" "serviceAccount:$backend_sa"
+  require_private_service traveller-journey-planner "" "serviceAccount:$backend_sa" "serviceAccount:$mcp_sa"
+  django_env+="|MCP_SERVER_URL=https://$mcp_host/mcp|MCP_SERVER_USE_CLOUD_RUN_IAM=true"
+  django_env+='|MCP_TIMEOUT_SECONDS=25|AGENT_TOOL_MAX_ROUNDS=2|AGENT_TOOL_MAX_CALLS=3'
 fi
 if [[ "$PLACES_PROVIDER" == places-service ]]; then
   places_service=traveller-places-service
   places_sa="traveller-places@$PROJECT_ID.iam.gserviceaccount.com"
   places_host="$places_service-$PROJECT_NUMBER.$REGION.run.app"
-  require_private_service "$places_service" "serviceAccount:$planner_sa"
+  if [[ "$MCP_ENABLED" == true ]]; then
+    require_private_service "$places_service" "" "serviceAccount:$planner_sa" "serviceAccount:$mcp_sa"
+  else
+    require_private_service "$places_service" "serviceAccount:$mcp_sa" "serviceAccount:$planner_sa"
+  fi
   planner_env+=",PLACES_PROVIDER=places-service,PLACES_SERVICE_URL=https://$places_host,PLACES_SERVICE_USE_CLOUD_RUN_IAM=true"
   planner_env+=",PLACES_SERVICE_TIMEOUT_SECONDS=20,GEOCODER=photon,HTTP_USER_AGENT=$user_agent"
 fi
@@ -118,6 +136,14 @@ gcloud run deploy traveller-journey-planner "${target[@]}" "${service_limits[@]}
   --image="$planner_image" --service-account="$planner_sa" --timeout=30s \
   --update-labels="$labels" --set-env-vars="$planner_env" \
   --set-secrets="DJANGO_SECRET_KEY=traveller-planner-key:$PLANNER_KEY_VERSION"
+
+if [[ "$MCP_ENABLED" == true ]]; then
+  gcloud run deploy "$mcp_service" "${target[@]}" \
+    --image="$registry/$mcp_service:$COMMIT_SHA" --service-account="$mcp_sa" --port=8000 --timeout=24s \
+    --cpu=1 --memory=512Mi --min-instances=0 --max-instances=2 --concurrency=2 \
+    --update-labels="$labels" \
+    --set-env-vars="MCP_ALLOWED_HOST=$mcp_host,PLACES_SERVICE_URL=https://$places_host,JOURNEY_PLANNER_URL=https://$planner_host,TOOLS_USE_CLOUD_RUN_IAM=true,TOOLS_TIMEOUT_SECONDS=20"
+fi
 
 # Vercel DEV uses the private tag. Changes to the service's default traffic
 # are independently managed.

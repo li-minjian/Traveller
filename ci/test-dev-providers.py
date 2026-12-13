@@ -40,6 +40,11 @@ elif args[:4] == ["run", "services", "get-iam-policy", "traveller-flight-service
     print(os.environ["MOCK_FLIGHT_INVOKERS"])
 elif args[:4] == ["run", "services", "get-iam-policy", "traveller-places-service"]:
     print(os.environ["MOCK_PLACES_INVOKERS"])
+elif args[:4] == ["run", "services", "get-iam-policy", "traveller-mcp-server"]:
+    print("serviceAccount:traveller-backend@bpvs-traveler.iam.gserviceaccount.com")
+elif args[:4] == ["run", "services", "get-iam-policy", "traveller-journey-planner"]:
+    print("serviceAccount:traveller-backend@bpvs-traveler.iam.gserviceaccount.com")
+    print("serviceAccount:traveller-mcp@bpvs-traveler.iam.gserviceaccount.com")
 elif args[:3] not in (["run", "services", "describe"], ["run", "jobs", "deploy"]) and args[:2] != ["run", "deploy"]:
     sys.exit("Unexpected gcloud call")
 '''
@@ -86,6 +91,8 @@ class DevProviderTest(unittest.TestCase):
                 "MOCK_FLIGHT_INVOKERS": "serviceAccount:traveller-planner@bpvs-traveler.iam.gserviceaccount.com",
                 "MOCK_PLACES_INVOKERS": "serviceAccount:traveller-planner@bpvs-traveler.iam.gserviceaccount.com",
                 "PLACES_PROVIDER": "",
+                "MCP_ENABLED": "",
+                "AGENT_MODE": "",
                 **dict.fromkeys(GEMINI, ""),
                 **dict.fromkeys(FLIGHT, ""),
                 **values,
@@ -187,6 +194,24 @@ class DevProviderTest(unittest.TestCase):
         result, calls = self.run_script(PLACES_PROVIDER="places-service", MOCK_PLACES_INVOKERS="allUsers")
         self.assertNotEqual(result.returncode, 0)
         self.assertFalse(any(call[:2] == ["run", "deploy"] or call[:2] == ["run", "jobs"] for call in calls))
+
+    def test_mcp_requires_dependencies_and_is_ready_before_django(self):
+        result, calls = self.run_script("ci/submit-dev-build.sh", MCP_ENABLED="true")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(calls, [])
+
+        result, calls = self.run_script(
+            **GEMINI, PLACES_PROVIDER="places-service", MCP_ENABLED="true", AGENT_MODE="auto",
+            MOCK_PLACES_INVOKERS=("serviceAccount:traveller-planner@bpvs-traveler.iam.gserviceaccount.com\n"
+                                  "serviceAccount:traveller-mcp@bpvs-traveler.iam.gserviceaccount.com"),
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        planner, mcp, django = calls[-3:]
+        self.assertEqual(planner[:3], ["run", "deploy", "traveller-journey-planner"])
+        self.assertEqual(mcp[:3], ["run", "deploy", "traveller-mcp-server"])
+        self.assertIn("TOOLS_USE_CLOUD_RUN_IAM=true", " ".join(mcp))
+        self.assertIn("AGENT_MODE=auto", " ".join(django))
+        self.assertIn("MCP_SERVER_USE_CLOUD_RUN_IAM=true", " ".join(django))
 
 
 if __name__ == "__main__":

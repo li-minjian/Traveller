@@ -19,13 +19,14 @@ done
 source deploy/validate-dev-llm.sh
 source deploy/validate-dev-flight.sh
 source deploy/validate-dev-places.sh
+source deploy/validate-dev-mcp.sh
 
 target=(--project="$PROJECT_ID" --region="$REGION")
 build_account="projects/$PROJECT_ID/serviceAccounts/$EXECUTION_ACCOUNT"
 build_id=$(gcloud builds submit "$SOURCE_LINK" "${target[@]}" \
   --revision="$GITHUB_SHA" --config=cloudbuild.yaml \
   --service-account="$build_account" \
-  --substitutions="^|^COMMIT_SHA=$GITHUB_SHA|_DEPLOY_DEV=true|_DB_HOST=$DB_HOST|_MIGRATION_DB_HOST=$MIGRATION_DB_HOST|_DB_USER=$DB_USER|_DB_NAME=$DB_NAME|_BACKEND_HOST=$BACKEND_HOST|_LLM_PROVIDER=$LLM_PROVIDER|_LLM_MODEL=$LLM_MODEL|_FLIGHT_PROVIDER=$FLIGHT_PROVIDER|_TRAVELPAYOUTS_TOKEN_SECRET_REF=$TRAVELPAYOUTS_TOKEN_SECRET_REF|_PLACES_PROVIDER=$PLACES_PROVIDER" \
+  --substitutions="^|^COMMIT_SHA=$GITHUB_SHA|_DEPLOY_DEV=true|_DB_HOST=$DB_HOST|_MIGRATION_DB_HOST=$MIGRATION_DB_HOST|_DB_USER=$DB_USER|_DB_NAME=$DB_NAME|_BACKEND_HOST=$BACKEND_HOST|_LLM_PROVIDER=$LLM_PROVIDER|_LLM_MODEL=$LLM_MODEL|_FLIGHT_PROVIDER=$FLIGHT_PROVIDER|_TRAVELPAYOUTS_TOKEN_SECRET_REF=$TRAVELPAYOUTS_TOKEN_SECRET_REF|_PLACES_PROVIDER=$PLACES_PROVIDER|_MCP_ENABLED=$MCP_ENABLED|_AGENT_MODE=$AGENT_MODE" \
   --async --quiet --format='value(id)')
 [[ "$build_id" =~ ^[0-9a-f-]{36}$ ]] || exit 1
 printf 'Release commit `%s`, Cloud Build `%s` (%s).\n' "$GITHUB_SHA" "$build_id" "$REGION" | tee -a "$GITHUB_STEP_SUMMARY"

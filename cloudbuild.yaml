@@ -46,6 +46,19 @@ steps:
         docker build --tag "$$image" domain-services/services/places-service
         docker push "$$image"
     waitFor: ['-']
+  - id: mcp-server
+    name: gcr.io/cloud-builders/docker
+    entrypoint: sh
+    env:
+      - 'MCP_ENABLED=${_MCP_ENABLED}'
+    args:
+      - -ec
+      - |
+        [ "$$MCP_ENABLED" = true ] || exit 0
+        image="${_REGION}-docker.pkg.dev/$PROJECT_ID/${_ARTIFACT_REPO}/traveller-mcp-server:$COMMIT_SHA"
+        docker build --tag "$$image" mcp-server
+        docker push "$$image"
+    waitFor: ['-']
   - id: shared-dev
     name: gcr.io/google.com/cloudsdktool/cloud-sdk:slim
     entrypoint: bash
@@ -71,6 +84,8 @@ steps:
       - 'FLIGHT_PROVIDER=${_FLIGHT_PROVIDER}'
       - 'TRAVELPAYOUTS_TOKEN_SECRET_REF=${_TRAVELPAYOUTS_TOKEN_SECRET_REF}'
       - 'PLACES_PROVIDER=${_PLACES_PROVIDER}'
+      - 'MCP_ENABLED=${_MCP_ENABLED}'
+      - 'AGENT_MODE=${_AGENT_MODE}'
 substitutions:
   _REGION: europe-west1
   _ARTIFACT_REPO: cloud-run-source-deploy
@@ -88,6 +103,8 @@ substitutions:
   _FLIGHT_PROVIDER: 'dummy'
   _TRAVELPAYOUTS_TOKEN_SECRET_REF: ''
   _PLACES_PROVIDER: 'dummy'
+  _MCP_ENABLED: 'false'
+  _AGENT_MODE: 'form'
 options:
   logging: CLOUD_LOGGING_ONLY
 timeout: 900s

@@ -4,8 +4,9 @@ import json
 import socket
 import urllib.error
 import urllib.request
-from functools import lru_cache, partial
+from functools import lru_cache
 
+from config.request_budget import remaining_timeout
 from llm.base import (
     Generation,
     LLMClient,
@@ -27,7 +28,11 @@ def _adc_credentials():
     from google.auth import default
     from google.auth.transport.urllib3 import Request
 
-    request = partial(Request(), timeout=5)
+    transport = Request()
+
+    def request(*args, timeout=5, **kwargs):
+        return transport(*args, timeout=remaining_timeout(min(timeout or 5, 5)), **kwargs)
+
     credentials, _ = default(scopes=("https://www.googleapis.com/auth/cloud-platform",), request=request)
     return credentials, request
 
@@ -148,6 +153,8 @@ class GeminiClient(LLMClient):
             try:
                 credentials, auth_request = _adc_credentials()
                 credentials.before_request(auth_request, "POST", self._url, auth_headers)
+            except TimeoutError:
+                raise LLMTimeout("The model request deadline expired during ADC.") from None
             except GoogleAuthError:
                 raise LLMUnavailable("Gemini could not obtain Application Default Credentials.") from None
         request = urllib.request.Request(
@@ -159,7 +166,7 @@ class GeminiClient(LLMClient):
         for name, value in auth_headers.items():
             request.add_unredirected_header(name, value)
         try:
-            with urllib.request.urlopen(request, timeout=self._timeout) as response:
+            with urllib.request.urlopen(request, timeout=remaining_timeout(self._timeout)) as response:
                 payload = response.read()
         except urllib.error.HTTPError as error:
             # The error body is not passed on: it may echo parts of the request.
