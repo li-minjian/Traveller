@@ -66,6 +66,7 @@ HTTP_USER_AGENT = env("HTTP_USER_AGENT", "traveller-prototype/0.1").strip()
 PLACES_PROVIDER = env("PLACES_PROVIDER", "dummy").strip().lower()
 PLACES_SERVICE_URL = env("PLACES_SERVICE_URL", "http://localhost:8102")
 PLACES_SERVICE_TIMEOUT_SECONDS = float(env("PLACES_SERVICE_TIMEOUT_SECONDS", "12"))
+PLACES_SERVICE_USE_CLOUD_RUN_IAM = env("PLACES_SERVICE_USE_CLOUD_RUN_IAM", "false").strip().lower() in _TRUE
 
 LOGGING = {
     "version": 1,

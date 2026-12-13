@@ -138,6 +138,7 @@ jobs:
           LLM_MODEL: ${{ vars.DEV_LLM_MODEL }}
           FLIGHT_PROVIDER: ${{ vars.DEV_FLIGHT_PROVIDER }}
           TRAVELPAYOUTS_TOKEN_SECRET_REF: ${{ vars.DEV_TRAVELPAYOUTS_TOKEN_SECRET_REF }}
+          PLACES_PROVIDER: ${{ vars.DEV_PLACES_PROVIDER }}
         run: bash ci/submit-dev-build.sh
       - name: Mint a short-lived backend smoke token
         id: smoke-auth
