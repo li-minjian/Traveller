@@ -201,6 +201,21 @@ class GeminiClientTests(SimpleTestCase):
         self.assertNotIn("private detail", str(raised.exception))
         urlopen.assert_not_called()
 
+    def test_flash_38_requests_low_thinking_and_reports_reasoning_tokens(self):
+        answer = {**GEMINI_ANSWER, "usageMetadata": {**GEMINI_ANSWER["usageMetadata"], "thoughtsTokenCount": 17}}
+        with (
+            patch("llm.gemini.urllib.request.urlopen", return_value=_http_response(answer)) as urlopen,
+            self.assertLogs("llm.base", level="INFO") as logs,
+        ):
+            result = self.make_client(model="gemini-3.8-flash", max_output_tokens=4096).structured(
+                HELLO, schema=SCHEMA,
+            )
+        self.assertEqual(result, {"city": "Lisbon"})
+        config = json.loads(urlopen.call_args.args[0].data)["generationConfig"]
+        self.assertEqual(config["thinkingConfig"], {"thinkingLevel": "LOW"})
+        self.assertEqual(config["maxOutputTokens"], 4096)
+        self.assertIn("input_tokens=12 output_tokens=5 reasoning_tokens=17", logs.output[0])
+
     def test_plain_chat_sends_no_generation_config(self):
         answer = {"candidates": [{"content": {"parts": [{"text": "Hi"}]}}]}
         with (

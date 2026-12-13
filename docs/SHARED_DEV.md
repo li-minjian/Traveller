@@ -74,9 +74,11 @@ runtime identity needs only `aiplatform.endpoints.predict` for inference.
 No API key or Secret Manager reference is passed through Cloud Build. The
 migration job and Journey Planner use their existing configuration.
 
+Select `gemini-3.8-flash` for the live release. This model uses LOW thinking.
 The initial Gemini profile uses the fixed form flow, disables alternative
-searches, and limits calls to one attempt, 10 seconds per request, and 1,024
-output tokens. To return to offline mode, unset the model and set
+searches, and limits calls to one attempt, 18 seconds per request, and 4,096
+output tokens. The application logs separate input, output and reasoning
+token counts when the provider reports them. To return to offline mode, unset the model and set
 `DEV_LLM_PROVIDER=offline` before the next approved release, or restore the
 previous Django revision through the existing rollback procedure.
 

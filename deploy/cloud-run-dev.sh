@@ -33,8 +33,8 @@ backend_secrets="DJANGO_SECRET_KEY=traveller-backend-key:$BACKEND_KEY_VERSION,PO
 django_env="LLM_PROVIDER=$LLM_PROVIDER"
 if [[ "$LLM_PROVIDER" == gemini ]]; then
   django_env+="|LLM_MODEL=$LLM_MODEL|LLM_GEMINI_AUTH=adc|LLM_GEMINI_PROJECT=$PROJECT_ID|LLM_GEMINI_LOCATION=global"
-  django_env+='|AGENT_MODE=form|OPTIMIZATION_AGENT_ENABLED=false|LLM_MAX_OUTPUT_TOKENS=1024'
-  django_env+='|LLM_TIMEOUT_SECONDS=10|LLM_MAX_ATTEMPTS=1|LLM_RATE_LIMIT_WAIT_SECONDS=0'
+  django_env+='|AGENT_MODE=form|OPTIMIZATION_AGENT_ENABLED=false|LLM_MAX_OUTPUT_TOKENS=4096'
+  django_env+='|LLM_TIMEOUT_SECONDS=18|LLM_MAX_ATTEMPTS=1|LLM_RATE_LIMIT_WAIT_SECONDS=0'
 fi
 service_limits=(--cpu=1 --memory=512Mi --port=8080 --min-instances=0 --max-instances=2 --concurrency=4)
 startup_probe=--startup-probe=tcpSocket.port=8080,periodSeconds=4,timeoutSeconds=2,failureThreshold=15

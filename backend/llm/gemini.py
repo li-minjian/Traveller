@@ -121,6 +121,7 @@ class GeminiClient(LLMClient):
         usage = payload.get("usageMetadata") or {}
         generation = Generation(
             text=text, input_tokens=usage.get("promptTokenCount"), output_tokens=usage.get("candidatesTokenCount"),
+            reasoning_tokens=usage.get("thoughtsTokenCount"),
         )
         return generation, (text, calls)
 
@@ -136,6 +137,8 @@ class GeminiClient(LLMClient):
     def _post(self, body: dict) -> dict:
         if self._max_output_tokens:
             body.setdefault("generationConfig", {})["maxOutputTokens"] = self._max_output_tokens
+        if self.model == "gemini-3.8-flash":
+            body.setdefault("generationConfig", {})["thinkingConfig"] = {"thinkingLevel": "LOW"}
         auth_headers = {}
         if self._api_key:
             auth_headers["x-goog-api-key"] = self._api_key
@@ -194,4 +197,5 @@ def _read_generation(payload: dict) -> Generation:
         text=text,
         input_tokens=usage.get("promptTokenCount"),
         output_tokens=usage.get("candidatesTokenCount"),
+        reasoning_tokens=usage.get("thoughtsTokenCount"),
     )
