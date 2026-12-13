@@ -33,7 +33,7 @@ jobs:
         run: |
           python3 ci/test-verify-dev-release.py
           python3 ci/test-dev-build-lease.py
-          python3 ci/test-dev-llm.py
+          python3 ci/test-dev-providers.py
 
   frontend:
     name: Frontend

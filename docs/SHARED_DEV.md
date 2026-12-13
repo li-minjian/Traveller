@@ -82,6 +82,31 @@ token counts when the provider reports them. To return to offline mode, unset th
 `DEV_LLM_PROVIDER=offline` before the next approved release, or restore the
 previous Django revision through the existing rollback procedure.
 
+## Optional private Flight Service
+
+Shared DEV uses dummy flights unless the `shared-dev` GitHub environment sets
+`DEV_FLIGHT_PROVIDER=flight-service` and
+`DEV_TRAVELPAYOUTS_TOKEN_SECRET_REF=traveller-travelpayouts-token:<numeric version>`.
+The referenced version must be enabled. Cloud Build deploys the Flight Service
+before the Planner. The Planner uses its existing identity to obtain an ID
+token for the Flight Service HTTPS origin. Only the Flight Service container
+gets the token value, as `TRAVELPAYOUTS_API_TOKEN`.
+
+Before enabling this profile, provision the private
+`traveller-flight-service` in the same project and region with invoker IAM
+enforced. Grant the existing Planner identity the service's invoker role.
+Give the dedicated `traveller-flight` runtime access to this Secret only.
+The existing Cloud Build identity needs the Flight Service deploy and service
+IAM read permissions, act-as for the Flight runtime, and permission to read the
+selected Secret version's metadata. Do not give the build identity token
+payload access. Verify that project-level IAM does not grant public invocation.
+
+Validate a real response with `provider=travelpayouts` and preserve the service's
+price estimate and availability indicators. To restore sample flights, unset
+the Secret reference and set `DEV_FLIGHT_PROVIDER=dummy` for the next release,
+or restore the previous Planner and Django revisions and the Django
+`shared-dev` tag through the existing rollback procedure.
+
 ## Deploy a pinned release
 
 Automatic GitHub Actions deployment is the normal backend release path. For
