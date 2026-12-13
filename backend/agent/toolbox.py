@@ -17,6 +17,8 @@ import urllib.request
 
 from django.conf import settings
 
+from agent.run_identity import authorize
+from config.request_budget import remaining_timeout
 from llm import Tool
 
 logger = logging.getLogger(__name__)
@@ -103,14 +105,16 @@ class McpToolBox:
             self._url, data=json.dumps(message).encode("utf-8"), headers=headers, method="POST"
         )
         try:
-            with self._open(request, timeout=self._timeout) as response:
+            if settings.MCP_SERVER_USE_CLOUD_RUN_IAM:
+                authorize(request)
+            with self._open(request, timeout=remaining_timeout(self._timeout)) as response:
                 session = response.headers.get("Mcp-Session-Id") if hasattr(response, "headers") else None
                 kind = (response.headers.get("Content-Type") or "") if hasattr(response, "headers") else ""
                 payload = response.read().decode("utf-8")
         except urllib.error.HTTPError as error:
             logger.warning("Tool server rejected %s with %s", method, error.code)
             raise ToolError(f"The tool server answered with {error.code}.") from None
-        except OSError as error:
+        except (OSError, ValueError) as error:
             logger.warning("Tool server unreachable (%s): %s", method, type(error).__name__)
             raise ToolError("The tool server could not be reached.") from None
         if session:
@@ -121,7 +125,7 @@ class McpToolBox:
         if not isinstance(answer, dict):
             raise ToolError("The tool server did not answer with a JSON-RPC message.")
         if answer.get("error"):
-            logger.warning("Tool server error for %s: %s", method, str(answer["error"])[:200])
+            logger.warning("Tool server reported an RPC error for %s", method)
             raise ToolError("The tool server reported an error.")
         result = answer.get("result")
         if not isinstance(result, dict):

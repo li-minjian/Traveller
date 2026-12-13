@@ -117,6 +117,19 @@ invoker. Places uses no provider secret. Local journey routing remains
 estimated while published Transitous service requirements are outstanding.
 `DEV_PLACES_PROVIDER=dummy` restores the deterministic profile.
 
+## Optional private MCP server
+
+Set `DEV_MCP_ENABLED=true` with Gemini and the private Places Service.
+Deploy Places and Planner before MCP, then Django. The Django identity alone
+invokes MCP. Its dedicated runtime invokes Planner and Places with a
+service-scoped binding and has no Secret Manager access. Cloud Run requires
+IAM at each hop.
+
+Start with `DEV_AGENT_MODE=form`. Switch to `auto` after runtime acceptance
+of tool discovery and invocation. The hosted profile permits two tool rounds
+and up to three tool calls within a 70-second turn budget. Form mode remains
+available without changing Gemini credentials or deleting any services.
+
 ## Deploy a pinned release
 
 Automatic GitHub Actions deployment is the normal backend release path. For

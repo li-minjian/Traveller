@@ -27,7 +27,9 @@ SETTINGS = tools.Settings(
     places_url=os.environ.get("PLACES_SERVICE_URL", "http://places-service:8000"),
     planner_url=os.environ.get("JOURNEY_PLANNER_URL", "http://journey-planner:8001"),
     timeout_seconds=float(os.environ.get("TOOLS_TIMEOUT_SECONDS", "15")),
+    use_cloud_run_iam=os.environ.get("TOOLS_USE_CLOUD_RUN_IAM") == "true",
 )
+allowed_host = os.environ.get("MCP_ALLOWED_HOST", "")
 
 mcp = FastMCP(
     "traveller-tools",
@@ -41,8 +43,10 @@ mcp = FastMCP(
     # One request, one answer: no session to keep, plain JSON back.
     stateless_http=True,
     json_response=True,
-    # Reached only inside the Docker network, under its service name.
-    transport_security=TransportSecuritySettings(enable_dns_rebinding_protection=False),
+    transport_security=TransportSecuritySettings(
+        enable_dns_rebinding_protection=bool(allowed_host),
+        allowed_hosts=[allowed_host] if allowed_host else [],
+    ),
 )
 
 
