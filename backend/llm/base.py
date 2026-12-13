@@ -67,6 +67,7 @@ class ToolCall:
     name: str
     args: dict
     result: dict | None = None
+    provider_id: str | None = None
 
 
 @dataclass
