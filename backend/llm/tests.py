@@ -68,7 +68,34 @@ class SharedInterfaceTests(SimpleTestCase):
             llm.chat(HELLO)
         self.assertEqual(len(llm.calls), 2)
 
-    def test_quota_errors_are_not_retried(self):
+    def test_a_rate_limit_is_retried_once_after_a_short_wait(self):
+        # AG13: one rate limit must not become an error in the chat.
+        llm = FakeLLM([LLMQuotaExceeded("quota"), "ok"], rate_limit_wait_seconds=3)
+        with patch("llm.base.time.sleep") as sleep, self.assertLogs("llm.base", level="WARNING"):
+            self.assertEqual(llm.chat(HELLO), "ok")
+        self.assertEqual(len(llm.calls), 2)
+        sleep.assert_called_once_with(3)
+
+    def test_a_second_rate_limit_fails(self):
+        # Every call counts against the quota that was just exceeded: one retry, not more.
+        llm = FakeLLM(
+            [LLMQuotaExceeded("quota"), LLMQuotaExceeded("quota"), "never used"],
+            max_attempts=5, rate_limit_wait_seconds=3,
+        )
+        with patch("llm.base.time.sleep") as sleep, self.assertLogs("llm.base", level="WARNING"):
+            with self.assertRaises(LLMQuotaExceeded):
+                llm.chat(HELLO)
+        self.assertEqual((len(llm.calls), sleep.call_count), (2, 1))
+
+    def test_a_rate_limit_does_not_use_up_the_other_attempts(self):
+        llm = FakeLLM(
+            [LLMTimeout("slow"), LLMQuotaExceeded("quota"), "ok"], max_attempts=2, rate_limit_wait_seconds=1,
+        )
+        with patch("llm.base.time.sleep"), self.assertLogs("llm.base", level="WARNING"):
+            self.assertEqual(llm.chat(HELLO), "ok")
+        self.assertEqual(len(llm.calls), 3)
+
+    def test_without_a_wait_a_rate_limit_is_not_retried(self):
         llm = FakeLLM([LLMQuotaExceeded("quota"), "never used"])
         with self.assertLogs("llm.base", level="WARNING"), self.assertRaises(LLMQuotaExceeded):
             llm.chat(HELLO)

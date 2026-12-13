@@ -860,7 +860,7 @@ class ChatEndpointTests(TestCase):
         self.assertEqual(body["missing_fields"], ["origin", "departure", "return", "travelers"])
         self.assertEqual(len(body["trip_state"]), 8)
         self.assertEqual(
-            set(body["reply"]), {"id", "role", "content", "created_at", "result"}
+            set(body["reply"]), {"id", "role", "content", "created_at", "result", "suggestions", "choices"}
         )
 
     def test_end_to_end_conversation_reaches_five_journeys(self):

@@ -1,6 +1,7 @@
-"""Tests for the DS1 contract, the generic caller and the two mock services.
+"""Tests for the Journey Planner's implementation of the DS1 contract (openapi.yaml):
+models, status rules, example files, OpenAPI schema and HTTP binding.
 
-Run from journey-planner/:  python -m unittest
+Run from journey-planner/:  python3 -m unittest
 No network, no credentials, standard library only.
 """
 
@@ -13,7 +14,7 @@ from datetime import UTC, datetime, timedelta, timezone
 from decimal import Decimal
 from pathlib import Path
 
-from domain_services import (
+from journey_planner import (
     Availability,
     ContractValidationError,
     Coordinates,
@@ -31,14 +32,12 @@ from domain_services import (
     Stop,
     TransportMode,
     TransportService,
-    search_all,
-    search_one,
 )
-from domain_services.http_binding import result_from_http, result_to_http
-from domain_services.mocks import mock_flight_service, mock_taxi_service, mock_train_service
+from journey_planner.http_binding import result_from_http, result_to_http
+from journey_planner.mocks import mock_flight_service, mock_taxi_service, mock_train_service
 
-ROOT = Path(__file__).resolve().parent.parent
-EXAMPLES = ROOT / "examples"
+CONTRACT = Path(__file__).resolve().parents[2] / "domain-services" / "contract"
+EXAMPLES = CONTRACT / "examples"
 CET = timezone(timedelta(hours=1))
 
 
@@ -267,6 +266,68 @@ class ResultStatusTests(unittest.TestCase):
 
 
 # --------------------------------------------------------------------------- #
+# Since 1.1: walk, car and the course of a leg (geometry)
+# --------------------------------------------------------------------------- #
+
+
+class RouteLegTests(unittest.TestCase):
+    def routes_journey(self) -> dict:
+        return load_example("result-success-routes.json")["journeys"][0]
+
+    def test_walk_car_and_geometry_are_read(self):
+        result = JourneySearchResult.from_dict(load_example("result-success-routes.json"))
+        transit, car = result.journeys
+        self.assertEqual([leg.mode for leg in transit.legs], [TransportMode.WALK, TransportMode.TRAIN, TransportMode.WALK])
+        self.assertIs(car.legs[0].mode, TransportMode.CAR)
+        self.assertEqual(transit.legs[1].geometry[0], (52.5249, 13.3696))
+        self.assertIsNone(transit.legs[1].origin.location_id)
+
+    def test_legs_on_foot_are_no_transfers(self):
+        result = JourneySearchResult.from_dict(load_example("result-success-routes.json"))
+        transit, car = result.journeys
+        self.assertEqual(transit.transfer_count, 0)
+        self.assertEqual(car.transfer_count, 0)
+        self.assertEqual(make_journey(legs=(make_leg(6, 9), make_leg(10, 13))).transfer_count, 1)
+
+    def test_answer_of_a_1_0_service_without_geometry_is_accepted(self):
+        data = load_example("result-success.json")
+        data["contract_version"] = "1.0"
+        for leg in data["journeys"][0]["legs"]:
+            del leg["geometry"]
+        result = JourneySearchResult.from_dict(data)
+        self.assertIsNone(result.journeys[0].legs[0].geometry)
+
+    def test_geometry_needs_stop_coordinates(self):
+        leg = self.routes_journey()["legs"][1]
+        leg["origin"]["coordinates"] = None
+        with self.assertRaises(ContractValidationError) as ctx:
+            Leg.from_dict(leg)
+        self.assertIn("origin.coordinates", ctx.exception.fields)
+
+    def test_geometry_needs_two_valid_points(self):
+        cases = {
+            "one point": [[52.5, 13.4]],
+            "longitude first is out of range": [[13.4, 52.5], [200.0, 52.5]],
+            "not a pair": [[52.5, 13.4], [52.5]],
+            "not a list": "_p~iF~ps|U",
+        }
+        for name, geometry in cases.items():
+            with self.subTest(name):
+                leg = self.routes_journey()["legs"][1]
+                leg["geometry"] = geometry
+                with self.assertRaises(ContractValidationError) as ctx:
+                    Leg.from_dict(leg)
+                self.assertTrue(any(key.startswith("geometry") for key in ctx.exception.fields))
+
+    def test_location_id_must_still_be_sent(self):
+        leg = self.routes_journey()["legs"][1]
+        del leg["origin"]["location_id"]
+        with self.assertRaises(ContractValidationError) as ctx:
+            Leg.from_dict(leg)
+        self.assertIn("origin.location_id", ctx.exception.fields)
+
+
+# --------------------------------------------------------------------------- #
 # Example files (shared with docs and other teams' tests)
 # --------------------------------------------------------------------------- #
 
@@ -277,6 +338,7 @@ class ExampleFileTests(unittest.TestCase):
             "result-success.json": SearchStatus.SUCCESS,
             "result-success-multi-leg.json": SearchStatus.SUCCESS,
             "result-success-taxi.json": SearchStatus.SUCCESS,
+            "result-success-routes.json": SearchStatus.SUCCESS,
             "result-no-results.json": SearchStatus.NO_RESULTS,
             "result-partial.json": SearchStatus.PARTIAL,
             "result-unavailable.json": SearchStatus.UNAVAILABLE,
@@ -291,12 +353,12 @@ class ExampleFileTests(unittest.TestCase):
     def test_validation_example_maps_to_invalid_request(self):
         result = result_from_http("flight", 400, load_example("error-validation-400.json"))
         self.assertIs(result.status, SearchStatus.INVALID_REQUEST)
-        self.assertIn("destination_id", result.validation_fields())
+        self.assertIn("destination_coordinates", result.validation_fields())
 
     def test_examples_match_mock_output(self):
         """The examples are real mock output, so docs and code cannot drift apart."""
         request = JourneySearchRequest.from_dict(load_example("request.json"))
-        result = asyncio.run(search_one(mock_flight_service(), request))
+        result = asyncio.run(mock_flight_service().search_journeys(request))
         expected = load_example("result-success.json")
         actual = result.to_dict()
         actual["retrieved_at"] = expected["retrieved_at"]
@@ -314,7 +376,7 @@ class OpenApiSchemaTests(unittest.TestCase):
         import jsonschema
         import yaml
 
-        spec = yaml.safe_load((ROOT / "openapi.yaml").read_text(encoding="utf-8"))
+        spec = yaml.safe_load((CONTRACT / "openapi.yaml").read_text(encoding="utf-8"))
         schema = {"$ref": f"#/components/schemas/{schema_name}", "components": spec["components"]}
         jsonschema.Draft202012Validator(schema, format_checker=jsonschema.FormatChecker()).validate(instance)
 
@@ -324,156 +386,6 @@ class OpenApiSchemaTests(unittest.TestCase):
         for path in sorted(EXAMPLES.glob("result-*.json")):
             with self.subTest(path.name):
                 self.validate("JourneySearchResult", load_example(path.name))
-
-
-# --------------------------------------------------------------------------- #
-# Mocks + generic caller: the DS1 Definition of Done
-# --------------------------------------------------------------------------- #
-
-
-class RaisingService:
-    service_id = "bus"
-
-    async def search_journeys(self, request):
-        raise RuntimeError("bug")
-
-
-class WrongAnswerService:
-    def __init__(self, answer):
-        self.service_id = "bus"
-        self.answer = answer
-
-    async def search_journeys(self, request):
-        return self.answer
-
-
-class GatewayTests(unittest.IsolatedAsyncioTestCase):
-    def test_mocks_implement_the_protocol(self):
-        for service in (mock_flight_service(), mock_train_service(), mock_taxi_service()):
-            self.assertIsInstance(service, TransportService)
-
-    async def test_one_generic_caller_uses_all_services(self):
-        """Same code path for flight, train and taxi; no service-specific logic."""
-        request = make_request(passengers=[{}, {}])
-        results = await search_all([mock_flight_service(), mock_train_service(), mock_taxi_service()], request)
-
-        self.assertEqual([r.service_id for r in results], ["flight", "train", "taxi"])
-        # Berlin -> Munich is too far for the taxi mock: a complete search without results.
-        self.assertEqual([r.status for r in results], [SearchStatus.SUCCESS, SearchStatus.SUCCESS, SearchStatus.NO_RESULTS])
-        for result in results:
-            with self.subTest(result.service_id):
-                self.assertTrue(result.is_complete)
-                for journey in result.journeys:
-                    self.assertEqual(journey.origin.location_id, "berlin")
-                    self.assertEqual(journey.destination.location_id, "munich")
-                    self.assertGreaterEqual(journey.departure_at, request.departure_after)
-                    for offer in journey.offers or ():
-                        self.assertEqual(offer.provider_id, journey.provider_id)
-                        if offer.price is not None:
-                            self.assertIs(offer.price.basis, PriceBasis.TRIP_TOTAL)
-        self.assertEqual({TransportMode.FLIGHT, TransportMode.TRAIN}, {m for r in results for j in r.journeys for m in j.modes})
-
-    async def test_mock_data_covers_contract_edge_cases(self):
-        flights = await search_one(mock_flight_service(), make_request())
-        trains = await search_one(mock_train_service(), make_request(destination_id="paris"))
-        timetable_only = await search_one(mock_train_service(), make_request(departure_after="2026-12-15T13:00:00+01:00"))
-
-        self.assertTrue(any(o.price is None for j in flights.journeys for o in j.offers or ()))
-        self.assertEqual(trains.journeys[0].transfer_count, 1)
-        self.assertEqual(trains.journeys[0].offers, ())
-        self.assertIsNone(timetable_only.journeys[0].offers)
-
-    async def test_ages_change_age_based_fares(self):
-        async def cheapest_train_fare(passengers):
-            result = await search_one(mock_train_service(), make_request(passengers=passengers))
-            return result.journeys[0].cheapest_known_price().amount
-
-        self.assertEqual(await cheapest_train_fare([{"age": 40}]), Decimal("29.99"))
-        self.assertEqual(await cheapest_train_fare([{"age": 40}, {"age": None}]), Decimal("59.98"))  # unknown = adult
-        self.assertEqual(await cheapest_train_fare([{"age": 40}, {"age": 8}]), Decimal("44.99"))  # child half
-        self.assertEqual(await cheapest_train_fare([{"age": 40}, {"age": 3}]), Decimal("29.99"))  # infant free
-
-    async def test_taxi_ride_door_to_door(self):
-        result = await search_one(mock_taxi_service(), JourneySearchRequest.from_dict(load_example("request-taxi.json")))
-        self.assertIs(result.status, SearchStatus.SUCCESS)
-        self.assertEqual({j.provider_id for j in result.journeys}, {"mock-taxi", "mock-ride"})
-        for journey in result.journeys:
-            leg = journey.legs[0]
-            self.assertIs(leg.mode, TransportMode.TAXI)
-            self.assertTrue(leg.is_on_demand)
-            self.assertIsNotNone(leg.origin.coordinates)
-            self.assertTrue(all(offer.is_price_estimate for offer in journey.offers))
-        ride = next(j for j in result.journeys if j.provider_id == "mock-ride")
-        self.assertTrue(all(o.price_upper is not None for o in ride.offers))
-
-    async def test_taxi_offers_depend_on_group_size(self):
-        async def fares(count):
-            result = await search_one(mock_taxi_service(), make_request(destination_id="potsdam", passengers=[{}] * count))
-            return {o.fare_name for j in result.journeys for o in j.offers}
-
-        self.assertEqual(await fares(2), {"Taxi", "Großraumtaxi", "Standard", "XL"})
-        self.assertEqual(await fares(6), {"Großraumtaxi", "XL"})
-        self.assertEqual(await fares(9), set())  # known: no vehicle fits -> offers []
-
-    async def test_taxi_outside_known_area_has_no_results(self):
-        result = await search_one(mock_taxi_service(), make_request(destination_id="atlantis"))
-        self.assertIs(result.status, SearchStatus.NO_RESULTS)
-
-    async def test_unknown_route_is_a_successful_search_without_results(self):
-        result = await search_one(mock_flight_service(), make_request(destination_id="atlantis"))
-        self.assertIs(result.status, SearchStatus.NO_RESULTS)
-        self.assertTrue(result.is_complete)
-
-    async def test_time_window_is_respected(self):
-        result = await search_one(
-            mock_flight_service(),
-            make_request(departure_after="2026-12-15T07:00:00+01:00", departure_before="2026-12-15T13:00:00+01:00"),
-        )
-        self.assertEqual([j.legs[0].service_number for j in result.journeys], ["MA 100", "MC 7"])
-
-    async def test_provider_outage_is_partial_not_no_results(self):
-        result = await search_one(mock_flight_service(unavailable_providers=["mock-airline"]), make_request(destination_id="paris"))
-        self.assertIs(result.status, SearchStatus.PARTIAL)
-        self.assertEqual(result.journeys, ())
-        self.assertFalse(result.is_complete)
-        self.assertEqual(result.errors[0].provider_id, "mock-airline")
-
-    async def test_all_providers_down_is_unavailable(self):
-        result = await search_one(mock_train_service(unavailable_providers=["mock-rail"]), make_request())
-        self.assertIs(result.status, SearchStatus.UNAVAILABLE)
-        self.assertTrue(result.is_retryable)
-
-    async def test_timeout_becomes_unavailable(self):
-        result = await search_one(mock_train_service(delay_seconds=1), make_request(), timeout_seconds=0.01)
-        self.assertIs(result.status, SearchStatus.UNAVAILABLE)
-        self.assertIs(result.errors[0].code, ErrorCode.TIMEOUT)
-
-    async def test_contract_breaking_services_become_unavailable(self):
-        services = [
-            RaisingService(),
-            WrongAnswerService({"status": "success"}),
-            WrongAnswerService(JourneySearchResult.from_journeys("flight", [])),  # wrong service_id
-        ]
-        for service in services:
-            with self.subTest(type(service).__name__), self.assertLogs("domain_services.gateway", "ERROR"):
-                result = await search_one(service, make_request())
-            self.assertIs(result.status, SearchStatus.UNAVAILABLE)
-            self.assertIs(result.errors[0].code, ErrorCode.INTERNAL_ERROR)
-            self.assertFalse(result.is_retryable)
-
-    async def test_one_failing_service_does_not_affect_the_other(self):
-        with self.assertLogs("domain_services.gateway", "ERROR"):
-            results = await search_all(
-                [RaisingService(), mock_flight_service(), mock_train_service(delay_seconds=1)],
-                make_request(),
-                timeout_seconds=0.2,
-            )
-        self.assertEqual([r.status for r in results], [SearchStatus.UNAVAILABLE, SearchStatus.SUCCESS, SearchStatus.UNAVAILABLE])
-
-    async def test_results_are_deterministic(self):
-        first = await search_one(mock_flight_service(), make_request())
-        second = await search_one(mock_flight_service(), make_request())
-        self.assertEqual(first.journeys, second.journeys)
 
 
 # --------------------------------------------------------------------------- #

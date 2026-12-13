@@ -40,9 +40,8 @@ Im Chat fragt der Main-Agent die Reisedaten ab und zeigt dann Flugvarianten für
 | [Neuen Endpunkt ergänzen](docs/EXTENDING.md) | Schritt für Schritt von Modell bis Frontend |
 | [Engineering-Leitfaden](docs/ENGINEERING.md) | Branches, Pull Requests, CI, Merge und Shared DEV |
 | [Definition of Done](docs/DEFINITION_OF_DONE.md) | gemeinsame Kriterien für jedes Ticket, Doku im selben Pull Request |
-| [Architektur des Prototyps](docs/ARCHITECTURE_PROTOTYPE.md) | Services, Kommunikation, Aufteilung zwischen Code und LLM, offene Punkte |
-| [Suchauftrag](docs/SEARCH_CONTRACT.md) | Format zwischen Main-Agent und Journey Planner mit Beispielen |
-| [Journey Planner: Schnittstelle zu den Domain Services (DS1)](journey-planner/docs/DS1_CONTRACT.md) | einheitlicher Vertrag `search_journeys` für Flug, Bahn und Taxi/Ride-Hailing, Request/Response, Status- und Fehlerfälle, Mocks, OpenAPI |
+| [Schnittstelle Journey Planner ↔ Domain Services](domain-services/contract/README.md) | einheitlicher Vertrag für Flug, Bahn und Taxi/Ride-Hailing in [`openapi.yaml`](domain-services/contract/openapi.yaml): Request/Response, Status- und Fehlerfälle, Beispiele |
+| [Domain Services](domain-services/README.md) | Vertrag unter `contract/` und eigenständige Transportservices unter `services/` (Neuimplementierung, im Aufbau) |
 | [Backend](backend/README.md) | Aufbau des Backends und häufige Befehle |
 | [Journey Planner](journey-planner/README.md) | Aufbau des Planners, Endpunkt, Anbindung eines echten Verkehrs-Service |
 | [TravelPlanner-Daten](backend/reference_data/data/travelplanner/README.md) | Herkunft, Version, Lizenz und Format der Referenzdaten |

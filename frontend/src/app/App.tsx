@@ -3,13 +3,12 @@ import { useLayoutEffect, useRef } from 'react';
 import {
   Link,
   NavLink,
-  Navigate,
   Outlet,
   ScrollRestoration,
   createBrowserRouter,
   useLocation,
 } from 'react-router';
-import { ChatPage } from '../features/Chat';
+import { LandingChatRoute } from '../features/landing/LandingChatRoute';
 import { SystemStatusPage } from '../features/SystemStatus';
 
 function Layout() {
@@ -17,6 +16,7 @@ function Layout() {
   const main = useRef<HTMLElement>(null);
   const lastPath = useRef(pathname);
   const immersive = pathname === '/chat' || pathname.startsWith('/chat/');
+  const showSiteChrome = !immersive && pathname !== '/';
   useLayoutEffect(() => {
     if (lastPath.current !== pathname)
       main.current?.focus({ preventScroll: true });
@@ -28,7 +28,7 @@ function Layout() {
       <a href="#main-content" className="skip-link">
         Skip to content
       </a>
-      {!immersive && (
+      {showSiteChrome && (
         <header className="site-header">
           <div className="nav-wrap">
             <Link to="/" className="brand" aria-label="Traveller home">
@@ -54,7 +54,7 @@ function Layout() {
       >
         <Outlet />
       </main>
-      {!immersive && (
+      {showSiteChrome && (
         <footer className="site-footer">
           <div className="page">
             <p>A travel-planning prototype · Project VS, TU Berlin</p>
@@ -73,8 +73,8 @@ export const router = createBrowserRouter([
   {
     element: <Layout />,
     children: [
-      { index: true, element: <Navigate to="/chat" replace /> },
-      { path: 'chat', element: <ChatPage /> },
+      { index: true, lazy: async () => ({ Component: (await import('../features/landing/LandingPage')).LandingPage }) },
+      { path: 'chat', element: <LandingChatRoute /> },
       { path: 'status', element: <SystemStatusPage /> },
       {
         path: '*',

@@ -1,0 +1,234 @@
+{
+  "routes": [
+    {
+      "legs": [
+        {
+          "steps": [
+            {
+              "travelMode": "WALK",
+              "staticDuration": "180s",
+              "polyline": {
+                "encodedPolyline": "{xq_IwerpAg@cB"
+              }
+            },
+            {
+              "travelMode": "WALK",
+              "staticDuration": "120s",
+              "polyline": {
+                "encodedPolyline": "czq_I{hrpAnAz@"
+              }
+            },
+            {
+              "travelMode": "TRANSIT",
+              "staticDuration": "240s",
+              "polyline": {
+                "encodedPolyline": "swq_I_grpA~Hwe@fJwe@bGg^"
+              },
+              "transitDetails": {
+                "stopDetails": {
+                  "departureStop": {
+                    "name": "S+U Berlin Hauptbahnhof",
+                    "location": {
+                      "latLng": {
+                        "latitude": 52.5249,
+                        "longitude": 13.3696
+                      }
+                    }
+                  },
+                  "arrivalStop": {
+                    "name": "S+U Friedrichstraße",
+                    "location": {
+                      "latLng": {
+                        "latitude": 52.5202,
+                        "longitude": 13.387
+                      }
+                    }
+                  },
+                  "departureTime": "2026-12-15T07:08:00Z",
+                  "arrivalTime": "2026-12-15T07:12:00Z"
+                },
+                "headsign": "Endstation",
+                "stopCount": 2,
+                "transitLine": {
+                  "agencies": [
+                    {
+                      "name": "S-Bahn Berlin GmbH",
+                      "uri": "https://example.org"
+                    }
+                  ],
+                  "name": "Linie S5",
+                  "nameShort": "S5",
+                  "color": "#007734",
+                  "vehicle": {
+                    "name": {
+                      "text": "S-Bahn"
+                    },
+                    "type": "COMMUTER_TRAIN"
+                  }
+                }
+              }
+            },
+            {
+              "travelMode": "WALK",
+              "staticDuration": "240s",
+              "polyline": {
+                "encodedPolyline": "gzp_IwsupAbBgE"
+              }
+            },
+            {
+              "travelMode": "TRANSIT",
+              "staticDuration": "180s",
+              "polyline": {
+                "encodedPolyline": "cwp_I_zupAbV_DfYsD"
+              },
+              "transitDetails": {
+                "stopDetails": {
+                  "departureStop": {
+                    "name": "U Friedrichstraße",
+                    "location": {
+                      "latLng": {
+                        "latitude": 52.5197,
+                        "longitude": 13.388
+                      }
+                    }
+                  },
+                  "arrivalStop": {
+                    "name": "U Stadtmitte",
+                    "location": {
+                      "latLng": {
+                        "latitude": 52.5118,
+                        "longitude": 13.3897
+                      }
+                    }
+                  },
+                  "departureTime": "2026-12-15T07:19:00Z",
+                  "arrivalTime": "2026-12-15T07:22:00Z"
+                },
+                "headsign": "Endstation",
+                "stopCount": 2,
+                "transitLine": {
+                  "agencies": [
+                    {
+                      "name": "BVG",
+                      "uri": "https://example.org"
+                    }
+                  ],
+                  "name": "Linie U6",
+                  "nameShort": "U6",
+                  "color": "#007734",
+                  "vehicle": {
+                    "name": {
+                      "text": "U-Bahn"
+                    },
+                    "type": "SUBWAY"
+                  }
+                }
+              }
+            },
+            {
+              "travelMode": "WALK",
+              "staticDuration": "300s",
+              "polyline": {
+                "encodedPolyline": "weo_IsdvpAR?"
+              }
+            }
+          ]
+        }
+      ],
+      "travelAdvisory": {
+        "transitFare": {
+          "currencyCode": "EUR",
+          "units": "3",
+          "nanos": 800000000
+        }
+      }
+    },
+    {
+      "legs": [
+        {
+          "steps": [
+            {
+              "travelMode": "WALK",
+              "staticDuration": "420s",
+              "polyline": {
+                "encodedPolyline": "{xq_IwerpAsD{EwBkC"
+              }
+            },
+            {
+              "travelMode": "TRANSIT",
+              "staticDuration": "1200s",
+              "polyline": {
+                "encodedPolyline": "gbr_I_qrpAvt@_v@vj@gw@"
+              },
+              "transitDetails": {
+                "stopDetails": {
+                  "departureStop": {
+                    "name": "Lesser-Ury-Weg",
+                    "location": {
+                      "latLng": {
+                        "latitude": 52.5266,
+                        "longitude": 13.3712
+                      }
+                    }
+                  },
+                  "arrivalStop": {
+                    "name": "U Stadtmitte/Leipziger Str.",
+                    "location": {
+                      "latLng": {
+                        "latitude": 52.511,
+                        "longitude": 13.389
+                      }
+                    }
+                  },
+                  "departureTime": "2026-12-15T07:15:00Z",
+                  "arrivalTime": "2026-12-15T07:35:00Z"
+                },
+                "headsign": "Endstation",
+                "stopCount": 2,
+                "transitLine": {
+                  "agencies": [
+                    {
+                      "name": "BVG",
+                      "uri": "https://example.org"
+                    }
+                  ],
+                  "name": "Linie M85",
+                  "nameShort": "M85",
+                  "color": "#007734",
+                  "vehicle": {
+                    "name": {
+                      "text": "Bus"
+                    },
+                    "type": "BUS"
+                  }
+                }
+              }
+            },
+            {
+              "travelMode": "WALK",
+              "staticDuration": "120s",
+              "polyline": {
+                "encodedPolyline": "w`o_Ig`vpAkCkC"
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "legs": [
+        {
+          "steps": [
+            {
+              "travelMode": "WALK",
+              "staticDuration": "1800s",
+              "polyline": {
+                "encodedPolyline": "{xq_IwerpAjk@gaAjf@s{@"
+              }
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}
