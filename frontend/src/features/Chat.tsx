@@ -190,7 +190,7 @@ type Start = { fresh: boolean };
 /** The running chat request; a click on a connection has no text. */
 type Pending = { text: string | null };
 
-export function ChatPage() {
+export function ChatPage({ initialDraft = '' }: { initialDraft?: string } = {}) {
   const inputId = useId();
   const { container, columns, dragging, handle } = useColumns();
   const list = useRef<HTMLDivElement>(null);
@@ -200,7 +200,7 @@ export function ChatPage() {
   const [sessionId, setSessionId] = useState<string | null>(null);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [trip, setTrip] = useState<Trip>(emptyTrip);
-  const [text, setText] = useState('');
+  const [text, setText] = useState(initialDraft);
   const [pending, setPending] = useState<Pending | null>(null);
   const [error, setError] = useState<string | null>(null);
 

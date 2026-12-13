@@ -1,6 +1,10 @@
-@layer theme, base, components, legacy, utilities;
+@layer theme, base, astryx-base, astryx-theme, components, legacy, utilities;
 
 @import "tailwindcss";
+/* Astryx components are used in Landing and future Settings only. Retain the
+ * existing Tailwind reset and tokens; do not import the Astryx global reset. */
+@import "@astryxdesign/core/astryx.css";
+@import "@astryxdesign/theme-neutral/theme.css";
 
 /*
  * The untouched status page still uses the original stylesheet. Loading it in
