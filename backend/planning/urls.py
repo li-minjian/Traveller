@@ -20,6 +20,11 @@ urlpatterns = [
         name="planning-session-trip-state",
     ),
     path(
+        "planning-sessions/<uuid:pk>/itinerary/",
+        views.ItineraryView.as_view(),
+        name="planning-session-itinerary",
+    ),
+    path(
         "planning-sessions/<uuid:pk>/messages/",
         views.MessageListCreateView.as_view(),
         name="planning-session-messages",

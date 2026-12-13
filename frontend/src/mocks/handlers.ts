@@ -2,9 +2,13 @@ import { delay, http, HttpResponse } from 'msw';
 import { API_BASE } from '../api/client';
 import type {
   ChatInput, ChatMessage, ChatTurn, DateWindow, Field, Paginated, Place, PlanningSession,
-  SearchResult, TripState, TripStateResponse,
+  SearchResult, TripItinerary, TripState, TripStateResponse,
 } from '../api/client';
 import { emptyTripState, requiredFields } from '../features/chat/tripDraft';
+import {
+  emptyItinerary, plannedItinerary, sampleChoices, withDayEnds, withEntry, withHome, withIdea,
+  withStay, withWay,
+} from './itinerary';
 import { journey } from './journey';
 
 export type MockScenario = 'success' | 'empty' | 'backend-error' | 'api-error';
@@ -12,6 +16,8 @@ type Session = {
   summary: PlanningSession;
   trip: TripState;
   messages: ChatMessage[];
+  /** The stored trip; missing until a connection is chosen. */
+  itinerary?: TripItinerary;
 };
 
 const createdAt = '2026-11-18T12:00:00Z';
@@ -115,6 +121,10 @@ export function createMockHandlers({
       const session = sessions[params.id];
       return session ? HttpResponse.json(tripResponse(session.trip)) : notFound();
     }),
+    http.get<{ id: string }>(`${sessionPath}/itinerary/`, ({ params }) => {
+      const session = sessions[params.id];
+      return session ? HttpResponse.json(session.itinerary ?? emptyItinerary) : notFound();
+    }),
     http.get<{ id: string }>(`${sessionPath}/messages/`, ({ params }) => {
       const session = sessions[params.id];
       return session ? HttpResponse.json(page(session.messages)) : notFound();
@@ -130,6 +140,108 @@ export function createMockHandlers({
       const message = text?.trim();
       if (scenario === 'api-error' || (!message && Object.keys(fields).length === 0)) {
         return error(400, 'validation_error', 'The input is invalid.');
+      }
+
+      const makeMessage = (role: ChatMessage['role'], content: string, result: SearchResult | null): ChatMessage => {
+        // Keep message IDs unique within and across mock sessions.
+        const id = uuid(parseInt(session.summary.id.slice(0, 8), 16), session.messages.length + 1);
+        const record: ChatMessage = { id, role, content, created_at: createdAt, result };
+        session.messages.push(record);
+        return record;
+      };
+
+      // Door to door: a click chooses the sample flight; with a chosen
+      // flight the next text is the address the user starts from.
+      // `selected_day` is the day open in the plan; it is never trip data.
+      const {
+        selected_journey: selected,
+        selected_day: _focus,
+        way_choices: ways,
+        day_ends: dayEnds,
+        entry,
+        ...tripFields
+      } = fields;
+      void _focus;
+      const chosen = session.itinerary?.status === 'planned';
+      if (dayEnds !== undefined || entry !== undefined) {
+        // A click in the plan: one at a time, without a text. It appears in the
+        // chat as a sentence of the user, as the backend writes it.
+        if (!session.itinerary || !chosen || message || (dayEnds && entry)) {
+          return error(400, 'validation_error', 'The input is invalid.');
+        }
+        session.itinerary = entry
+          ? withEntry(session.itinerary, entry)
+          : withDayEnds(session.itinerary, dayEnds!);
+        const said = entry
+          ? 'remove' in entry
+            ? `Streich „${entry.title}“.`
+            : `„${entry.title}“ um ${entry.start} Uhr.`
+          : dayEnds!.start
+            ? 'Ich starte an der Unterkunft.'
+            : 'Danach gehe ich zurück zur Unterkunft.';
+        const turn: ChatTurn = {
+          ...tripResponse(session.trip),
+          user_message: makeMessage('user', said, null),
+          reply: makeMessage('assistant', 'The day is planned again.', null),
+        };
+        save();
+        return HttpResponse.json(turn, { status: 201 });
+      }
+      if (ways !== undefined) {
+        // The mock plans no ways again: it only says back what was clicked.
+        if (!session.itinerary || !chosen || Object.keys(ways).length === 0) {
+          return error(400, 'validation_error', 'The input is invalid.');
+        }
+        for (const [kind, key] of Object.entries(ways))
+          session.itinerary = withWay(session.itinerary, kind, key);
+        const turn: ChatTurn = {
+          ...tripResponse(session.trip),
+          // A click on a way is in the chat as a sentence of the user.
+          user_message: makeMessage('user', 'Zum Flughafen nehme ich ein Taxi.', null),
+          reply: makeMessage(
+            'assistant',
+            `Changed: ${Object.entries(ways).map(([kind, key]) => `${kind} → ${key}`).join(', ')}.`,
+            null,
+          ),
+        };
+        save();
+        return HttpResponse.json(turn, { status: 201 });
+      }
+      if (selected !== undefined || (chosen && message && Object.keys(tripFields).length === 0)) {
+        if (selected !== undefined && selected !== journey.id) {
+          return error(400, 'validation_error', 'The input is invalid.');
+        }
+        // After the flight: the first text is the address the user starts from,
+        // "Hotel …" is where they stay, anything else an idea for the day after.
+        const current = session.itinerary ?? plannedItinerary;
+        const step = selected !== undefined ? 'flight'
+          : !current.places.home ? 'home'
+          : /^hotel\b/i.test(message ?? '') ? 'stay'
+          : 'idea';
+        session.itinerary = {
+          flight: () => plannedItinerary,
+          home: () => withHome(current, message ?? ''),
+          stay: () => withStay(current, message ?? ''),
+          idea: () => withIdea(current, message ?? ''),
+        }[step]();
+        const turn: ChatTurn = {
+          ...tripResponse(session.trip),
+          user_message: message ? makeMessage('user', message, null) : null,
+          reply: makeMessage(
+            'assistant',
+            {
+              flight: 'Flight chosen. Where do you start?',
+              home: 'The way to the airport is planned. Where do you stay?',
+              stay: 'Your accommodation is noted.',
+              idea: 'Noted as an open idea. When do you want to go?',
+            }[step],
+            null,
+          ),
+        };
+        // A planned way comes with the ways to choose from, as the backend sends them.
+        if (step === 'home') turn.reply.choices = sampleChoices;
+        save();
+        return HttpResponse.json(turn, { status: 201 });
       }
 
       const state = { ...session.trip };
@@ -168,13 +280,8 @@ export function createMockHandlers({
         : needsConfirmation ? 'Did you mean Lissabon? Reply “yes” to confirm.'
         : result?.status === 'ok' ? 'I found a sample flight.'
         : 'No flights match this demo search.';
-      const makeMessage = (role: ChatMessage['role'], content: string, result: SearchResult | null): ChatMessage => {
-        // Keep message IDs unique within and across mock sessions.
-        const id = uuid(parseInt(session.summary.id.slice(0, 8), 16), session.messages.length + 1);
-        const record = { id, role, content, created_at: createdAt, result };
-        session.messages.push(record);
-        return record;
-      };
+      // A new search: the earlier choice no longer applies.
+      if (result) session.itinerary = undefined;
 
       const turn: ChatTurn = {
         ...response,

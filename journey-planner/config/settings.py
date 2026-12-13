@@ -42,10 +42,29 @@ REST_FRAMEWORK = {
     "EXCEPTION_HANDLER": "planner.errors.exception_handler",
 }
 
-# Which provider answers flight searches. "dummy" returns fixed example
-# flights. The real Flight Service (DS1 #21, DS6 #41) is added as a further
-# provider in planner/providers/ and selected here.
+# Which provider answers flight searches.
+#   dummy           fixed example flights
+#   flight-service  the Flight Service over the Domain Service contract
+#   auto            the Flight Service, and the example flights if it cannot answer
 FLIGHT_PROVIDER = env("FLIGHT_PROVIDER", "dummy").strip().lower()
+FLIGHT_SERVICE_URL = env("FLIGHT_SERVICE_URL", "http://localhost:8101").strip()
+FLIGHT_SERVICE_TIMEOUT_SECONDS = float(env("FLIGHT_SERVICE_TIMEOUT_SECONDS", "12"))
+
+# Address -> coordinates: "dummy" (fixed points, no network) or "photon"
+# (OpenStreetMap search, no key).
+GEOCODER = env("GEOCODER", "dummy").strip().lower()
+# Ways to the airport and to the accommodation: "estimate" (from the distance,
+# no network) or "transitous" (public-transport timetables, no key).
+LOCAL_ROUTES = env("LOCAL_ROUTES", "estimate").strip().lower()
+# Sent to Photon and Transitous. Their usage policies ask for an application
+# name and a contact; set it in .env, the default names no person.
+HTTP_USER_AGENT = env("HTTP_USER_AGENT", "traveller-prototype/0.1").strip()
+
+# Sights and restaurants: "dummy" (invented places, no network) or
+# "places-service" (domain-services/services/places-service).
+PLACES_PROVIDER = env("PLACES_PROVIDER", "dummy").strip().lower()
+PLACES_SERVICE_URL = env("PLACES_SERVICE_URL", "http://localhost:8102")
+PLACES_SERVICE_TIMEOUT_SECONDS = float(env("PLACES_SERVICE_TIMEOUT_SECONDS", "12"))
 
 LOGGING = {
     "version": 1,

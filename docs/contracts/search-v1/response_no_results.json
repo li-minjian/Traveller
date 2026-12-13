@@ -14,7 +14,23 @@
           "departure": "2027-05-20T06:00:00+02:00",
           "arrival": "2027-05-20T07:30:00+02:00",
           "carrier": "Example Air",
-          "number": "EX 5001"
+          "number": "EX 5001",
+          "origin_stop": {
+            "name": "Flughafen Berlin Brandenburg",
+            "code": "BER",
+            "coordinates": {
+              "latitude": 52.3667,
+              "longitude": 13.5033
+            }
+          },
+          "destination_stop": {
+            "name": "Flughafen Zürich",
+            "code": "ZRH",
+            "coordinates": {
+              "latitude": 47.4582,
+              "longitude": 8.5555
+            }
+          }
         },
         {
           "mode": "flight",
@@ -23,7 +39,23 @@
           "departure": "2027-05-20T08:40:00+02:00",
           "arrival": "2027-05-20T10:55:00+02:00",
           "carrier": "Example Air",
-          "number": "EX 5044"
+          "number": "EX 5044",
+          "origin_stop": {
+            "name": "Flughafen Zürich",
+            "code": "ZRH",
+            "coordinates": {
+              "latitude": 47.4582,
+              "longitude": 8.5555
+            }
+          },
+          "destination_stop": {
+            "name": "Madrid-Barajas",
+            "code": "MAD",
+            "coordinates": {
+              "latitude": 40.4983,
+              "longitude": -3.5676
+            }
+          }
         },
         {
           "mode": "flight",
@@ -32,7 +64,23 @@
           "departure": "2027-05-20T13:00:00+02:00",
           "arrival": "2027-05-20T13:20:00+01:00",
           "carrier": "Example Air",
-          "number": "EX 3340"
+          "number": "EX 3340",
+          "origin_stop": {
+            "name": "Madrid-Barajas",
+            "code": "MAD",
+            "coordinates": {
+              "latitude": 40.4983,
+              "longitude": -3.5676
+            }
+          },
+          "destination_stop": {
+            "name": "Aeroporto de Lisboa",
+            "code": "LIS",
+            "coordinates": {
+              "latitude": 38.7742,
+              "longitude": -9.1342
+            }
+          }
         }
       ],
       "offers": [
@@ -43,7 +91,9 @@
             "amount": 98.0,
             "currency": "EUR",
             "basis": "per_person"
-          }
+          },
+          "is_price_estimate": false,
+          "booking_url": null
         }
       ],
       "duration_minutes": 500,
