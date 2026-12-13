@@ -141,6 +141,8 @@ jobs:
           PLACES_PROVIDER: ${{ vars.DEV_PLACES_PROVIDER }}
           MCP_ENABLED: ${{ vars.DEV_MCP_ENABLED }}
           AGENT_MODE: ${{ vars.DEV_AGENT_MODE }}
+          PUBLIC_ACCESS: ${{ vars.DEV_PUBLIC_ACCESS }}
+          EXTERNAL_PROVIDERS_DISABLED: ${{ vars.DEV_EXTERNAL_PROVIDERS_DISABLED }}
         run: bash ci/submit-dev-build.sh
       - name: Mint a short-lived backend smoke token
         id: smoke-auth

@@ -86,6 +86,8 @@ steps:
       - 'PLACES_PROVIDER=${_PLACES_PROVIDER}'
       - 'MCP_ENABLED=${_MCP_ENABLED}'
       - 'AGENT_MODE=${_AGENT_MODE}'
+      - 'PUBLIC_ACCESS=${_PUBLIC_ACCESS}'
+      - 'EXTERNAL_PROVIDERS_DISABLED=${_EXTERNAL_PROVIDERS_DISABLED}'
 substitutions:
   _REGION: europe-west1
   _ARTIFACT_REPO: cloud-run-source-deploy
@@ -105,6 +107,8 @@ substitutions:
   _PLACES_PROVIDER: 'dummy'
   _MCP_ENABLED: 'false'
   _AGENT_MODE: 'form'
+  _PUBLIC_ACCESS: 'false'
+  _EXTERNAL_PROVIDERS_DISABLED: 'false'
 options:
   logging: CLOUD_LOGGING_ONLY
 timeout: 900s

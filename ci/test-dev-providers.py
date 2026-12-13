@@ -93,6 +93,8 @@ class DevProviderTest(unittest.TestCase):
                 "PLACES_PROVIDER": "",
                 "MCP_ENABLED": "",
                 "AGENT_MODE": "",
+                "PUBLIC_ACCESS": "",
+                "EXTERNAL_PROVIDERS_DISABLED": "",
                 **dict.fromkeys(GEMINI, ""),
                 **dict.fromkeys(FLIGHT, ""),
                 **values,
@@ -212,6 +214,15 @@ class DevProviderTest(unittest.TestCase):
         self.assertIn("TOOLS_USE_CLOUD_RUN_IAM=true", " ".join(mcp))
         self.assertIn("AGENT_MODE=auto", " ".join(django))
         self.assertIn("MCP_SERVER_USE_CLOUD_RUN_IAM=true", " ".join(django))
+
+    def test_public_profile_rejects_mocks_and_supports_the_kill_switch(self):
+        result, calls = self.run_script("ci/submit-dev-build.sh", PUBLIC_ACCESS="true")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(calls, [])
+
+        result, calls = self.run_script(EXTERNAL_PROVIDERS_DISABLED="true")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("EXTERNAL_PROVIDERS_DISABLED=true", " ".join(calls[-1]))
 
 
 if __name__ == "__main__":

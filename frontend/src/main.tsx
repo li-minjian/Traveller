@@ -10,6 +10,7 @@ import '@fontsource-variable/jetbrains-mono/wght.css';
 import '@fontsource-variable/lora/wght.css';
 import '@fontsource-variable/plus-jakarta-sans/wght.css';
 import { router } from './app/App';
+import { retireDemoWorker } from './app/retireDemoWorker';
 import './tailwind.css';
 
 // The public demo is opt-in. A normal production build always uses Django.
@@ -59,5 +60,14 @@ if (mockEnabled) {
       );
     });
 } else {
-  renderApp();
+  retireDemoWorker().then((ready) => {
+    if (ready) renderApp();
+  }).catch((failure: unknown) => {
+    console.error(failure);
+    root.render(
+      <p role="alert">
+        This tab could not switch from Demo to the hosted API. Open Traveller in a fresh tab and try again.
+      </p>,
+    );
+  });
 }

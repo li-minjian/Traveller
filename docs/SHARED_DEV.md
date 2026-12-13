@@ -130,6 +130,29 @@ of tool discovery and invocation. The hosted profile permits two tool rounds
 and up to three tool calls within a 70-second turn budget. Form mode remains
 available without changing Gemini credentials or deleting any services.
 
+## Public Vercel Production
+
+Use the existing same-origin proxy with Production-only values of
+`TRAVELLER_BACKEND_URL`, `TRAVELLER_BACKEND_AUDIENCE`, `TRAVELLER_WIF_AUDIENCE`
+and `TRAVELLER_CALLER_SERVICE_ACCOUNT`. Restrict Google federation to the
+Traveller Vercel project and its Production subject. Keep Preview federation,
+its caller identity and deployment protection separate. Use the existing
+backend tag only after verifying the hosted providers and data isolation.
+
+The Production build requires all four proxy settings. Explicit Demo
+deployments use `TRAVELLER_DEPLOYMENT_MODE=demo`. Stage Production without
+assigning the public domain, verify identity and resource limits, then promote
+the accepted deployment. Use the previous Vercel deployment for frontend
+rollback and the existing revision procedures for the private services.
+
+Set `DEV_PUBLIC_ACCESS=true` on the real Flight and Gemini/MCP auto profile.
+The anonymous proxy forwards the Vercel client address for a shared PostgreSQL
+write limit. Only its keyed hash is stored. Defaults are 12 writes per minute
+per client, 100 chat requests per UTC day and 800 per UTC month across clients.
+Set `DEV_EXTERNAL_PROVIDERS_DISABLED=true` in the protected release environment
+to pause new Agent turns, with existing conversations still readable. The
+monthly Cloud Billing budget remains an alert.
+
 ## Deploy a pinned release
 
 Automatic GitHub Actions deployment is the normal backend release path. For

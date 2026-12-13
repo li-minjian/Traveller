@@ -21,6 +21,7 @@ source deploy/validate-dev-llm.sh
 source deploy/validate-dev-flight.sh
 source deploy/validate-dev-places.sh
 source deploy/validate-dev-mcp.sh
+source deploy/validate-dev-public.sh
 
 registry="$REGION-docker.pkg.dev/$PROJECT_ID/$ARTIFACT_REPO"
 backend_image="$registry/traveller-backend:$COMMIT_SHA"
@@ -51,7 +52,7 @@ require_private_service() {
 }
 db_env="POSTGRES_DB=$DB_NAME,POSTGRES_USER=$DB_USER,POSTGRES_SSLMODE=verify-full"
 backend_secrets="DJANGO_SECRET_KEY=traveller-backend-key:$BACKEND_KEY_VERSION,POSTGRES_PASSWORD=traveller-db-password:$DB_PASSWORD_VERSION"
-django_env="LLM_PROVIDER=$LLM_PROVIDER"
+django_env="LLM_PROVIDER=$LLM_PROVIDER|PUBLIC_GUEST_LIMITS=$PUBLIC_ACCESS|EXTERNAL_PROVIDERS_DISABLED=$EXTERNAL_PROVIDERS_DISABLED"
 if [[ "$LLM_PROVIDER" == gemini ]]; then
   django_env+="|LLM_MODEL=$LLM_MODEL|LLM_GEMINI_AUTH=adc|LLM_GEMINI_PROJECT=$PROJECT_ID|LLM_GEMINI_LOCATION=global"
   django_env+="|AGENT_MODE=$AGENT_MODE|LLM_MAX_OUTPUT_TOKENS=4096"
