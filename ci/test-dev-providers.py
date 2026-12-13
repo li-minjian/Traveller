@@ -38,6 +38,8 @@ elif args[:4] == ["run", "services", "describe", "traveller-flight-service"]:
     print(os.environ["MOCK_INVOKER_DISABLED"])
 elif args[:4] == ["run", "services", "get-iam-policy", "traveller-flight-service"]:
     print(os.environ["MOCK_FLIGHT_INVOKERS"])
+elif args[:4] == ["run", "services", "get-iam-policy", "traveller-places-service"]:
+    print(os.environ["MOCK_PLACES_INVOKERS"])
 elif args[:3] not in (["run", "services", "describe"], ["run", "jobs", "deploy"]) and args[:2] != ["run", "deploy"]:
     sys.exit("Unexpected gcloud call")
 '''
@@ -82,6 +84,8 @@ class DevProviderTest(unittest.TestCase):
                 "MOCK_TOKEN_STATE": "ENABLED",
                 "MOCK_INVOKER_DISABLED": "",
                 "MOCK_FLIGHT_INVOKERS": "serviceAccount:traveller-planner@bpvs-traveler.iam.gserviceaccount.com",
+                "MOCK_PLACES_INVOKERS": "serviceAccount:traveller-planner@bpvs-traveler.iam.gserviceaccount.com",
+                "PLACES_PROVIDER": "",
                 **dict.fromkeys(GEMINI, ""),
                 **dict.fromkeys(FLIGHT, ""),
                 **values,
@@ -167,6 +171,22 @@ class DevProviderTest(unittest.TestCase):
                 )
                 self.assertNotEqual(result.returncode, 0)
                 self.assertEqual(calls, [])
+
+    def test_places_is_private_and_ready_before_planner(self):
+        result, calls = self.run_script(PLACES_PROVIDER="places-service")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        places, planner, django = calls[-3:]
+        self.assertEqual(places[:3], ["run", "deploy", "traveller-places-service"])
+        self.assertEqual(planner[:3], ["run", "deploy", "traveller-journey-planner"])
+        self.assertIn("PLACES_SOURCE=live", " ".join(places))
+        self.assertNotIn("--set-secrets", " ".join(places))
+        self.assertIn("PLACES_SERVICE_USE_CLOUD_RUN_IAM=true", " ".join(planner))
+        self.assertIn("GEOCODER=photon", " ".join(planner))
+        self.assertIn("JOURNEY_PLANNER_TIMEOUT_SECONDS=32", " ".join(django))
+
+        result, calls = self.run_script(PLACES_PROVIDER="places-service", MOCK_PLACES_INVOKERS="allUsers")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertFalse(any(call[:2] == ["run", "deploy"] or call[:2] == ["run", "jobs"] for call in calls))
 
 
 if __name__ == "__main__":

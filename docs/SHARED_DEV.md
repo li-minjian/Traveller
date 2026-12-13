@@ -107,6 +107,16 @@ the Secret reference and set `DEV_FLIGHT_PROVIDER=dummy` for the next release,
 or restore the previous Planner and Django revisions and the Django
 `shared-dev` tag through the existing rollback procedure.
 
+## Optional private Places Service
+
+Set `DEV_PLACES_PROVIDER=places-service` to build and deploy the private
+Places Service before the Planner. It reads open sources with the Traveller
+user agent. This profile also enables Photon address search in the Planner.
+It requires the dedicated Places runtime and the Planner as a service
+invoker. Places uses no provider secret. Local journey routing remains
+estimated while published Transitous service requirements are outstanding.
+`DEV_PLACES_PROVIDER=dummy` restores the deterministic profile.
+
 ## Deploy a pinned release
 
 Automatic GitHub Actions deployment is the normal backend release path. For

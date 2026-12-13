@@ -1,5 +1,10 @@
 """Tests for sights and restaurants. No network: the Places Service is a function with fixed answers."""
 
+import json
+from io import BytesIO
+from unittest.mock import patch
+from urllib.parse import parse_qs, urlsplit
+
 from django.test import SimpleTestCase, override_settings
 from rest_framework.test import APIClient
 
@@ -63,6 +68,20 @@ class DummyTests(SimpleTestCase):
 
 
 class PlacesServiceTests(SimpleTestCase):
+    @override_settings(PLACES_PROVIDER="places-service", PLACES_SERVICE_USE_CLOUD_RUN_IAM=True)
+    def test_cloud_run_uses_the_places_audience(self):
+        origin = "https://traveller-places-service-95404614849.europe-west1.run.app"
+        answer = BytesIO(json.dumps({"status": "success", "places": [PLACE]}).encode())
+        answer.status = 200
+        with override_settings(PLACES_SERVICE_URL=origin), patch(
+            "planner.providers.place_search.urllib.request.urlopen",
+            side_effect=[BytesIO(b"places-test-token"), answer],
+        ) as opener:
+            self.assertEqual(get_places().search("sights", LISBON), [PLACE])
+        identity, search = (call.args[0] for call in opener.call_args_list)
+        self.assertEqual(parse_qs(urlsplit(identity.full_url).query), {"audience": [origin]})
+        self.assertEqual(search.unredirected_hdrs.get("Authorization"), "Bearer places-test-token")
+
     def test_asks_the_service_and_returns_its_places(self):
         opener = service(200, {"status": "success", "places": [PLACE], "errors": []})
         places = PlacesServiceClient("http://places:8000/", opener=opener).search(

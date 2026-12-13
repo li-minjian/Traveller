@@ -60,5 +60,8 @@ def get_places():
     if choice == "dummy":
         return DummyPlaces()
     if choice == "places-service":
-        return PlacesServiceClient(settings.PLACES_SERVICE_URL, settings.PLACES_SERVICE_TIMEOUT_SECONDS)
+        return PlacesServiceClient(
+            settings.PLACES_SERVICE_URL, settings.PLACES_SERVICE_TIMEOUT_SECONDS,
+            use_cloud_run_iam=settings.PLACES_SERVICE_USE_CLOUD_RUN_IAM,
+        )
     raise ImproperlyConfigured(f"Unknown PLACES_PROVIDER {choice!r}; use 'dummy' or 'places-service'.")
