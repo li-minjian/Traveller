@@ -23,7 +23,8 @@ def get_providers() -> list[TransportProvider]:
         return [DummyFlightProvider()]
     if choice in ("flight-service", "auto"):
         service = FlightServiceProvider(
-            settings.FLIGHT_SERVICE_URL, settings.FLIGHT_SERVICE_TIMEOUT_SECONDS
+            settings.FLIGHT_SERVICE_URL, settings.FLIGHT_SERVICE_TIMEOUT_SECONDS,
+            use_cloud_run_iam=settings.FLIGHT_SERVICE_USE_CLOUD_RUN_IAM,
         )
         if choice == "auto":
             return [FallbackFlightProvider(service, DummyFlightProvider())]

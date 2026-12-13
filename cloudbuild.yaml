@@ -20,6 +20,19 @@ steps:
         docker build --tag "$$image" journey-planner
         docker push "$$image"
     waitFor: ['-']
+  - id: flight-service
+    name: gcr.io/cloud-builders/docker
+    entrypoint: sh
+    env:
+      - 'FLIGHT_PROVIDER=${_FLIGHT_PROVIDER}'
+    args:
+      - -ec
+      - |
+        [ "$$FLIGHT_PROVIDER" = flight-service ] || exit 0
+        image="${_REGION}-docker.pkg.dev/$PROJECT_ID/${_ARTIFACT_REPO}/traveller-flight-service:$COMMIT_SHA"
+        docker build --tag "$$image" domain-services/services/flight-service
+        docker push "$$image"
+    waitFor: ['-']
   - id: shared-dev
     name: gcr.io/google.com/cloudsdktool/cloud-sdk:slim
     entrypoint: bash
@@ -42,6 +55,8 @@ steps:
       - 'BACKEND_HOST=${_BACKEND_HOST}'
       - 'LLM_PROVIDER=${_LLM_PROVIDER}'
       - 'LLM_MODEL=${_LLM_MODEL}'
+      - 'FLIGHT_PROVIDER=${_FLIGHT_PROVIDER}'
+      - 'TRAVELPAYOUTS_TOKEN_SECRET_REF=${_TRAVELPAYOUTS_TOKEN_SECRET_REF}'
 substitutions:
   _REGION: europe-west1
   _ARTIFACT_REPO: cloud-run-source-deploy
@@ -56,6 +71,8 @@ substitutions:
   _BACKEND_HOST: ''
   _LLM_PROVIDER: 'offline'
   _LLM_MODEL: ''
+  _FLIGHT_PROVIDER: 'dummy'
+  _TRAVELPAYOUTS_TOKEN_SECRET_REF: ''
 options:
   logging: CLOUD_LOGGING_ONLY
 timeout: 900s

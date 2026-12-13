@@ -1,4 +1,4 @@
-"""Exercise the Shared DEV ADC configuration without cloud writes."""
+"""Exercise the Shared DEV provider configuration without cloud writes."""
 
 import json
 import os
@@ -12,6 +12,10 @@ ROOT = Path(__file__).resolve().parents[1]
 GEMINI = {
     "LLM_PROVIDER": "gemini",
     "LLM_MODEL": "gemini-3.8-flash",
+}
+FLIGHT = {
+    "FLIGHT_PROVIDER": "flight-service",
+    "TRAVELPAYOUTS_TOKEN_SECRET_REF": "traveller-travelpayouts-token:7",
 }
 MOCK_GCLOUD = '''#!/usr/bin/env python3
 import json, os, sys
@@ -28,12 +32,18 @@ elif args[:2] == ["builds", "describe"]:
         "serviceAccount": "projects/bpvs-traveler/serviceAccounts/" + os.environ["EXECUTION_ACCOUNT"],
         "status": "SUCCESS",
     }))
+elif args[:3] == ["secrets", "versions", "describe"]:
+    print(os.environ["MOCK_TOKEN_STATE"])
+elif args[:4] == ["run", "services", "describe", "traveller-flight-service"]:
+    print(os.environ["MOCK_INVOKER_DISABLED"])
+elif args[:4] == ["run", "services", "get-iam-policy", "traveller-flight-service"]:
+    print(os.environ["MOCK_FLIGHT_INVOKERS"])
 elif args[:3] not in (["run", "services", "describe"], ["run", "jobs", "deploy"]) and args[:2] != ["run", "deploy"]:
     sys.exit("Unexpected gcloud call")
 '''
 
 
-class DevLlmTest(unittest.TestCase):
+class DevProviderTest(unittest.TestCase):
     def run_script(self, script="deploy/cloud-run-dev.sh", **values):
         with tempfile.TemporaryDirectory() as directory:
             temp = Path(directory)
@@ -69,7 +79,11 @@ class DevLlmTest(unittest.TestCase):
                 "DB_PASSWORD_VERSION": "1",
                 "BACKEND_KEY_VERSION": "1",
                 "PLANNER_KEY_VERSION": "1",
+                "MOCK_TOKEN_STATE": "ENABLED",
+                "MOCK_INVOKER_DISABLED": "",
+                "MOCK_FLIGHT_INVOKERS": "serviceAccount:traveller-planner@bpvs-traveler.iam.gserviceaccount.com",
                 **dict.fromkeys(GEMINI, ""),
+                **dict.fromkeys(FLIGHT, ""),
                 **values,
             }
             result = subprocess.run(["bash", script], cwd=ROOT, env=env, capture_output=True, text=True)
@@ -113,6 +127,46 @@ class DevLlmTest(unittest.TestCase):
         for key, value in GEMINI.items():
             self.assertIn(f"_{key}={value}", substitutions)
         self.assertNotIn("LLM_API_KEY", substitutions)
+
+    def test_only_flight_receives_token_and_is_ready_before_planner(self):
+        result, calls = self.run_script(**FLIGHT)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(calls[0][:4], ["secrets", "versions", "describe", "7"])
+        self.assertIn("--secret=traveller-travelpayouts-token", calls[0])
+        migrate, flight, planner, django = calls[-4:]
+        self.assertEqual(migrate[:4], ["run", "jobs", "deploy", "traveller-migrate"])
+        self.assertEqual(flight[:3], ["run", "deploy", "traveller-flight-service"])
+        self.assertEqual(planner[:3], ["run", "deploy", "traveller-journey-planner"])
+        self.assertEqual(django[:3], ["run", "deploy", "traveller-git"])
+        self.assertIn("--set-secrets=TRAVELPAYOUTS_API_TOKEN=traveller-travelpayouts-token:7", flight)
+        self.assertNotIn("TRAVELPAYOUTS_API_TOKEN", str([migrate, planner, django]))
+        self.assertIn("FLIGHT_SERVICE_USE_CLOUD_RUN_IAM=true", " ".join(planner))
+        self.assertIn("JOURNEY_PLANNER_TIMEOUT_SECONDS=32", " ".join(django))
+
+    def test_unavailable_token_or_public_flight_service_stops_all_deployment(self):
+        for overrides in ({"MOCK_TOKEN_STATE": "DISABLED"}, {"MOCK_TOKEN_STATE": ""},
+                          {"MOCK_INVOKER_DISABLED": "true"}, {"MOCK_FLIGHT_INVOKERS": "allUsers"}):
+            with self.subTest(overrides=overrides):
+                result, calls = self.run_script(**FLIGHT, **overrides)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertTrue(calls)
+                self.assertFalse(any(call[:2] == ["run", "deploy"] or call[:2] == ["run", "jobs"]
+                                     for call in calls))
+
+    def test_build_submission_requires_a_pinned_flight_secret_reference(self):
+        result, calls = self.run_script("ci/submit-dev-build.sh", **FLIGHT)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        substitutions = next(arg for arg in calls[0] if arg.startswith("--substitutions="))
+        for key, value in FLIGHT.items():
+            self.assertIn(f"_{key}={value}", substitutions)
+
+        for ref in ("", "traveller-travelpayouts-token:latest", "other-secret:7"):
+            with self.subTest(ref=ref):
+                result, calls = self.run_script(
+                    "ci/submit-dev-build.sh", **{**FLIGHT, "TRAVELPAYOUTS_TOKEN_SECRET_REF": ref},
+                )
+                self.assertNotEqual(result.returncode, 0)
+                self.assertEqual(calls, [])
 
 
 if __name__ == "__main__":

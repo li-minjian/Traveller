@@ -14,7 +14,11 @@ import json
 import logging
 import urllib.error
 import urllib.request
+from functools import partial
+from urllib.parse import urlencode, urlsplit
 from zoneinfo import ZoneInfo
+
+from django.core.exceptions import ImproperlyConfigured
 
 from journey_planner.contract import (
     Coordinates,
@@ -37,11 +41,17 @@ class FlightServiceProvider:
     mode = "flight"
     name = "flight-service"
 
-    def __init__(self, base_url: str, timeout_seconds: float = 12.0, opener=None):
-        self._url = base_url.rstrip("/") + SEARCH_PATH
+    def __init__(self, base_url: str, timeout_seconds: float = 12.0, opener=None, *, use_cloud_run_iam=False):
+        origin = base_url.rstrip("/")
+        self._url = origin + SEARCH_PATH
         self._timeout = timeout_seconds
+        if use_cloud_run_iam:
+            target = urlsplit(origin)
+            if (target.scheme != "https" or target.netloc != target.hostname or
+                    not (target.hostname or "").endswith(".run.app") or target.path or target.query or target.fragment):
+                raise ImproperlyConfigured("Cloud Run Flight Service URL must be a Run HTTPS origin.")
         # `opener(url, body, timeout) -> (status or None, parsed body)`; tests pass a fake.
-        self._open = opener or _post_json
+        self._open = opener or partial(_post_json, audience=origin if use_cloud_run_iam else None)
 
     def places(self) -> list[dict]:
         # The service works for any coordinates; the planner offers the places
@@ -130,7 +140,7 @@ def _stop(stop) -> dict:
     }
 
 
-def _post_json(url: str, body: dict, timeout: float) -> tuple[int | None, object]:
+def _post_json(url: str, body: dict, timeout: float, *, audience: str | None = None) -> tuple[int | None, object]:
     """POST `body` as JSON. Returns (status, parsed body); status None = no answer."""
     request = urllib.request.Request(
         url,
@@ -139,6 +149,17 @@ def _post_json(url: str, body: dict, timeout: float) -> tuple[int | None, object
         method="POST",
     )
     try:
+        if audience:
+            identity = urllib.request.Request(
+                "http://metadata.google.internal/computeMetadata/v1/instance/service-accounts/default/identity?"
+                + urlencode({"audience": audience}),
+                headers={"Metadata-Flavor": "Google"},
+            )
+            with urllib.request.urlopen(identity, timeout=2) as response:
+                token = response.read().decode("ascii").strip()
+            if not token:
+                return None, None
+            request.add_unredirected_header("Authorization", f"Bearer {token}")
         with urllib.request.urlopen(request, timeout=timeout) as response:
             return response.status, _parse(response.read())
     except urllib.error.HTTPError as error:

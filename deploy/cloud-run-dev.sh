@@ -18,6 +18,7 @@ if [[ "$DB_HOST" == *.neon.tech &&
 fi
 
 source deploy/validate-dev-llm.sh
+source deploy/validate-dev-flight.sh
 
 registry="$REGION-docker.pkg.dev/$PROJECT_ID/$ARTIFACT_REPO"
 backend_image="$registry/traveller-backend:$COMMIT_SHA"
@@ -33,8 +34,35 @@ backend_secrets="DJANGO_SECRET_KEY=traveller-backend-key:$BACKEND_KEY_VERSION,PO
 django_env="LLM_PROVIDER=$LLM_PROVIDER"
 if [[ "$LLM_PROVIDER" == gemini ]]; then
   django_env+="|LLM_MODEL=$LLM_MODEL|LLM_GEMINI_AUTH=adc|LLM_GEMINI_PROJECT=$PROJECT_ID|LLM_GEMINI_LOCATION=global"
-  django_env+='|AGENT_MODE=form|OPTIMIZATION_AGENT_ENABLED=false|LLM_MAX_OUTPUT_TOKENS=4096'
+  django_env+='|AGENT_MODE=form|LLM_MAX_OUTPUT_TOKENS=4096'
   django_env+='|LLM_TIMEOUT_SECONDS=18|LLM_MAX_ATTEMPTS=1|LLM_RATE_LIMIT_WAIT_SECONDS=0'
+fi
+planner_env="PLANNER_ALLOWED_HOSTS=$planner_host,FLIGHT_PROVIDER=$FLIGHT_PROVIDER,DJANGO_DEBUG=false"
+if [[ "$LLM_PROVIDER" == gemini || "$FLIGHT_PROVIDER" == flight-service ]]; then
+  django_env+='|OPTIMIZATION_AGENT_ENABLED=false'
+fi
+if [[ "$FLIGHT_PROVIDER" == flight-service ]]; then
+  flight_service=traveller-flight-service
+  flight_sa="traveller-flight@$PROJECT_ID.iam.gserviceaccount.com"
+  flight_image="$registry/$flight_service:$COMMIT_SHA"
+  flight_host="$flight_service-$PROJECT_NUMBER.$REGION.run.app"
+  if ! token_state=$(gcloud secrets versions describe "${TRAVELPAYOUTS_TOKEN_SECRET_REF##*:}" \
+    --secret="${TRAVELPAYOUTS_TOKEN_SECRET_REF%:*}" --project="$PROJECT_ID" --quiet --format='value(state)') ||
+     [[ "$token_state" != ENABLED ]]; then
+    echo 'Travelpayouts secret version must be enabled and its metadata readable before deployment.' >&2
+    exit 1
+  fi
+  # The private service and its invoker binding are provisioned by an approved operator.
+  flight_invoker_disabled=$(gcloud run services describe "$flight_service" "${target[@]}" \
+    --format='value(metadata.annotations."run.googleapis.com/invoker-iam-disabled")')
+  flight_invokers=$(gcloud run services get-iam-policy "$flight_service" "${target[@]}" \
+    --flatten='bindings[].members' --filter='bindings.role=roles/run.invoker' --format='value(bindings.members)')
+  if [[ "$flight_invoker_disabled" == true || "$flight_invokers" != "serviceAccount:$planner_sa" ]]; then
+    echo 'Flight Service must require Cloud Run IAM and grant its service invoker only to the Planner.' >&2
+    exit 1
+  fi
+  planner_env+=",FLIGHT_SERVICE_URL=https://$flight_host,FLIGHT_SERVICE_USE_CLOUD_RUN_IAM=true"
+  django_env+='|JOURNEY_PLANNER_TIMEOUT_SECONDS=32'
 fi
 service_limits=(--cpu=1 --memory=512Mi --port=8080 --min-instances=0 --max-instances=2 --concurrency=4)
 startup_probe=--startup-probe=tcpSocket.port=8080,periodSeconds=4,timeoutSeconds=2,failureThreshold=15
@@ -53,9 +81,17 @@ gcloud run jobs deploy traveller-migrate "${target[@]}" \
   --set-env-vars="$db_env,POSTGRES_HOST=$MIGRATION_DB_HOST,DJANGO_DEBUG=false" \
   --set-secrets="$backend_secrets" --labels="$labels" --execute-now --wait
 
+if [[ "$FLIGHT_PROVIDER" == flight-service ]]; then
+  gcloud run deploy "$flight_service" "${target[@]}" \
+    --image="$flight_image" --service-account="$flight_sa" --port=8000 --timeout=15s \
+    --cpu=1 --memory=512Mi --min-instances=0 --max-instances=2 --concurrency=2 \
+    --update-labels="$labels" --set-env-vars='TRAVELPAYOUTS_CURRENCY=EUR' \
+    --set-secrets="TRAVELPAYOUTS_API_TOKEN=$TRAVELPAYOUTS_TOKEN_SECRET_REF"
+fi
+
 gcloud run deploy traveller-journey-planner "${target[@]}" "${service_limits[@]}" "$startup_probe" \
   --image="$planner_image" --service-account="$planner_sa" --timeout=30s \
-  --update-labels="$labels" --set-env-vars="PLANNER_ALLOWED_HOSTS=$planner_host,FLIGHT_PROVIDER=dummy,DJANGO_DEBUG=false" \
+  --update-labels="$labels" --set-env-vars="$planner_env" \
   --set-secrets="DJANGO_SECRET_KEY=traveller-planner-key:$PLANNER_KEY_VERSION"
 
 # Vercel DEV uses the private tag. Changes to the service's default traffic
