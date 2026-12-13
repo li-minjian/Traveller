@@ -230,6 +230,15 @@ known-good revision. If the associated planner needs restoring, use
 frontend rollback, redeploy a known-good source as a protected Preview.
 An application rollback does not reverse database migrations.
 
+When upgrading from the last Shared DEV snapshot at planning migration
+`0004`, keep the database defaults on the new required PlanningSession
+columns. The old Django revision can then keep inserting guest sessions
+while migrations `0005`–`0014` run and during an application rollback.
+The six amended migrations had yet to run on Shared DEV. Migration
+`0014_rolling_session_defaults` reconciles databases that had already
+applied their earlier definitions and preserves existing values.
+Rehearse the transition against PostgreSQL before moving the DEV tag.
+
 Pause automatic DEV releases by setting `DEV_AUTO_DEPLOY_ENABLED=false`. To pause manual dispatch as well, set `DEV_DEPLOY_ENABLED=false` on the environment. Check for active Cloud Builds and reconcile the lease before resuming. Pause operator-pinned submissions separately. To pause teammate access,
 revoke the branch link in Vercel and keep Preview protection enabled. Restricting
 all owner access or removing the private tag requires a separately coordinated

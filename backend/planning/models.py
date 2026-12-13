@@ -14,35 +14,35 @@ class PlanningSession(models.Model):
     trip_state = models.JSONField(default=dict, blank=True)
     # How the user gets to the departure airport and on to the accommodation:
     # "transit", "taxi" or "car". Read and written via planning.itinerary.
-    access_mode = models.CharField(max_length=10, default="transit")
-    egress_mode = models.CharField(max_length=10, default="transit")
+    access_mode = models.CharField(max_length=10, default="transit", db_default="transit")
+    egress_mode = models.CharField(max_length=10, default="transit", db_default="transit")
     # The same for the way back: accommodation -> airport, airport -> home.
-    return_access_mode = models.CharField(max_length=10, default="transit")
-    return_egress_mode = models.CharField(max_length=10, default="transit")
+    return_access_mode = models.CharField(max_length=10, default="transit", db_default="transit")
+    return_egress_mode = models.CharField(max_length=10, default="transit", db_default="transit")
     # The ways the user can choose from for the chosen flight and addresses:
     # {"access": [route, …], "egress": [route, …], …}, routes as in planning.itinerary.
-    way_options = models.JSONField(default=dict, blank=True)
+    way_options = models.JSONField(default=dict, db_default={}, blank=True)
     # The ways between the entries of a day at the destination:
     # {"2026-12-14": [way, …]}, see planning.itinerary.
-    day_ways = models.JSONField(default=dict, blank=True)
+    day_ways = models.JSONField(default=dict, db_default={}, blank=True)
     # The entry of a day the agent just asked the time for: {"date", "title"}.
     # Only the very next message can answer it; otherwise null.
     awaiting_time = models.JSONField(null=True, blank=True)
     # The day the last reply was about, YYYY-MM-DD, or empty. The next message
     # is about that day unless it names another one.
-    talk_day = models.CharField(max_length=10, blank=True, default="")
+    talk_day = models.CharField(max_length=10, blank=True, default="", db_default="")
     # What the last reply asked for when the LLM leads the conversation:
     # "accommodation", "home", "time", "day", "pick" or empty.
-    asked_topic = models.CharField(max_length=20, blank=True, default="")
+    asked_topic = models.CharField(max_length=20, blank=True, default="", db_default="")
     # A place picked from a list without a day, waiting for the day:
     # {"place", "start", "end"}; otherwise null.
     awaiting_pick = models.JSONField(null=True, blank=True)
     # What the user does not want to be asked about again: {"accommodation": "declined", …}.
-    topic_notes = models.JSONField(default=dict, blank=True)
+    topic_notes = models.JSONField(default=dict, db_default={}, blank=True)
     # Where a day of the stay starts and ends, as far as the user said so:
     # {"2026-12-14": {"start": "stay", "end": "open"}}. Without an entry nothing
     # is assumed, see planning.itinerary.Itinerary.at_stay.
-    day_ends = models.JSONField(default=dict, blank=True)
+    day_ends = models.JSONField(default=dict, db_default={}, blank=True)
 
     class Meta:
         ordering = ["-created_at"]
