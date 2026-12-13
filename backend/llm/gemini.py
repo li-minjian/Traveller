@@ -111,7 +111,11 @@ class GeminiClient(LLMClient):
         except (KeyError, IndexError, TypeError, AttributeError):
             raise LLMInvalidResponse("The LLM provider returned no candidate.") from None
         calls = [
-            ToolCall(name=str(part["functionCall"].get("name")), args=dict(part["functionCall"].get("args") or {}))
+            ToolCall(
+                name=str(part["functionCall"].get("name")),
+                args=dict(part["functionCall"].get("args") or {}),
+                provider_id=part["functionCall"].get("id"),
+            )
             for part in parts if isinstance(part, dict) and isinstance(part.get("functionCall"), dict)
         ]
         # Thoughts of the model are not part of the answer.
@@ -134,7 +138,9 @@ class GeminiClient(LLMClient):
         state["contents"].append({
             "role": "user",
             "parts": [
-                {"functionResponse": {"name": call.name, "response": result}}
+                    {"functionResponse": {
+                        "name": call.name, "response": result, **({"id": call.provider_id} if call.provider_id else {}),
+                    }}
                 for call, result in zip(calls, results)
             ],
         })

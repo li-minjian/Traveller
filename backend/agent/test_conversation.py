@@ -610,7 +610,8 @@ class GeminiToolTests(SimpleTestCase):
         state = client._tool_start([Message("user", "Hotels?"), Message("assistant", "Wo?")], "system text", [SEARCH_TOOL])
         model_turn = {"role": "model", "parts": [
             {"text": "ich überlege", "thought": True},
-            {"functionCall": {"name": "search_places", "args": {"kind": "sights"}}, "thoughtSignature": "sig-1"},
+            {"functionCall": {"name": "search_places", "args": {"kind": "sights"}, "id": "call-1"},
+             "thoughtSignature": "sig-1"},
         ]}
         with patch.object(client, "_post", return_value={"candidates": [{"content": model_turn}],
                                                          "usageMetadata": {"promptTokenCount": 7}}) as post:
@@ -626,12 +627,12 @@ class GeminiToolTests(SimpleTestCase):
         self.assertNotIn("toolConfig", body)
         # Thoughts are not text; the call is read.
         self.assertEqual((text, generation.input_tokens), ("", 7))
-        self.assertEqual(calls, [ToolCall("search_places", {"kind": "sights"})])
+        self.assertEqual(calls, [ToolCall("search_places", {"kind": "sights"}, provider_id="call-1")])
         # The model's turn is kept unchanged, with its signature, and the result follows it.
         client._tool_results(state, calls, [{"status": "ok"}])
         self.assertIs(state["contents"][2], model_turn)
         self.assertEqual(state["contents"][3], {"role": "user", "parts": [
-            {"functionResponse": {"name": "search_places", "response": {"status": "ok"}}},
+            {"functionResponse": {"name": "search_places", "response": {"status": "ok"}, "id": "call-1"}},
         ]})
 
     def test_the_final_step_forbids_further_calls(self):
