@@ -151,7 +151,7 @@
     position: absolute;
     inset: 0;
     z-index: -2;
-    background: linear-gradient(180deg, #0a313d66 0%, #0a313d55 23%, #0a313d40 40%, #031f2a88 100%);
+    background: linear-gradient(180deg, #0a313d66 0%, #0a313d55 23%, #0a313d5b 40%, #031f2a8e 72%, #031f2a88 100%);
   }
 
   .hero-nav {
@@ -1075,7 +1075,7 @@
     }
 
     .hero-shade {
-      background: linear-gradient(180deg, #002f3b7a, #082a3555 30%, #082a3570 58%, #002531c7 100%);
+      background: linear-gradient(180deg, #002f3b7a, #082a3570 30%, #082a3570 58%, #002531c7 100%);
     }
 
     .composer-wrap {
