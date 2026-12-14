@@ -2,9 +2,7 @@
 
 ## Architecture and access
 
-The [protected Vercel branch preview](https://traveller-git-feature-cloud-run-deployment-min-s-projects118.vercel.app/)
-is built from `feature/cloud-run-deployment`. The browser calls relative
-`/api/v1/` URLs. A Vercel function in Frankfurt exchanges its Preview OIDC
+The [public Traveller application](https://traveller-vs.vercel.app/) is built from protected `main`. The old deployment-branch preview is retained for historical use and is no longer the release source. The browser calls relative `/api/v1/` URLs. A Vercel function in Frankfurt exchanges its Preview OIDC
 identity for a short-lived Google ID token and calls the `shared-dev` tag on the
 private Cloud Run service `traveller-git`. Django and Main-Agent run in that
 service. Django uses its Cloud Run identity to call the private
@@ -25,14 +23,13 @@ has browser-level ownership and no cross-device account mapping.
 The DEV agent uses `LLM_PROVIDER=offline` and the planner uses
 `FLIGHT_PROVIDER=dummy`. The chat and flight cards use hosted API responses
 with simulated flight data. Flight offers from the dummy provider display **Simulated flight**. The live pilot verified five labels and restored the same conversation after reload. The itinerary and map still use sample data.
-The [public demo](https://traveller-vs.vercel.app/) uses MSW. A review preview
-without branch-scoped backend configuration also falls back to MSW.
+The public application uses the configured hosted provider profile. Explicit Demo builds remain available; the earlier offline/dummy pilot described above is historical.
 
 ## Kurzübergabe fürs Team
 
 1. Issue auswählen, auf einem Feature-Branch arbeiten und einen PR öffnen. Unter **Checks → Traveller CI** Fehler prüfen und offene Review-Gespräche auflösen. Bei grünem **Quality Gate** auf aktueller Basis per Squash mergen. Peer-Review bleibt empfohlen.
-2. Mehrere Änderungen können auf `main` gebündelt werden. Nach erfolgreicher Push-CI führt eine Person mit Repository-Schreibzugriff im kanonischen Clone `bash ci/prepare-dev-sync.sh` aus. Das erstellt den normalen Sync-PR nach DEV mit dem exakten `main`-Baum. Nach grünem Gate per Squash mergen. Dieser Sync-PR ist der verbleibende manuelle Schritt.
-3. Nach grüner DEV-Push-CI startet der Rollout automatisch und prüft die gemeinsame API, die Datenbank und den Planner. Zum Testen die geschützte Shared-DEV-Preview mit dem freigegebenen Team-Zugang öffnen. Dafür sind keine Cloud-Konten oder Datenbankzugänge nötig. Die öffentliche Demo verwendet weiterhin ihre eigenen Mock-Daten.
+2. Nach dem Merge und erfolgreicher Push-CI auf `main` startet der Cloud-Run-Rollout automatisch. Es gibt keinen Sync-PR mehr. Der exakte geprüfte Commit wird weiterhin durch Workload Identity Federation und den Deployment-Lease abgesichert.
+3. Bei aktiviertem Public-Profil folgt der `public`-Tag der erfolgreich bereitgestellten Django-Revision. Vercel veröffentlicht weiterhin automatisch von `main`. Frontend und Backend werden unabhängig gebaut; während eines Rollouts kann es kurzzeitig unterschiedliche Versionen geben. Die gemeinsame API, Datenbank und der Planner werden durch den bestehenden Smoke-Test geprüft.
 4. Bei Fehlern Issue, Commit, Schritte zum Nachstellen und den **Traveller CI**-Lauf angeben. Die Projektverantwortung prüft den Cloud-Build-Nachweis und behebt gegebenenfalls die Release-Sperre. Private Einladungslinks und Zugangsdaten bleiben außerhalb von GitHub.
 
 ## IAM and configuration
@@ -138,13 +135,10 @@ and `TRAVELLER_CALLER_SERVICE_ACCOUNT`. Restrict Google federation to the
 Traveller Vercel project and its Production subject. Keep Preview federation,
 its caller identity and deployment protection separate. Include the
 `public` tag's hostname in `DEV_BACKEND_HOST` before building the backend.
-Point the `public` tag at the accepted revision. Routine builds advance
-`shared-dev` while the public tag remains pinned.
+With `DEV_PUBLIC_ACCESS=true`, the Cloud Build release advances the `public` tag to the same successfully staged revision as `shared-dev`. The service remains IAM-protected.
 
 The Production build requires all four proxy settings. Explicit Demo
-deployments use `TRAVELLER_DEPLOYMENT_MODE=demo`. Stage Production without
-assigning the public domain, verify identity and resource limits, then promote
-the accepted deployment. Use the previous Vercel deployment for frontend
+deployments use `TRAVELLER_DEPLOYMENT_MODE=demo`. Vercel automatically publishes `main`; the backend release is independently gated by its push CI. Use the previous Vercel deployment for frontend
 rollback and the existing revision procedures for the private services.
 
 Set `DEV_PUBLIC_ACCESS=true` on the real Flight and Gemini/MCP auto profile.
@@ -236,8 +230,7 @@ GitHub identity direct Cloud Run, Artifact Registry, and secret roles would
 duplicate the build executor's access.
 
 Actions are enabled. Repository ID `1418649544` and owner ID `211904136`
-scope the separate GitHub OIDC provider. The `shared-dev` environment allows
-exactly `feature/cloud-run-deployment`. It uses technical checks and zero
+scope the separate GitHub OIDC provider. The `shared-dev` environment must allow exactly protected `main` after the cutover. The GitHub WIF provider condition must likewise trust `main` instead of the legacy deployment branch, preserving the existing repository, owner, workflow and environment restrictions. It uses technical checks and zero
 required reviewers. The public Vercel demo is held on its existing deployment
 during the merge window by the production-only build guard on `main`.
 

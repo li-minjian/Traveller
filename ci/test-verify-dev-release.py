@@ -19,7 +19,7 @@ case = os.environ.get("CI_CASE", "success")
 sha = os.environ["RELEASE_SHA"]
 query = [
     "api", "-X", "GET", "repos/li-minjian/Traveller/actions/workflows/ci.yml/runs",
-    "-f", "event=push", "-f", "branch=feature/cloud-run-deployment",
+    "-f", "event=push", "-f", "branch=main",
     "-f", f"head_sha={sha}", "-F", "per_page=1",
 ]
 if args == query:
@@ -37,7 +37,7 @@ if args == query:
 elif args == ["api", "repos/li-minjian/Traveller/actions/runs/17"]:
     run = {
         "id": 17, "run_attempt": 2, "head_sha": sha, "event": "push",
-        "head_branch": "feature/cloud-run-deployment",
+        "head_branch": "main",
         "path": ".github/workflows/ci.yml", "status": "in_progress",
     }
     if case == "wrong_workflow":
@@ -71,7 +71,7 @@ class VerifyDevReleaseTests(unittest.TestCase):
                 "PATH": f"{temp}{os.pathsep}{os.environ['PATH']}",
                 "GITHUB_REPOSITORY_ID": "1418649544",
                 "GITHUB_REPOSITORY": "li-minjian/Traveller",
-                "GITHUB_REF": "refs/heads/feature/cloud-run-deployment",
+                "GITHUB_REF": "refs/heads/main",
                 "GITHUB_REF_PROTECTED": "true",
                 "GITHUB_EVENT_NAME": "workflow_dispatch",
                 "GITHUB_RUN_ID": "17",
@@ -106,14 +106,14 @@ class VerifyDevReleaseTests(unittest.TestCase):
 
     def test_unauthorized_refs(self):
         for overrides in (
-            {"GITHUB_REF": "refs/heads/main"},
-            {"GITHUB_REF": "refs/tags/feature/cloud-run-deployment"},
+            {"GITHUB_REF": "refs/heads/feature/cloud-run-deployment"},
+            {"GITHUB_REF": "refs/tags/main"},
             {"GITHUB_REF_PROTECTED": "false"},
             {"GITHUB_REPOSITORY_ID": "99"},
         ):
             with self.subTest(overrides=overrides):
                 result, summary = self.run_preflight(**overrides)
-                self.assertIn("requires the protected Traveller deployment branch", result.stderr)
+                self.assertIn("requires the protected Traveller main branch", result.stderr)
                 self.assertNotEqual(result.returncode, 0)
                 self.assertEqual(summary, "")
 

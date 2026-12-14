@@ -3,7 +3,7 @@ name: Traveller CI
 on:
   pull_request:
   push:
-    branches: [main, 'feature/cloud-run-deployment']
+    branches: [main]
 
 permissions:
   contents: read
@@ -141,7 +141,7 @@ jobs:
     needs: quality-gate
     if: >-
       github.event_name == 'push' && github.repository_id == '1418649544' &&
-      github.ref == 'refs/heads/feature/cloud-run-deployment' &&
+      github.ref == 'refs/heads/main' &&
       github.ref_protected && vars.DEV_AUTO_DEPLOY_ENABLED == 'true'
     permissions:
       actions: read

@@ -2,10 +2,10 @@
 set -euo pipefail
 
 if [[ "${GITHUB_REPOSITORY_ID:-}" != 1418649544 ||
-      "${GITHUB_REF:-}" != refs/heads/feature/cloud-run-deployment ||
+      "${GITHUB_REF:-}" != refs/heads/main ||
       "${GITHUB_REF_PROTECTED:-}" != true ||
       ! "${GITHUB_SHA:-}" =~ ^[0-9a-f]{40}$ ]]; then
-  echo "Shared DEV lease requires the protected Traveller deployment branch." >&2
+  echo "Shared DEV lease requires the protected Traveller main branch." >&2
   exit 1
 fi
 

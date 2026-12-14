@@ -146,10 +146,25 @@ if [[ "$MCP_ENABLED" == true ]]; then
     --set-env-vars="MCP_ALLOWED_HOST=$mcp_host,PLACES_SERVICE_URL=https://$places_host,JOURNEY_PLANNER_URL=https://$planner_host,TOOLS_USE_CLOUD_RUN_IAM=true,TOOLS_TIMEOUT_SECONDS=20"
 fi
 
-# Vercel DEV uses the private tag. Changes to the service's default traffic
-# are independently managed.
+# Stage the exact backend revision on the private shared-dev tag. The public
+# tag follows successful Cloud Run deployment when public access is enabled.
+# Default traffic and invoker IAM remain unchanged.
 gcloud run deploy traveller-git "${target[@]}" "${service_limits[@]}" "$startup_probe" \
   --image="$backend_image" --service-account="$backend_sa" --timeout=95s \
   --no-traffic --tag=shared-dev --update-labels="$labels" \
   --set-env-vars="^|^${db_env//,/|}|POSTGRES_HOST=$DB_HOST|POSTGRES_POOLED=true|DJANGO_ALLOWED_HOSTS=$BACKEND_HOST|DJANGO_DEBUG=false|$django_env|ISOLATE_PLANNING_SESSIONS=true|JOURNEY_PLANNER_URL=https://$planner_host|JOURNEY_PLANNER_USE_CLOUD_RUN_IAM=true" \
   --set-secrets="$backend_secrets"
+
+# Vercel Production uses the stable public tag URL. Advance only that tag to
+# the revision just staged above; do not make the Cloud Run service public.
+if [[ "$PUBLIC_ACCESS" == true ]]; then
+  revision=$(gcloud run services describe traveller-git "${target[@]}" \
+    --flatten='status.traffic[]' --filter='status.traffic.tag=shared-dev' \
+    --format='value(status.traffic.revisionName)')
+  [[ "$revision" =~ ^traveller-git-[a-z0-9-]+$ ]] || {
+    echo 'Could not identify the staged Django revision.' >&2
+    exit 1
+  }
+  gcloud run services update-traffic traveller-git "${target[@]}" \
+    --update-tags="public=$revision"
+fi

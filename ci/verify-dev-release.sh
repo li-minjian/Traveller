@@ -7,9 +7,9 @@ fail() {
 }
 
 if [[ "${GITHUB_REPOSITORY_ID:-}" != 1418649544 ||
-      "${GITHUB_REF:-}" != refs/heads/feature/cloud-run-deployment ||
+      "${GITHUB_REF:-}" != refs/heads/main ||
       "${GITHUB_REF_PROTECTED:-}" != true ]]; then
-  fail "Shared DEV requires the protected Traveller deployment branch."
+  fail "Shared DEV requires the protected Traveller main branch."
 fi
 
 if [[ ! "${RELEASE_SHA:-}" =~ ^[0-9a-f]{40}$ || "$RELEASE_SHA" != "${GITHUB_SHA:-}" ]]; then
@@ -22,7 +22,7 @@ case "${GITHUB_EVENT_NAME:-}" in
     attempt=$GITHUB_RUN_ATTEMPT
     run=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run_id")
     jq -e --arg sha "$RELEASE_SHA" --argjson attempt "$attempt" --argjson id "$run_id" '
-      .path == ".github/workflows/ci.yml" and .head_branch == "feature/cloud-run-deployment" and
+      .path == ".github/workflows/ci.yml" and .head_branch == "main" and
       .head_sha == $sha and .event == "push" and .status == "in_progress" and
       .run_attempt == $attempt and .id == $id
     ' <<< "$run" >/dev/null || fail "Automatic deploy must be called by the current protected push CI attempt."

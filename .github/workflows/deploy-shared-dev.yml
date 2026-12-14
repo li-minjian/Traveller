@@ -12,7 +12,7 @@ on:
   workflow_dispatch:
     inputs:
       commit_sha:
-        description: Full CI-verified SHA at the tip of feature/cloud-run-deployment
+        description: Full CI-verified SHA at the tip of main
         type: string
         required: true
       deploy:
@@ -65,8 +65,8 @@ jobs:
         run: |
           [[ "$ENABLED" == true ]] || { echo "Live deployment is disabled."; exit 1; }
           set -euo pipefail
-          tip=$(gh api "repos/$GITHUB_REPOSITORY/branches/feature%2Fcloud-run-deployment" --jq '.commit.sha')
-          [[ "$tip" == "$GITHUB_SHA" ]] || { echo "A newer DEV commit is available."; exit 1; }
+          tip=$(gh api "repos/$GITHUB_REPOSITORY/branches/main" --jq '.commit.sha')
+          [[ "$tip" == "$GITHUB_SHA" ]] || { echo "A newer main commit is available."; exit 1; }
           bash ci/dev-build-lease.sh acquire
 
   deploy:
@@ -78,7 +78,7 @@ jobs:
       ((inputs.deploy && needs.lease.result == 'success') ||
        (!inputs.deploy && needs.lease.result == 'skipped')) &&
       github.repository_id == '1418649544' &&
-      github.ref == 'refs/heads/feature/cloud-run-deployment' &&
+      github.ref == 'refs/heads/main' &&
       github.ref_protected
     environment: shared-dev
     permissions:
@@ -111,7 +111,7 @@ jobs:
           [[ "$BACKEND_URL" =~ ^https://shared-dev---[a-z0-9.-]+\.run\.app$ ]]
           [[ "$BACKEND_AUDIENCE" =~ ^https://[a-z0-9.-]+\.run\.app$ ]]
           [[ -s cloudbuild.yaml && -s deploy/cloud-run-dev.sh ]]
-          current_sha=$(gh api "repos/$GITHUB_REPOSITORY/branches/feature%2Fcloud-run-deployment" \
+          current_sha=$(gh api "repos/$GITHUB_REPOSITORY/branches/main" \
             --jq '.commit.sha')
           [[ "$current_sha" == "$GITHUB_SHA" ]]
       - name: Authenticate the Cloud Build submitter

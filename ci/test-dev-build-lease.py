@@ -44,7 +44,7 @@ class DevLeaseTest(unittest.TestCase):
                 "PATH": f"{root}{os.pathsep}{os.environ['PATH']}",
                 "GITHUB_REPOSITORY_ID": "1418649544",
                 "GITHUB_REPOSITORY": "li-minjian/Traveller",
-                "GITHUB_REF": "refs/heads/feature/cloud-run-deployment",
+                "GITHUB_REF": "refs/heads/main",
                 "GITHUB_REF_PROTECTED": "true",
                 "LEASE_STATE": str(root / "state"),
             }
