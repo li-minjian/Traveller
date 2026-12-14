@@ -27,8 +27,9 @@ _ROLES = {"user": "user", "assistant": "model"}
 def _adc_credentials():
     from google.auth import default
     from google.auth.transport.urllib3 import Request
+    from urllib3 import PoolManager
 
-    transport = Request()
+    transport = Request(PoolManager())
 
     def request(*args, timeout=5, **kwargs):
         return transport(*args, timeout=remaining_timeout(min(timeout or 5, 5)), **kwargs)
