@@ -10,7 +10,8 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 WORKDIR /app
 
 COPY requirements.txt ./
-RUN pip install -r requirements.txt
+RUN pip install -r requirements.txt \
+    && python -c "from google.auth.compute_engine import Credentials; from google.auth.transport import requests; from google.auth.transport.urllib3 import Request; from urllib3 import PoolManager; Credentials(); Request(PoolManager())"
 
 # Unprivileged user. UID 1000 matches the first user on most Linux machines,
 # so files created through the bind mount (e.g. migrations) belong to them.
