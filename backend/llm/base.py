@@ -84,6 +84,7 @@ class Generation:
     text: str
     input_tokens: int | None = None
     output_tokens: int | None = None
+    reasoning_tokens: int | None = None
 
 
 class LLMClient:
@@ -220,9 +221,9 @@ class LLMClient:
         else:
             logger.info(
                 "LLM call: model=%s kind=%s attempt=%d duration_ms=%d "
-                "input_tokens=%s output_tokens=%s",
+                "input_tokens=%s output_tokens=%s reasoning_tokens=%s",
                 self.model, kind, attempt, duration_ms,
-                generation.input_tokens, generation.output_tokens,
+                generation.input_tokens, generation.output_tokens, generation.reasoning_tokens,
             )
 
 

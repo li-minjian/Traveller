@@ -134,6 +134,8 @@ jobs:
           DB_USER: ${{ vars.DEV_DB_USER }}
           DB_NAME: ${{ vars.DEV_DB_NAME }}
           BACKEND_HOST: ${{ vars.DEV_BACKEND_HOST }}
+          LLM_PROVIDER: ${{ vars.DEV_LLM_PROVIDER }}
+          LLM_MODEL: ${{ vars.DEV_LLM_MODEL }}
         run: bash ci/submit-dev-build.sh
       - name: Mint a short-lived backend smoke token
         id: smoke-auth

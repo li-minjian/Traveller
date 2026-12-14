@@ -64,6 +64,24 @@ the token target. Secret Manager supplies pinned versions of the Django keys
 and database password to the relevant runtime. Keep token values, passwords,
 and guest URLs out of Git, issue descriptions, and logs.
 
+## Optional Gemini inference
+
+Shared DEV remains offline until the `shared-dev` GitHub environment sets
+`DEV_LLM_PROVIDER=gemini` and explicitly selects `DEV_LLM_MODEL`. The release
+configures the standard Gemini endpoint for the existing GCP project and uses
+Application Default Credentials of the Django Cloud Run service account. The
+runtime identity needs only `aiplatform.endpoints.predict` for inference.
+No API key or Secret Manager reference is passed through Cloud Build. The
+migration job and Journey Planner use their existing configuration.
+
+Select `gemini-3.8-flash` for the live release. This model uses LOW thinking.
+The initial Gemini profile uses the fixed form flow, disables alternative
+searches, and limits calls to one attempt, 18 seconds per request, and 4,096
+output tokens. The application logs separate input, output and reasoning
+token counts when the provider reports them. To return to offline mode, unset the model and set
+`DEV_LLM_PROVIDER=offline` before the next approved release, or restore the
+previous Django revision through the existing rollback procedure.
+
 ## Deploy a pinned release
 
 Automatic GitHub Actions deployment is the normal backend release path. For
