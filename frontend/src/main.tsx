@@ -60,9 +60,7 @@ if (mockEnabled) {
       );
     });
 } else {
-  retireDemoWorker().then((ready) => {
-    if (ready) renderApp();
-  }).catch((failure: unknown) => {
+  retireDemoWorker().then(() => renderApp()).catch((failure: unknown) => {
     console.error(failure);
     root.render(
       <p role="alert">

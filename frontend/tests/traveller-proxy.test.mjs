@@ -23,15 +23,19 @@ afterEach(() => {
 
 describe('hosted Vercel proxy', () => {
   it('fails closed on missing Production configuration and explicit Demo', async () => {
+    const hosted = new Request(origin + '/api/v1/health/', { headers: { 'x-traveller-client': 'hosted' } });
     vi.stubEnv('TRAVELLER_WIF_AUDIENCE', undefined);
-    expect((await handler.fetch(new Request(origin + '/api/v1/health/'))).status).toBe(503);
+    expect((await handler.fetch(new Request(origin + '/api/v1/health/'))).status).toBe(404);
+    expect((await handler.fetch(hosted)).status).toBe(503);
     vi.stubEnv('TRAVELLER_DEPLOYMENT_MODE', 'demo');
     expect((await handler.fetch(new Request(origin + '/api/v1/health/'))).status).toBe(404);
     expect(getVercelOidcToken).not.toHaveBeenCalled();
   });
 
   it('rejects unknown paths, methods, origins and oversized bodies before minting credentials', async () => {
-    const request = (path, method, headers = {}, body) => new Request(origin + path, { method, headers, body });
+    const request = (path, method, headers = {}, body) => new Request(origin + path, {
+      method, headers: { 'x-traveller-client': 'hosted', ...headers }, body,
+    });
     expect((await handler.fetch(request('/api/v1/admin/', 'GET'))).status).toBe(404);
     expect((await handler.fetch(request('/api/v1/health/', 'POST'))).status).toBe(405);
     expect((await handler.fetch(request('/api/v1/planning-sessions/', 'POST', { origin: 'https://other.invalid' }))).status).toBe(403);
@@ -50,6 +54,7 @@ describe('hosted Vercel proxy', () => {
       method: 'POST',
       headers: {
         origin, 'content-type': 'application/json',
+        'x-traveller-client': 'hosted',
         'x-vercel-forwarded-for': '192.0.2.1', 'x-traveller-client-ip': '192.0.2.2',
         cookie: 'unrelated=secret; __Host-traveller=guest',
       },

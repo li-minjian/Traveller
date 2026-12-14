@@ -60,6 +60,11 @@ export default {
     if (settings.TRAVELLER_DEPLOYMENT_MODE === 'demo' || !['preview', 'production'].includes(settings.VERCEL_ENV)) {
       return error(404, 'not_found', 'This deployment does not use the hosted API.');
     }
+    // Older Demo bundles remain open across a deployment. They never send
+    // this marker, so a stopped Demo worker cannot expose the real API.
+    if (settings.VERCEL_ENV === 'production' && request.headers.get('x-traveller-client') !== 'hosted') {
+      return error(404, 'not_found', 'Reload Traveller to use the hosted API.');
+    }
     if (!settings.TRAVELLER_BACKEND_URL || !settings.TRAVELLER_WIF_AUDIENCE ||
         !settings.TRAVELLER_CALLER_SERVICE_ACCOUNT || !settings.TRAVELLER_BACKEND_AUDIENCE) {
       return error(503, 'unavailable', 'The hosted API is not configured.');
