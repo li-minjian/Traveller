@@ -515,13 +515,13 @@ class ToolBoxTests(SimpleTestCase):
         self.assertEqual(self.box(opener).call("search_places", {"kind": "sights"}), {"status": "ok", "places": []})
         self.assertEqual(opener.sent[-1]["params"], {"name": "search_places", "arguments": {"kind": "sights"}})
 
-    @override_settings(MCP_SERVER_USE_CLOUD_RUN_IAM=True)
     def test_cloud_run_mcp_uses_a_token_for_the_service_origin(self):
         opener = self.server({"tools": []})
         origin = "https://traveller-mcp-server-95404614849.europe-west1.run.app"
         tokens = [io.BytesIO(b"mcp-test-token") for _ in range(3)]
         with patch("agent.run_identity.urllib.request.urlopen", side_effect=tokens) as identity:
-            self.assertEqual(McpToolBox(origin + "/mcp", opener=opener).tools(), [])
+            self.assertEqual(McpToolBox(origin + "/mcp", timeout_seconds=9, opener=opener,
+                                        use_cloud_run_iam=True).tools(), [])
         self.assertEqual(identity.call_count, 3)
         self.assertIn("audience=https%3A%2F%2Ftraveller-mcp-server", identity.call_args.args[0].full_url)
         self.assertTrue(all(call["headers"]["Authorization"] == "Bearer mcp-test-token" for call in opener.sent))

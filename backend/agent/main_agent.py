@@ -451,7 +451,8 @@ def _led_by_llm(
         closing_draft = texts.day_ask_day(name)
     try:
         talk = conversation.run(
-            llm=llm, toolbox=toolbox or McpToolBox(), state=state, itinerary=itinerary, history=history,
+            llm=llm, toolbox=toolbox or McpToolBox(use_cloud_run_iam=settings.MCP_SERVER_USE_CLOUD_RUN_IAM),
+            state=state, itinerary=itinerary, history=history,
             text=text, suggestions=suggestions, done=done, not_used=dict(rejected), blocks=blocks,
             must_ask=must_ask, tab_day=tab_day, talk_day=talked,
             intro_draft=texts.PROGRESS if blocks else texts.TALK_DRAFT,

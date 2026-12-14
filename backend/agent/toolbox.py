@@ -31,9 +31,11 @@ class ToolError(Exception):
 
 
 class McpToolBox:
-    def __init__(self, url: str | None = None, timeout_seconds: float | None = None, opener=None):
+    def __init__(self, url: str | None = None, timeout_seconds: float | None = None, opener=None,
+                 *, use_cloud_run_iam: bool = False):
         self._url = url or settings.MCP_SERVER_URL
         self._timeout = timeout_seconds or settings.MCP_TIMEOUT_SECONDS
+        self._use_cloud_run_iam = use_cloud_run_iam
         # `opener(request, timeout) -> response`; tests pass a fake.
         self._open = opener or urllib.request.urlopen
         self._session: str | None = None
@@ -105,7 +107,7 @@ class McpToolBox:
             self._url, data=json.dumps(message).encode("utf-8"), headers=headers, method="POST"
         )
         try:
-            if settings.MCP_SERVER_USE_CLOUD_RUN_IAM:
+            if self._use_cloud_run_iam:
                 authorize(request)
             with self._open(request, timeout=remaining_timeout(self._timeout)) as response:
                 session = response.headers.get("Mcp-Session-Id") if hasattr(response, "headers") else None

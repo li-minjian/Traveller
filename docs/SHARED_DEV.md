@@ -136,8 +136,10 @@ Use the existing same-origin proxy with Production-only values of
 `TRAVELLER_BACKEND_URL`, `TRAVELLER_BACKEND_AUDIENCE`, `TRAVELLER_WIF_AUDIENCE`
 and `TRAVELLER_CALLER_SERVICE_ACCOUNT`. Restrict Google federation to the
 Traveller Vercel project and its Production subject. Keep Preview federation,
-its caller identity and deployment protection separate. Use the existing
-backend tag only after verifying the hosted providers and data isolation.
+its caller identity and deployment protection separate. Include the
+`public` tag's hostname in `DEV_BACKEND_HOST` before building the backend.
+Point the `public` tag at the accepted revision. Routine builds advance
+`shared-dev` while the public tag remains pinned.
 
 The Production build requires all four proxy settings. Explicit Demo
 deployments use `TRAVELLER_DEPLOYMENT_MODE=demo`. Stage Production without
