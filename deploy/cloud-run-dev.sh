@@ -138,6 +138,10 @@ gcloud run deploy traveller-journey-planner "${target[@]}" "${service_limits[@]}
   --update-labels="$labels" --set-env-vars="$planner_env" \
   --set-secrets="DJANGO_SECRET_KEY=traveller-planner-key:$PLANNER_KEY_VERSION"
 
+# A rollback may have pinned Planner traffic to a previous revision. Restore
+# the latest-revision policy after a successful synchronous deployment.
+gcloud run services update-traffic traveller-journey-planner "${target[@]}" --to-latest
+
 if [[ "$MCP_ENABLED" == true ]]; then
   gcloud run deploy "$mcp_service" "${target[@]}" \
     --image="$registry/$mcp_service:$COMMIT_SHA" --service-account="$mcp_sa" --port=8000 --timeout=24s \
@@ -158,9 +162,18 @@ gcloud run deploy traveller-git "${target[@]}" "${service_limits[@]}" "$startup_
 # Vercel Production uses the stable public tag URL. Advance only that tag to
 # the revision just staged above; do not make the Cloud Run service public.
 if [[ "$PUBLIC_ACCESS" == true ]]; then
-  revision=$(gcloud run services describe traveller-git "${target[@]}" \
-    --flatten='status.traffic[]' --filter='status.traffic.tag=shared-dev' \
-    --format='value(status.traffic.revisionName)')
+  revision=$(gcloud run services describe traveller-git "${target[@]}" --format=json | python3 -c '
+import json
+import sys
+
+status = json.load(sys.stdin)["status"]
+ready = status.get("latestReadyRevisionName")
+staged = [entry.get("revisionName") for entry in status.get("traffic", [])
+          if entry.get("tag") == "shared-dev"]
+if not ready or status.get("latestCreatedRevisionName") != ready or staged != [ready]:
+    sys.exit("The shared-dev tag does not identify the latest ready Django revision.")
+print(ready)
+')
   [[ "$revision" =~ ^traveller-git-[a-z0-9-]+$ ]] || {
     echo 'Could not identify the staged Django revision.' >&2
     exit 1
