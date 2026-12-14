@@ -227,6 +227,8 @@ class DevProviderTest(unittest.TestCase):
         self.assertIn("TOOLS_USE_CLOUD_RUN_IAM=true", " ".join(mcp))
         self.assertIn("AGENT_MODE=auto", " ".join(django))
         self.assertIn("MCP_SERVER_USE_CLOUD_RUN_IAM=true", " ".join(django))
+        for setting in ("AGENT_TOOL_MAX_ROUNDS", "AGENT_TOOL_MAX_CALLS", "AGENT_REQUIRE_PROVIDERS"):
+            self.assertNotIn(setting + "=", " ".join(django))
 
     def test_public_profile_advances_the_staged_revision_only(self):
         result, calls = self.run_script(
