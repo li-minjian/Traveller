@@ -132,8 +132,7 @@ class DevProviderTest(unittest.TestCase):
         for binding in ("LLM_PROVIDER=gemini", "LLM_MODEL=gemini-3.8-flash", "LLM_GEMINI_AUTH=adc",
                         "LLM_GEMINI_PROJECT=bpvs-traveler", "LLM_GEMINI_LOCATION=global", "AGENT_MODE=form",
                         "OPTIMIZATION_AGENT_ENABLED=false", "LLM_MAX_ATTEMPTS=1", "LLM_MAX_OUTPUT_TOKENS=4096",
-                        "LLM_TIMEOUT_SECONDS=200", "AGENT_TURN_TIMEOUT_SECONDS=260",
-                        "AGENT_REQUIRE_PROVIDERS=false", "--timeout=290s"):
+                        "LLM_TIMEOUT_SECONDS=200", "AGENT_TURN_TIMEOUT_SECONDS=260", "--timeout=290s"):
             self.assertIn(binding, django)
 
     def test_invalid_profiles_are_rejected_before_cloud_build_submission(self):
@@ -228,8 +227,8 @@ class DevProviderTest(unittest.TestCase):
         self.assertIn("TOOLS_USE_CLOUD_RUN_IAM=true", " ".join(mcp))
         self.assertIn("AGENT_MODE=auto", " ".join(django))
         self.assertIn("MCP_SERVER_USE_CLOUD_RUN_IAM=true", " ".join(django))
-        self.assertIn("AGENT_TOOL_MAX_ROUNDS=0|AGENT_TOOL_MAX_CALLS=0", " ".join(django))
-        self.assertIn("AGENT_REQUIRE_PROVIDERS=false", " ".join(django))
+        for setting in ("AGENT_TOOL_MAX_ROUNDS", "AGENT_TOOL_MAX_CALLS", "AGENT_REQUIRE_PROVIDERS"):
+            self.assertNotIn(setting + "=", " ".join(django))
 
     def test_public_profile_advances_the_staged_revision_only(self):
         result, calls = self.run_script(

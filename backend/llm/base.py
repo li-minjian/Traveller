@@ -13,7 +13,6 @@ import json
 import logging
 import time
 from dataclasses import dataclass
-from itertools import count
 from typing import Literal
 
 logger = logging.getLogger(__name__)
@@ -143,17 +142,15 @@ class LLMClient:
         """Let the model answer the conversation, calling tools on the way.
 
         `execute(name, args) -> dict` runs one tool call; what it returns is
-        shown to the model. Positive `max_rounds` forces a final answer after
-        that many tool rounds. Zero disables the round-count limit; zero
-        `max_calls` disables the call-count limit. Hosted turns retain their
-        independent request time budget.
+        shown to the model. After `max_rounds` rounds of calls the model is
+        asked for its answer without tools, so the turn always ends.
         """
         if not self.supports_tools:
             raise LLMError("This LLM client cannot call tools.")
         state = self._tool_start(messages, system, tools)
         calls: list[ToolCall] = []
-        for round_number in count():
-            final = max_rounds > 0 and round_number >= max_rounds
+        for round_number in range(max_rounds + 1):
+            final = round_number == max_rounds
             text, wanted = self._attempt("tools", lambda: self._tool_step(state, final=final))
             if not wanted or final:
                 return ToolRun(_parse_text(text), calls)
@@ -165,6 +162,7 @@ class LLMClient:
                 calls.append(call)
                 results.append(call.result)
             self._tool_results(state, wanted, results)
+        raise AssertionError("unreachable")
 
     def _tool_start(self, messages: list[Message], system: str | None, tools: list[Tool]):
         """The provider's own state of a conversation with tools."""
