@@ -57,7 +57,7 @@ if [[ "$LLM_PROVIDER" == gemini ]]; then
   django_env+="|LLM_MODEL=$LLM_MODEL|LLM_GEMINI_AUTH=adc|LLM_GEMINI_PROJECT=$PROJECT_ID|LLM_GEMINI_LOCATION=global"
   django_env+="|AGENT_MODE=$AGENT_MODE|LLM_MAX_OUTPUT_TOKENS=4096"
   django_env+='|LLM_TIMEOUT_SECONDS=200|LLM_MAX_ATTEMPTS=1|LLM_RATE_LIMIT_WAIT_SECONDS=0'
-  django_env+='|AGENT_TURN_TIMEOUT_SECONDS=200|AGENT_REQUIRE_PROVIDERS=true'
+  django_env+='|AGENT_TURN_TIMEOUT_SECONDS=260|AGENT_REQUIRE_PROVIDERS=true'
 fi
 planner_env="PLANNER_ALLOWED_HOSTS=$planner_host,FLIGHT_PROVIDER=$FLIGHT_PROVIDER,DJANGO_DEBUG=false"
 if [[ "$LLM_PROVIDER" == gemini || "$FLIGHT_PROVIDER" == flight-service ]]; then
@@ -154,7 +154,7 @@ fi
 # tag follows successful Cloud Run deployment when public access is enabled.
 # Default traffic and invoker IAM remain unchanged.
 gcloud run deploy traveller-git "${target[@]}" "${service_limits[@]}" "$startup_probe" \
-  --image="$backend_image" --service-account="$backend_sa" --timeout=240s \
+  --image="$backend_image" --service-account="$backend_sa" --timeout=290s \
   --no-traffic --tag=shared-dev --update-labels="$labels" \
   --set-env-vars="^|^${db_env//,/|}|POSTGRES_HOST=$DB_HOST|POSTGRES_POOLED=true|DJANGO_ALLOWED_HOSTS=$BACKEND_HOST|DJANGO_DEBUG=false|$django_env|ISOLATE_PLANNING_SESSIONS=true|JOURNEY_PLANNER_URL=https://$planner_host|JOURNEY_PLANNER_USE_CLOUD_RUN_IAM=true" \
   --set-secrets="$backend_secrets"

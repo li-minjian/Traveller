@@ -121,7 +121,7 @@ export default {
         headers,
         body,
         redirect: 'error',
-        signal: AbortSignal.timeout(230000),
+        signal: AbortSignal.timeout(275000),
       });
 
       const contentType = upstream.headers.get('content-type') ?? '';

@@ -124,7 +124,7 @@ IAM at each hop.
 
 Start with `DEV_AGENT_MODE=form`. Switch to `auto` after runtime acceptance
 of tool discovery and invocation. The hosted profile permits two tool rounds
-and up to three tool calls within a 200-second turn budget. Form mode remains
+and up to three tool calls within a 260-second synchronous HTTP turn budget. Form mode remains
 available without changing Gemini credentials or deleting any services.
 
 ## Public Vercel Production

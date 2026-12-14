@@ -21,4 +21,4 @@ USER app
 
 EXPOSE 8000
 
-CMD ["sh", "-c", "exec gunicorn --bind 0.0.0.0:${PORT:-8000} --threads 4 --timeout 260 config.wsgi:application"]
+CMD ["sh", "-c", "exec gunicorn --bind 0.0.0.0:${PORT:-8000} --threads 4 --timeout 310 config.wsgi:application"]
