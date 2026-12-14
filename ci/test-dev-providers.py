@@ -34,6 +34,8 @@ elif args[:2] == ["builds", "describe"]:
     }))
 elif args[:3] == ["secrets", "versions", "describe"]:
     print(os.environ["MOCK_TOKEN_STATE"])
+elif args[:4] == ["run", "services", "describe", "traveller-git"] and "--filter=status.traffic.tag=shared-dev" in args:
+    print("traveller-git-00042-test")
 elif args[:4] == ["run", "services", "describe", "traveller-flight-service"]:
     print(os.environ["MOCK_INVOKER_DISABLED"])
 elif args[:4] == ["run", "services", "get-iam-policy", "traveller-flight-service"]:
@@ -45,7 +47,7 @@ elif args[:4] == ["run", "services", "get-iam-policy", "traveller-mcp-server"]:
 elif args[:4] == ["run", "services", "get-iam-policy", "traveller-journey-planner"]:
     print("serviceAccount:traveller-backend@bpvs-traveler.iam.gserviceaccount.com")
     print("serviceAccount:traveller-mcp@bpvs-traveler.iam.gserviceaccount.com")
-elif args[:3] not in (["run", "services", "describe"], ["run", "jobs", "deploy"]) and args[:2] != ["run", "deploy"]:
+elif args[:3] not in (["run", "services", "describe"], ["run", "jobs", "deploy"], ["run", "services", "update-traffic"]) and args[:2] != ["run", "deploy"]:
     sys.exit("Unexpected gcloud call")
 '''
 
@@ -214,6 +216,21 @@ class DevProviderTest(unittest.TestCase):
         self.assertIn("TOOLS_USE_CLOUD_RUN_IAM=true", " ".join(mcp))
         self.assertIn("AGENT_MODE=auto", " ".join(django))
         self.assertIn("MCP_SERVER_USE_CLOUD_RUN_IAM=true", " ".join(django))
+
+    def test_public_profile_advances_the_staged_revision_only(self):
+        result, calls = self.run_script(
+            **GEMINI, **FLIGHT, PLACES_PROVIDER="places-service", MCP_ENABLED="true",
+            AGENT_MODE="auto", PUBLIC_ACCESS="true",
+            MOCK_PLACES_INVOKERS=("serviceAccount:traveller-planner@bpvs-traveler.iam.gserviceaccount.com\n"
+                                  "serviceAccount:traveller-mcp@bpvs-traveler.iam.gserviceaccount.com"),
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(calls[-3][:3], ["run", "deploy", "traveller-git"])
+        self.assertIn("--no-traffic", calls[-3])
+        self.assertIn("--tag=shared-dev", calls[-3])
+        self.assertEqual(calls[-1][:4], ["run", "services", "update-traffic", "traveller-git"])
+        self.assertIn("--update-tags=public=traveller-git-00042-test", calls[-1])
+        self.assertFalse(any(arg.startswith("--to-") for arg in calls[-1]))
 
     def test_public_profile_rejects_mocks_and_supports_the_kill_switch(self):
         result, calls = self.run_script("ci/submit-dev-build.sh", PUBLIC_ACCESS="true")
