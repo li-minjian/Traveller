@@ -104,6 +104,10 @@ if POSTGRES_SSLMODE == "verify-full":
 LLM_PROVIDER = env("LLM_PROVIDER", "offline").strip().lower()
 LLM_MODEL = env("LLM_MODEL", "gemini-3.6-flash")
 LLM_API_KEY = env("LLM_API_KEY", "")
+LLM_GEMINI_AUTH = env("LLM_GEMINI_AUTH", "api-key").strip().lower()
+LLM_GEMINI_PROJECT = env("LLM_GEMINI_PROJECT", "").strip()
+LLM_GEMINI_LOCATION = env("LLM_GEMINI_LOCATION", "global").strip()
+LLM_MAX_OUTPUT_TOKENS = int(env("LLM_MAX_OUTPUT_TOKENS", "0"))
 LLM_ENDPOINT = env(
     "LLM_ENDPOINT",
     "https://aiplatform.googleapis.com/v1/publishers/google/models/{model}:generateContent",
@@ -118,10 +122,20 @@ LLM_JSON_MODE = env("LLM_JSON_MODE", "json_schema").strip().lower()
 # Tools for the Main-Agent, offered by an MCP server (mcp-server/). Empty: no tools.
 MCP_SERVER_URL = env("MCP_SERVER_URL", "").strip()
 MCP_TIMEOUT_SECONDS = float(env("MCP_TIMEOUT_SECONDS", "20"))
+MCP_SERVER_USE_CLOUD_RUN_IAM = env_bool("MCP_SERVER_USE_CLOUD_RUN_IAM", default=False)
 # How the agent leads the conversation once a connection is chosen:
 #   auto   the LLM leads and uses the tools, if it can call tools and MCP_SERVER_URL is set
 #   form   the code leads with fixed questions (always the case with LLM_PROVIDER=offline)
 AGENT_MODE = env("AGENT_MODE", "auto").strip().lower()
+AGENT_TURN_TIMEOUT_SECONDS = float(env("AGENT_TURN_TIMEOUT_SECONDS", "0"))
+AGENT_TOOL_MAX_ROUNDS = int(env("AGENT_TOOL_MAX_ROUNDS", "4"))
+AGENT_TOOL_MAX_CALLS = int(env("AGENT_TOOL_MAX_CALLS", "0"))
+AGENT_REQUIRE_PROVIDERS = env_bool("AGENT_REQUIRE_PROVIDERS", default=False)
+PUBLIC_GUEST_LIMITS = env_bool("PUBLIC_GUEST_LIMITS", default=False)
+EXTERNAL_PROVIDERS_DISABLED = env_bool("EXTERNAL_PROVIDERS_DISABLED", default=False)
+PUBLIC_WRITE_MINUTE_LIMIT = max(1, int(env("PUBLIC_WRITE_MINUTE_LIMIT", "12")))
+PUBLIC_CHAT_DAILY_LIMIT = max(1, int(env("PUBLIC_CHAT_DAILY_LIMIT", "100")))
+PUBLIC_CHAT_MONTHLY_LIMIT = max(1, int(env("PUBLIC_CHAT_MONTHLY_LIMIT", "800")))
 
 # Journey Planner (own service, see docs/SEARCH_CONTRACT.md).
 JOURNEY_PLANNER_USE_CLOUD_RUN_IAM = env_bool("JOURNEY_PLANNER_USE_CLOUD_RUN_IAM", default=False)

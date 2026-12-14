@@ -7,6 +7,7 @@
  */
 
 export const API_BASE = '/api/v1';
+const hostedVercelBuild = import.meta.env.VITE_TRAVELLER_HOSTED === 'true';
 
 export type HealthStatus = { status: 'ok'; database: 'ok' };
 
@@ -538,6 +539,7 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
       ...init,
       headers: {
         Accept: 'application/json',
+        ...(hostedVercelBuild ? { 'X-Traveller-Client': 'hosted' } : {}),
         ...(init.body === undefined
           ? {}
           : { 'Content-Type': 'application/json' }),

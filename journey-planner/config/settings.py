@@ -49,6 +49,7 @@ REST_FRAMEWORK = {
 FLIGHT_PROVIDER = env("FLIGHT_PROVIDER", "dummy").strip().lower()
 FLIGHT_SERVICE_URL = env("FLIGHT_SERVICE_URL", "http://localhost:8101").strip()
 FLIGHT_SERVICE_TIMEOUT_SECONDS = float(env("FLIGHT_SERVICE_TIMEOUT_SECONDS", "12"))
+FLIGHT_SERVICE_USE_CLOUD_RUN_IAM = env("FLIGHT_SERVICE_USE_CLOUD_RUN_IAM", "false").strip().lower() in _TRUE
 
 # Address -> coordinates: "dummy" (fixed points, no network) or "photon"
 # (OpenStreetMap search, no key).
@@ -65,6 +66,7 @@ HTTP_USER_AGENT = env("HTTP_USER_AGENT", "traveller-prototype/0.1").strip()
 PLACES_PROVIDER = env("PLACES_PROVIDER", "dummy").strip().lower()
 PLACES_SERVICE_URL = env("PLACES_SERVICE_URL", "http://localhost:8102")
 PLACES_SERVICE_TIMEOUT_SECONDS = float(env("PLACES_SERVICE_TIMEOUT_SECONDS", "12"))
+PLACES_SERVICE_USE_CLOUD_RUN_IAM = env("PLACES_SERVICE_USE_CLOUD_RUN_IAM", "false").strip().lower() in _TRUE
 
 LOGGING = {
     "version": 1,

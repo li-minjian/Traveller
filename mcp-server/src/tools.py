@@ -18,6 +18,8 @@ import json
 import urllib.error
 import urllib.request
 from dataclasses import dataclass
+from functools import partial
+from urllib.parse import urlencode, urlsplit
 
 KINDS = ("sights", "restaurants", "accommodation")
 CATEGORIES = ("hotel", "hostel", "guest_house", "apartment")
@@ -34,15 +36,32 @@ class Settings:
     places_url: str = "http://places-service:8000"
     planner_url: str = "http://journey-planner:8001"
     timeout_seconds: float = 15.0
+    use_cloud_run_iam: bool = False
 
 
-def post_json(url: str, body: dict, timeout: float) -> tuple[int | None, object]:
+def post_json(url: str, body: dict, timeout: float, *, use_cloud_run_iam=False) -> tuple[int | None, object]:
     """POST JSON; (status code or None, parsed body or None). Tests pass a fake instead."""
     request = urllib.request.Request(
         url, data=json.dumps(body).encode("utf-8"),
         headers={"Content-Type": "application/json", "Accept": "application/json"}, method="POST",
     )
     try:
+        if use_cloud_run_iam:
+            target = urlsplit(url)
+            if (target.scheme != "https" or target.netloc != target.hostname or
+                    not (target.hostname or "").endswith(".run.app")):
+                raise ValueError("Cloud Run identity requires a Run HTTPS URL.")
+            query = urlencode({"audience": f"https://{target.netloc}"})
+            identity = urllib.request.Request(
+                "http://metadata.google.internal/computeMetadata/v1/"
+                f"instance/service-accounts/default/identity?{query}",
+                headers={"Metadata-Flavor": "Google"},
+            )
+            with urllib.request.urlopen(identity, timeout=2) as response:
+                token = response.read().decode("ascii").strip()
+            if not token:
+                raise OSError("Cloud Run identity response was empty.")
+            request.add_unredirected_header("Authorization", f"Bearer {token}")
         with urllib.request.urlopen(request, timeout=timeout) as response:
             return response.status, json.loads(response.read().decode("utf-8"))
     except urllib.error.HTTPError as error:
@@ -72,7 +91,7 @@ def search_places(
     offset: int = 0,
     exclude_ids: list[str] | None = None,
     language: str = "de",
-    post=post_json,
+    post=None,
 ) -> dict:
     if kind not in KINDS:
         return _invalid("kind must be sights, restaurants or accommodation.")
@@ -97,6 +116,7 @@ def search_places(
     if exclude_ids:
         body["exclude_ids"] = [str(item)[:60] for item in exclude_ids][:100]
 
+    post = post or partial(post_json, use_cloud_run_iam=settings.use_cloud_run_iam)
     status, answer = post(settings.places_url.rstrip("/") + "/api/v1/place-searches/", body, settings.timeout_seconds)
     if status == 400:
         return _invalid("The Places Service rejected the search: " + json.dumps(_fields(answer), ensure_ascii=False))
@@ -143,10 +163,11 @@ def _notes(kind: str) -> str:
     return "Ordered by how well known a sight is (number of Wikipedia languages). The data has no ratings."
 
 
-def find_location(settings: Settings, *, query: str, near: str | None = None, post=post_json) -> dict:
+def find_location(settings: Settings, *, query: str, near: str | None = None, post=None) -> dict:
     query = (query or "").strip()
     if not query:
         return {"status": "invalid", "message": "query must not be empty.", "results": []}
+    post = post or partial(post_json, use_cloud_run_iam=settings.use_cloud_run_iam)
     status, answer = post(
         settings.planner_url.rstrip("/") + "/geocode", {"query": query[:200], "near": (near or None)},
         settings.timeout_seconds,

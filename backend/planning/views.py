@@ -11,11 +11,14 @@ from rest_framework.response import Response
 from agent import day_plan, door_to_door, places
 from agent.main_agent import handle_message
 from agent.planner_client import PlannerClient
+from agent.toolbox import ToolError
 from config.exceptions import ServiceUnavailable
+from config.request_budget import turn_budget
 from llm import LLMError, get_llm_client
 from llm import Message as LLMMessage
 from planning.itinerary import load_itinerary, save_itinerary
 from planning.models import Message, PlanningSession
+from planning.public_limits import check_public_write
 from planning.serializers import (
     MessageInputSerializer,
     MessageSerializer,
@@ -39,6 +42,10 @@ class PlanningSessionCreateView(generics.CreateAPIView):
 
     queryset = PlanningSession.objects.all()
     serializer_class = PlanningSessionSerializer
+
+    def create(self, request, *args, **kwargs):
+        check_public_write(request)
+        return super().create(request, *args, **kwargs)
 
     def perform_create(self, serializer):
         # A new trip starts with one traveller, marked as assumed: the form
@@ -130,12 +137,17 @@ class MessageListCreateView(generics.ListAPIView):
     def post(self, request, pk):
         body = MessageInputSerializer(data=request.data)
         body.is_valid(raise_exception=True)
+        sessions = browser_sessions(self.request)
+        if settings.PUBLIC_GUEST_LIMITS:
+            get_object_or_404(sessions.only("pk"), pk=pk)
+        check_public_write(request, chat=True)
         # One message of a session at a time: a second one sent meanwhile waits
         # here until the first is stored, so neither overwrites what the other
         # one learned about the trip.
         with transaction.atomic():
-            session = get_object_or_404(browser_sessions(self.request).select_for_update(), pk=pk)
-            return self._turn(session, body.validated_data)
+            session = get_object_or_404(sessions.select_for_update(), pk=pk)
+            with turn_budget(settings.AGENT_TURN_TIMEOUT_SECONDS):
+                return self._turn(session, body.validated_data)
 
     def _turn(self, session, data):
         text = data.get("text", "").strip()
@@ -207,9 +219,8 @@ class MessageListCreateView(generics.ListAPIView):
             raise serializers.ValidationError(
                 {"fields": {name: [reason] for name, reason in rejected.items()}}
             )
-        history = [
-            LLMMessage(message.role, message.content) for message in session.messages.all()
-        ]
+        latest = session.messages.order_by("-pk")[:10]
+        history = [LLMMessage(message.role, message.content[:2000]) for message in reversed(list(latest))]
         try:
             turn = handle_message(
                 state,
@@ -236,6 +247,9 @@ class MessageListCreateView(generics.ListAPIView):
             # Nothing is saved; the client can send the same message again.
             logger.warning("Chat turn failed: %s", type(error).__name__)
             raise ServiceUnavailable("The language model is temporarily unavailable.") from None
+        except ToolError as error:
+            logger.warning("Chat tool request failed: %s", type(error).__name__)
+            raise ServiceUnavailable("The travel Agent's tools are temporarily unavailable.") from None
 
         save_trip_state(session, state)
         save_itinerary(session, itinerary)
