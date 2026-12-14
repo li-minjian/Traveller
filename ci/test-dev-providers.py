@@ -34,13 +34,15 @@ elif args[:2] == ["builds", "describe"]:
     }))
 elif args[:3] == ["secrets", "versions", "describe"]:
     print(os.environ["MOCK_TOKEN_STATE"])
-elif args[:4] == ["run", "services", "describe", "traveller-git"] and "--format=json" in args:
-    ready = "traveller-git-00042-test"
-    print(json.dumps({"status": {
-        "latestReadyRevisionName": ready,
-        "latestCreatedRevisionName": ready,
-        "traffic": [{"tag": "shared-dev", "revisionName": os.environ.get("MOCK_STAGED_REVISION", ready)}],
-    }}))
+elif args[:4] == ["run", "services", "describe", "traveller-git"] and "--format=value(status.latestReadyRevisionName)" in args:
+    print("traveller-git-00042-test")
+elif args[:4] == ["run", "services", "describe", "traveller-git"] and "--format=value(status.latestCreatedRevisionName)" in args:
+    print(os.environ.get("MOCK_CREATED_REVISION", "traveller-git-00042-test"))
+elif args[:4] == ["run", "services", "describe", "traveller-git"] and "--format=csv[no-heading](status.traffic.tag,status.traffic.revisionName)" in args:
+    assert "--flatten=status.traffic[]" in args
+    print(",traveller-git-00002-default")
+    print("public,traveller-git-00041-old")
+    print("shared-dev," + os.environ.get("MOCK_STAGED_REVISION", "traveller-git-00042-test"))
 elif args[:4] == ["run", "services", "describe", "traveller-git"] and any(arg.startswith("--filter") for arg in args):
     sys.exit("Unsupported filter on gcloud run services describe")
 elif args[:4] == ["run", "services", "describe", "traveller-flight-service"]:
@@ -234,9 +236,14 @@ class DevProviderTest(unittest.TestCase):
                                   "serviceAccount:traveller-mcp@bpvs-traveler.iam.gserviceaccount.com"),
         )
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(calls[-3][:3], ["run", "deploy", "traveller-git"])
-        self.assertIn("--no-traffic", calls[-3])
-        self.assertIn("--tag=shared-dev", calls[-3])
+        django, ready, created, staged, promote = calls[-5:]
+        self.assertEqual(django[:3], ["run", "deploy", "traveller-git"])
+        self.assertIn("--no-traffic", django)
+        self.assertIn("--tag=shared-dev", django)
+        self.assertIn("--format=value(status.latestReadyRevisionName)", ready)
+        self.assertIn("--format=value(status.latestCreatedRevisionName)", created)
+        self.assertIn("--flatten=status.traffic[]", staged)
+        self.assertIn("--format=csv[no-heading](status.traffic.tag,status.traffic.revisionName)", staged)
         self.assertEqual(calls[-1][:4], ["run", "services", "update-traffic", "traveller-git"])
         self.assertIn("--update-tags=public=traveller-git-00042-test", calls[-1])
         self.assertFalse(any(arg.startswith("--to-") for arg in calls[-1]))
