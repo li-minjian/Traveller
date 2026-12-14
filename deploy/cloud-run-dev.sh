@@ -56,8 +56,8 @@ django_env="LLM_PROVIDER=$LLM_PROVIDER|PUBLIC_GUEST_LIMITS=$PUBLIC_ACCESS|EXTERN
 if [[ "$LLM_PROVIDER" == gemini ]]; then
   django_env+="|LLM_MODEL=$LLM_MODEL|LLM_GEMINI_AUTH=adc|LLM_GEMINI_PROJECT=$PROJECT_ID|LLM_GEMINI_LOCATION=global"
   django_env+="|AGENT_MODE=$AGENT_MODE|LLM_MAX_OUTPUT_TOKENS=4096"
-  django_env+='|LLM_TIMEOUT_SECONDS=18|LLM_MAX_ATTEMPTS=1|LLM_RATE_LIMIT_WAIT_SECONDS=0'
-  django_env+='|AGENT_TURN_TIMEOUT_SECONDS=70|AGENT_REQUIRE_PROVIDERS=true'
+  django_env+='|LLM_TIMEOUT_SECONDS=200|LLM_MAX_ATTEMPTS=1|LLM_RATE_LIMIT_WAIT_SECONDS=0'
+  django_env+='|AGENT_TURN_TIMEOUT_SECONDS=260|AGENT_REQUIRE_PROVIDERS=true'
 fi
 planner_env="PLANNER_ALLOWED_HOSTS=$planner_host,FLIGHT_PROVIDER=$FLIGHT_PROVIDER,DJANGO_DEBUG=false"
 if [[ "$LLM_PROVIDER" == gemini || "$FLIGHT_PROVIDER" == flight-service ]]; then
@@ -138,6 +138,10 @@ gcloud run deploy traveller-journey-planner "${target[@]}" "${service_limits[@]}
   --update-labels="$labels" --set-env-vars="$planner_env" \
   --set-secrets="DJANGO_SECRET_KEY=traveller-planner-key:$PLANNER_KEY_VERSION"
 
+# A rollback may have pinned Planner traffic to a previous revision. Restore
+# the latest-revision policy after a successful synchronous deployment.
+gcloud run services update-traffic traveller-journey-planner "${target[@]}" --to-latest
+
 if [[ "$MCP_ENABLED" == true ]]; then
   gcloud run deploy "$mcp_service" "${target[@]}" \
     --image="$registry/$mcp_service:$COMMIT_SHA" --service-account="$mcp_sa" --port=8000 --timeout=24s \
@@ -150,7 +154,7 @@ fi
 # tag follows successful Cloud Run deployment when public access is enabled.
 # Default traffic and invoker IAM remain unchanged.
 gcloud run deploy traveller-git "${target[@]}" "${service_limits[@]}" "$startup_probe" \
-  --image="$backend_image" --service-account="$backend_sa" --timeout=95s \
+  --image="$backend_image" --service-account="$backend_sa" --timeout=290s \
   --no-traffic --tag=shared-dev --update-labels="$labels" \
   --set-env-vars="^|^${db_env//,/|}|POSTGRES_HOST=$DB_HOST|POSTGRES_POOLED=true|DJANGO_ALLOWED_HOSTS=$BACKEND_HOST|DJANGO_DEBUG=false|$django_env|ISOLATE_PLANNING_SESSIONS=true|JOURNEY_PLANNER_URL=https://$planner_host|JOURNEY_PLANNER_USE_CLOUD_RUN_IAM=true" \
   --set-secrets="$backend_secrets"
@@ -158,9 +162,18 @@ gcloud run deploy traveller-git "${target[@]}" "${service_limits[@]}" "$startup_
 # Vercel Production uses the stable public tag URL. Advance only that tag to
 # the revision just staged above; do not make the Cloud Run service public.
 if [[ "$PUBLIC_ACCESS" == true ]]; then
-  revision=$(gcloud run services describe traveller-git "${target[@]}" \
-    --flatten='status.traffic[]' --filter='status.traffic.tag=shared-dev' \
-    --format='value(status.traffic.revisionName)')
+  revision=$(gcloud run services describe traveller-git "${target[@]}" --format=json | python3 -c '
+import json
+import sys
+
+status = json.load(sys.stdin)["status"]
+ready = status.get("latestReadyRevisionName")
+staged = [entry.get("revisionName") for entry in status.get("traffic", [])
+          if entry.get("tag") == "shared-dev"]
+if not ready or status.get("latestCreatedRevisionName") != ready or staged != [ready]:
+    sys.exit("The shared-dev tag does not identify the latest ready Django revision.")
+print(ready)
+')
   [[ "$revision" =~ ^traveller-git-[a-z0-9-]+$ ]] || {
     echo 'Could not identify the staged Django revision.' >&2
     exit 1

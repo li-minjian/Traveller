@@ -34,8 +34,15 @@ elif args[:2] == ["builds", "describe"]:
     }))
 elif args[:3] == ["secrets", "versions", "describe"]:
     print(os.environ["MOCK_TOKEN_STATE"])
-elif args[:4] == ["run", "services", "describe", "traveller-git"] and "--filter=status.traffic.tag=shared-dev" in args:
-    print("traveller-git-00042-test")
+elif args[:4] == ["run", "services", "describe", "traveller-git"] and "--format=json" in args:
+    ready = "traveller-git-00042-test"
+    print(json.dumps({"status": {
+        "latestReadyRevisionName": ready,
+        "latestCreatedRevisionName": ready,
+        "traffic": [{"tag": "shared-dev", "revisionName": os.environ.get("MOCK_STAGED_REVISION", ready)}],
+    }}))
+elif args[:4] == ["run", "services", "describe", "traveller-git"] and any(arg.startswith("--filter") for arg in args):
+    sys.exit("Unsupported filter on gcloud run services describe")
 elif args[:4] == ["run", "services", "describe", "traveller-flight-service"]:
     print(os.environ["MOCK_INVOKER_DISABLED"])
 elif args[:4] == ["run", "services", "get-iam-policy", "traveller-flight-service"]:
@@ -108,7 +115,7 @@ class DevProviderTest(unittest.TestCase):
     def test_default_is_offline_dummy_without_provider_secrets(self):
         result, calls = self.run_script()
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(len(calls), 4)
+        self.assertEqual(len(calls), 5)
         self.assertIn("FLIGHT_PROVIDER=dummy", " ".join(calls[2]))
         self.assertIn("LLM_PROVIDER=offline", " ".join(calls[-1]))
         self.assertNotIn("LLM_API_KEY=", str(calls))
@@ -116,14 +123,14 @@ class DevProviderTest(unittest.TestCase):
     def test_only_django_gets_adc_and_the_bounded_form_profile(self):
         result, calls = self.run_script(**GEMINI)
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(len(calls), 4)
+        self.assertEqual(len(calls), 5)
         self.assertNotIn("LLM_GEMINI_AUTH=", str(calls[:-1]))
         self.assertNotIn("LLM_API_KEY=", str(calls))
         django = " ".join(calls[-1])
         for binding in ("LLM_PROVIDER=gemini", "LLM_MODEL=gemini-3.8-flash", "LLM_GEMINI_AUTH=adc",
                         "LLM_GEMINI_PROJECT=bpvs-traveler", "LLM_GEMINI_LOCATION=global", "AGENT_MODE=form",
                         "OPTIMIZATION_AGENT_ENABLED=false", "LLM_MAX_ATTEMPTS=1", "LLM_MAX_OUTPUT_TOKENS=4096",
-                        "LLM_TIMEOUT_SECONDS=18"):
+                        "LLM_TIMEOUT_SECONDS=200", "AGENT_TURN_TIMEOUT_SECONDS=260", "--timeout=290s"):
             self.assertIn(binding, django)
 
     def test_invalid_profiles_are_rejected_before_cloud_build_submission(self):
@@ -148,10 +155,12 @@ class DevProviderTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(calls[0][:4], ["secrets", "versions", "describe", "7"])
         self.assertIn("--secret=traveller-travelpayouts-token", calls[0])
-        migrate, flight, planner, django = calls[-4:]
+        migrate, flight, planner, planner_route, django = calls[-5:]
         self.assertEqual(migrate[:4], ["run", "jobs", "deploy", "traveller-migrate"])
         self.assertEqual(flight[:3], ["run", "deploy", "traveller-flight-service"])
         self.assertEqual(planner[:3], ["run", "deploy", "traveller-journey-planner"])
+        self.assertEqual(planner_route[:4], ["run", "services", "update-traffic", "traveller-journey-planner"])
+        self.assertIn("--to-latest", planner_route)
         self.assertEqual(django[:3], ["run", "deploy", "traveller-git"])
         self.assertIn("--set-secrets=TRAVELPAYOUTS_API_TOKEN=traveller-travelpayouts-token:7", flight)
         self.assertNotIn("TRAVELPAYOUTS_API_TOKEN", str([migrate, planner, django]))
@@ -186,7 +195,7 @@ class DevProviderTest(unittest.TestCase):
     def test_places_is_private_and_ready_before_planner(self):
         result, calls = self.run_script(PLACES_PROVIDER="places-service")
         self.assertEqual(result.returncode, 0, result.stderr)
-        places, planner, django = calls[-3:]
+        places, planner, planner_route, django = calls[-4:]
         self.assertEqual(places[:3], ["run", "deploy", "traveller-places-service"])
         self.assertEqual(planner[:3], ["run", "deploy", "traveller-journey-planner"])
         self.assertIn("PLACES_SOURCE=live", " ".join(places))
@@ -210,7 +219,7 @@ class DevProviderTest(unittest.TestCase):
                                   "serviceAccount:traveller-mcp@bpvs-traveler.iam.gserviceaccount.com"),
         )
         self.assertEqual(result.returncode, 0, result.stderr)
-        planner, mcp, django = calls[-3:]
+        planner, planner_route, mcp, django = calls[-4:]
         self.assertEqual(planner[:3], ["run", "deploy", "traveller-journey-planner"])
         self.assertEqual(mcp[:3], ["run", "deploy", "traveller-mcp-server"])
         self.assertIn("TOOLS_USE_CLOUD_RUN_IAM=true", " ".join(mcp))
@@ -231,6 +240,16 @@ class DevProviderTest(unittest.TestCase):
         self.assertEqual(calls[-1][:4], ["run", "services", "update-traffic", "traveller-git"])
         self.assertIn("--update-tags=public=traveller-git-00042-test", calls[-1])
         self.assertFalse(any(arg.startswith("--to-") for arg in calls[-1]))
+
+        # A stale tag must not be promoted, even when the new revision is ready.
+        result, calls = self.run_script(
+            **GEMINI, **FLIGHT, PLACES_PROVIDER="places-service", MCP_ENABLED="true",
+            AGENT_MODE="auto", PUBLIC_ACCESS="true", MOCK_STAGED_REVISION="traveller-git-00041-old",
+            MOCK_PLACES_INVOKERS=("serviceAccount:traveller-planner@bpvs-traveler.iam.gserviceaccount.com\n"
+                                  "serviceAccount:traveller-mcp@bpvs-traveler.iam.gserviceaccount.com"),
+        )
+        self.assertNotEqual(result.returncode, 0)
+        self.assertFalse(any(call[:4] == ["run", "services", "update-traffic", "traveller-git"] for call in calls))
 
     def test_public_profile_rejects_mocks_and_supports_the_kill_switch(self):
         result, calls = self.run_script("ci/submit-dev-build.sh", PUBLIC_ACCESS="true")
