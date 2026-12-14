@@ -1,6 +1,11 @@
 """Tests for the provider that asks the Flight Service. No network: the HTTP
 call is replaced by a function that returns a recorded answer."""
 
+import json
+from io import BytesIO
+from unittest.mock import patch
+from urllib.parse import parse_qs, urlsplit
+
 from django.core.exceptions import ImproperlyConfigured
 from django.test import SimpleTestCase, override_settings
 
@@ -173,6 +178,39 @@ class RegistryTests(SimpleTestCase):
     def test_unknown_choice_is_an_error(self):
         with self.assertRaises(ImproperlyConfigured):
             get_providers()
+
+
+class FlightIamTests(SimpleTestCase):
+    origin = "https://traveller-flight-service-95404614849.europe-west1.run.app"
+
+    @override_settings(FLIGHT_PROVIDER="flight-service", FLIGHT_SERVICE_USE_CLOUD_RUN_IAM=True)
+    def test_planner_sends_a_token_for_the_canonical_origin(self):
+        response = BytesIO(json.dumps(ANSWER).encode())
+        response.status = 200
+        with override_settings(FLIGHT_SERVICE_URL=self.origin), patch(
+            "planner.providers.flight_service.urllib.request.urlopen",
+            side_effect=[BytesIO(b"short-lived-test-token"), response],
+        ) as opener:
+            result = get_providers()[0].search(to_london())
+        self.assertEqual(len(result), 1)
+        metadata, service = (call.args[0] for call in opener.call_args_list)
+        identity = urlsplit(metadata.full_url)
+        self.assertEqual(identity.hostname, "metadata.google.internal")
+        self.assertEqual(parse_qs(identity.query), {"audience": [self.origin]})
+        self.assertEqual(metadata.get_header("Metadata-flavor"), "Google")
+        self.assertEqual(service.full_url, self.origin + "/api/v1/journey-searches/")
+        self.assertEqual(service.unredirected_hdrs.get("Authorization"), "Bearer short-lived-test-token")
+
+    def test_metadata_failure_does_not_send_an_anonymous_request(self):
+        with patch("planner.providers.flight_service.urllib.request.urlopen", side_effect=TimeoutError) as opener:
+            with self.assertRaises(ProviderError):
+                FlightServiceProvider(self.origin, use_cloud_run_iam=True).search(to_london())
+        self.assertEqual(opener.call_count, 1)
+
+    def test_cloud_identity_requires_a_run_https_origin(self):
+        for origin in ("http://service.run.app", self.origin + "/api", "https://example.com"):
+            with self.subTest(origin=origin), self.assertRaises(ImproperlyConfigured):
+                FlightServiceProvider(origin, use_cloud_run_iam=True)
 
 
 class SampleFlightStopTests(SimpleTestCase):

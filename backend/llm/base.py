@@ -67,6 +67,7 @@ class ToolCall:
     name: str
     args: dict
     result: dict | None = None
+    provider_id: str | None = None
 
 
 @dataclass
@@ -84,6 +85,7 @@ class Generation:
     text: str
     input_tokens: int | None = None
     output_tokens: int | None = None
+    reasoning_tokens: int | None = None
 
 
 class LLMClient:
@@ -135,6 +137,7 @@ class LLMClient:
         tools: list[Tool],
         execute,
         max_rounds: int = 4,
+        max_calls: int = 0,
     ) -> ToolRun:
         """Let the model answer the conversation, calling tools on the way.
 
@@ -151,6 +154,8 @@ class LLMClient:
             text, wanted = self._attempt("tools", lambda: self._tool_step(state, final=final))
             if not wanted or final:
                 return ToolRun(_parse_text(text), calls)
+            if max_calls and len(calls) + len(wanted) > max_calls:
+                raise LLMError("The model requested more tools than the turn allows.")
             results = []
             for call in wanted:
                 call.result = execute(call.name, call.args)
@@ -220,9 +225,9 @@ class LLMClient:
         else:
             logger.info(
                 "LLM call: model=%s kind=%s attempt=%d duration_ms=%d "
-                "input_tokens=%s output_tokens=%s",
+                "input_tokens=%s output_tokens=%s reasoning_tokens=%s",
                 self.model, kind, attempt, duration_ms,
-                generation.input_tokens, generation.output_tokens,
+                generation.input_tokens, generation.output_tokens, generation.reasoning_tokens,
             )
 
 

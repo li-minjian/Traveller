@@ -20,6 +20,45 @@ steps:
         docker build --tag "$$image" journey-planner
         docker push "$$image"
     waitFor: ['-']
+  - id: flight-service
+    name: gcr.io/cloud-builders/docker
+    entrypoint: sh
+    env:
+      - 'FLIGHT_PROVIDER=${_FLIGHT_PROVIDER}'
+    args:
+      - -ec
+      - |
+        [ "$$FLIGHT_PROVIDER" = flight-service ] || exit 0
+        image="${_REGION}-docker.pkg.dev/$PROJECT_ID/${_ARTIFACT_REPO}/traveller-flight-service:$COMMIT_SHA"
+        docker build --tag "$$image" domain-services/services/flight-service
+        docker push "$$image"
+    waitFor: ['-']
+  - id: places-service
+    name: gcr.io/cloud-builders/docker
+    entrypoint: sh
+    env:
+      - 'PLACES_PROVIDER=${_PLACES_PROVIDER}'
+    args:
+      - -ec
+      - |
+        [ "$$PLACES_PROVIDER" = places-service ] || exit 0
+        image="${_REGION}-docker.pkg.dev/$PROJECT_ID/${_ARTIFACT_REPO}/traveller-places-service:$COMMIT_SHA"
+        docker build --tag "$$image" domain-services/services/places-service
+        docker push "$$image"
+    waitFor: ['-']
+  - id: mcp-server
+    name: gcr.io/cloud-builders/docker
+    entrypoint: sh
+    env:
+      - 'MCP_ENABLED=${_MCP_ENABLED}'
+    args:
+      - -ec
+      - |
+        [ "$$MCP_ENABLED" = true ] || exit 0
+        image="${_REGION}-docker.pkg.dev/$PROJECT_ID/${_ARTIFACT_REPO}/traveller-mcp-server:$COMMIT_SHA"
+        docker build --tag "$$image" mcp-server
+        docker push "$$image"
+    waitFor: ['-']
   - id: shared-dev
     name: gcr.io/google.com/cloudsdktool/cloud-sdk:slim
     entrypoint: bash
@@ -40,6 +79,15 @@ steps:
       - 'BACKEND_KEY_VERSION=${_BACKEND_KEY_VERSION}'
       - 'PLANNER_KEY_VERSION=${_PLANNER_KEY_VERSION}'
       - 'BACKEND_HOST=${_BACKEND_HOST}'
+      - 'LLM_PROVIDER=${_LLM_PROVIDER}'
+      - 'LLM_MODEL=${_LLM_MODEL}'
+      - 'FLIGHT_PROVIDER=${_FLIGHT_PROVIDER}'
+      - 'TRAVELPAYOUTS_TOKEN_SECRET_REF=${_TRAVELPAYOUTS_TOKEN_SECRET_REF}'
+      - 'PLACES_PROVIDER=${_PLACES_PROVIDER}'
+      - 'MCP_ENABLED=${_MCP_ENABLED}'
+      - 'AGENT_MODE=${_AGENT_MODE}'
+      - 'PUBLIC_ACCESS=${_PUBLIC_ACCESS}'
+      - 'EXTERNAL_PROVIDERS_DISABLED=${_EXTERNAL_PROVIDERS_DISABLED}'
 substitutions:
   _REGION: europe-west1
   _ARTIFACT_REPO: cloud-run-source-deploy
@@ -52,6 +100,15 @@ substitutions:
   _BACKEND_KEY_VERSION: '1'
   _PLANNER_KEY_VERSION: '1'
   _BACKEND_HOST: ''
+  _LLM_PROVIDER: 'offline'
+  _LLM_MODEL: ''
+  _FLIGHT_PROVIDER: 'dummy'
+  _TRAVELPAYOUTS_TOKEN_SECRET_REF: ''
+  _PLACES_PROVIDER: 'dummy'
+  _MCP_ENABLED: 'false'
+  _AGENT_MODE: 'form'
+  _PUBLIC_ACCESS: 'false'
+  _EXTERNAL_PROVIDERS_DISABLED: 'false'
 options:
   logging: CLOUD_LOGGING_ONLY
 timeout: 900s

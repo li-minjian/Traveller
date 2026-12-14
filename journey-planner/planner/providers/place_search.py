@@ -21,8 +21,10 @@ import logging
 import math
 import urllib.error
 import urllib.request
+from functools import partial
 
 from planner.providers.base import ProviderError
+from planner.providers.run_identity import authorize, run_origin
 
 logger = logging.getLogger(__name__)
 
@@ -100,11 +102,12 @@ class DummyPlaces:
 class PlacesServiceClient:
     name = "places-service"
 
-    def __init__(self, base_url: str, timeout_seconds: float = 12.0, opener=None):
-        self._url = base_url.rstrip("/") + SEARCH_PATH
+    def __init__(self, base_url: str, timeout_seconds: float = 12.0, opener=None, *, use_cloud_run_iam=False):
+        origin = run_origin(base_url) if use_cloud_run_iam else base_url.rstrip("/")
+        self._url = origin + SEARCH_PATH
         self._timeout = timeout_seconds
         # `opener(url, body, timeout) -> (status code or None, parsed JSON)`; tests pass a fake.
-        self._post = opener or _post_json
+        self._post = opener or partial(_post_json, audience=origin if use_cloud_run_iam else None)
 
     def search(self, kind: str, center: dict, *, limit: int = 6, radius_km=None, cuisine=None,
                category=None, language: str = "de") -> list[dict]:
@@ -127,12 +130,14 @@ class PlacesServiceClient:
         return [place for place in answer["places"] if isinstance(place, dict) and place.get("name")]
 
 
-def _post_json(url: str, body: dict, timeout: float) -> tuple[int | None, object]:
+def _post_json(url: str, body: dict, timeout: float, *, audience: str | None = None) -> tuple[int | None, object]:
     request = urllib.request.Request(
         url, data=json.dumps(body).encode("utf-8"),
         headers={"Content-Type": "application/json", "Accept": "application/json"}, method="POST",
     )
     try:
+        if audience:
+            authorize(request, audience)
         with urllib.request.urlopen(request, timeout=timeout) as response:
             return response.status, json.loads(response.read().decode("utf-8"))
     except urllib.error.HTTPError as error:

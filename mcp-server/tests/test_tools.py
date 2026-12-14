@@ -2,9 +2,13 @@
 
 from __future__ import annotations
 
+import io
+import json
 import sys
 import unittest
 from pathlib import Path
+from unittest.mock import patch
+from urllib.parse import parse_qs, urlsplit
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
@@ -112,6 +116,17 @@ class SearchPlacesTests(unittest.TestCase):
 
 
 class FindLocationTests(unittest.TestCase):
+    def test_private_planner_receives_identity_for_its_origin(self):
+        origin = "https://traveller-journey-planner-95404614849.europe-west1.run.app"
+        payload = io.BytesIO(json.dumps({"status": "ok", "results": []}).encode())
+        payload.status = 200
+        runtime = tools.Settings(planner_url=origin, use_cloud_run_iam=True)
+        with patch("tools.urllib.request.urlopen", side_effect=[io.BytesIO(b"planner-test-token"), payload]) as opener:
+            self.assertEqual(tools.find_location(runtime, query="Alfama")["status"], "no_results")
+        identity, planner = (call.args[0] for call in opener.call_args_list)
+        self.assertEqual(parse_qs(urlsplit(identity.full_url).query), {"audience": [origin]})
+        self.assertEqual(planner.unredirected_hdrs.get("Authorization"), "Bearer planner-test-token")
+
     def test_asks_the_address_search_of_the_planner(self):
         post = service(200, {"status": "ok", "results": [
             {"label": "Alfama, Lisboa", "latitude": 38.7118, "longitude": -9.13, "source": "photon"},

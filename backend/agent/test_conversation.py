@@ -515,6 +515,17 @@ class ToolBoxTests(SimpleTestCase):
         self.assertEqual(self.box(opener).call("search_places", {"kind": "sights"}), {"status": "ok", "places": []})
         self.assertEqual(opener.sent[-1]["params"], {"name": "search_places", "arguments": {"kind": "sights"}})
 
+    def test_cloud_run_mcp_uses_a_token_for_the_service_origin(self):
+        opener = self.server({"tools": []})
+        origin = "https://traveller-mcp-server-95404614849.europe-west1.run.app"
+        tokens = [io.BytesIO(b"mcp-test-token") for _ in range(3)]
+        with patch("agent.run_identity.urllib.request.urlopen", side_effect=tokens) as identity:
+            self.assertEqual(McpToolBox(origin + "/mcp", timeout_seconds=9, opener=opener,
+                                        use_cloud_run_iam=True).tools(), [])
+        self.assertEqual(identity.call_count, 3)
+        self.assertIn("audience=https%3A%2F%2Ftraveller-mcp-server", identity.call_args.args[0].full_url)
+        self.assertTrue(all(call["headers"]["Authorization"] == "Bearer mcp-test-token" for call in opener.sent))
+
     def test_structured_content_wins_and_a_wrapped_result_is_unwrapped(self):
         opener = self.server({"structuredContent": {"result": {"status": "ok"}}, "content": []},
                              {"structuredContent": {"status": "ok", "total": 3}})
@@ -599,7 +610,8 @@ class GeminiToolTests(SimpleTestCase):
         state = client._tool_start([Message("user", "Hotels?"), Message("assistant", "Wo?")], "system text", [SEARCH_TOOL])
         model_turn = {"role": "model", "parts": [
             {"text": "ich überlege", "thought": True},
-            {"functionCall": {"name": "search_places", "args": {"kind": "sights"}}, "thoughtSignature": "sig-1"},
+            {"functionCall": {"name": "search_places", "args": {"kind": "sights"}, "id": "call-1"},
+             "thoughtSignature": "sig-1"},
         ]}
         with patch.object(client, "_post", return_value={"candidates": [{"content": model_turn}],
                                                          "usageMetadata": {"promptTokenCount": 7}}) as post:
@@ -615,12 +627,12 @@ class GeminiToolTests(SimpleTestCase):
         self.assertNotIn("toolConfig", body)
         # Thoughts are not text; the call is read.
         self.assertEqual((text, generation.input_tokens), ("", 7))
-        self.assertEqual(calls, [ToolCall("search_places", {"kind": "sights"})])
+        self.assertEqual(calls, [ToolCall("search_places", {"kind": "sights"}, provider_id="call-1")])
         # The model's turn is kept unchanged, with its signature, and the result follows it.
         client._tool_results(state, calls, [{"status": "ok"}])
         self.assertIs(state["contents"][2], model_turn)
         self.assertEqual(state["contents"][3], {"role": "user", "parts": [
-            {"functionResponse": {"name": "search_places", "response": {"status": "ok"}}},
+            {"functionResponse": {"name": "search_places", "response": {"status": "ok"}, "id": "call-1"}},
         ]})
 
     def test_the_final_step_forbids_further_calls(self):
