@@ -4,9 +4,11 @@ import json
 import logging
 import urllib.error
 import urllib.request
-from urllib.parse import urlencode
 
 from django.conf import settings
+
+from agent.run_identity import authorize
+from config.request_budget import remaining_timeout
 
 logger = logging.getLogger(__name__)
 
@@ -25,17 +27,8 @@ class PlannerClient:
 
     def _open(self, request):
         if settings.JOURNEY_PLANNER_USE_CLOUD_RUN_IAM:
-            query = urlencode({"audience": self._base})
-            identity = urllib.request.Request(
-                "http://metadata.google.internal/computeMetadata/v1/"
-                f"instance/service-accounts/default/identity?{query}",
-                headers={"Metadata-Flavor": "Google"},
-            )
-            with urllib.request.urlopen(identity, timeout=3) as response:
-                token = response.read().decode("ascii")
-            # Never forward the identity token if the planner redirects.
-            request.add_unredirected_header("Authorization", f"Bearer {token}")
-        return urllib.request.urlopen(request, timeout=self._timeout)
+            authorize(request)
+        return urllib.request.urlopen(request, timeout=remaining_timeout(self._timeout))
 
     def places(self) -> list[dict]:
         """GET /places: the places the planner has flights for."""

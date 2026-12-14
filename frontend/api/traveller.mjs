@@ -3,6 +3,10 @@ import { getVercelOidcToken } from '@vercel/oidc';
 const settings = process.env;
 const subjectTokenType = 'urn:ietf:params:oauth:token-type:jwt';
 const cookieName = '__Host-traveller=';
+const sessionId = '[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}';
+const sessionPath = new RegExp(`^planning-sessions/${sessionId}(?:/(messages|trip-state|itinerary))?$`);
+const referencePath = /^reference-cases(?:\/[a-z0-9_-]+)?$/;
+const maxBodyBytes = 24 * 1024;
 
 function error(status, code, message) {
   return Response.json({ error: { code, message } }, {
@@ -53,26 +57,46 @@ async function googleToken(subject) {
 
 export default {
   async fetch(request) {
-    if (settings.VERCEL_ENV !== 'preview' || !settings.TRAVELLER_BACKEND_URL) {
-      return error(404, 'not_found', 'The shared DEV API is unavailable.');
+    if (settings.TRAVELLER_DEPLOYMENT_MODE === 'demo' || !['preview', 'production'].includes(settings.VERCEL_ENV)) {
+      return error(404, 'not_found', 'This deployment does not use the hosted API.');
+    }
+    // Older Demo bundles remain open across a deployment. They never send
+    // this marker, so a stopped Demo worker cannot expose the real API.
+    if (settings.VERCEL_ENV === 'production' && request.headers.get('x-traveller-client') !== 'hosted') {
+      return error(404, 'not_found', 'Reload Traveller to use the hosted API.');
+    }
+    if (!settings.TRAVELLER_BACKEND_URL || !settings.TRAVELLER_WIF_AUDIENCE ||
+        !settings.TRAVELLER_CALLER_SERVICE_ACCOUNT || !settings.TRAVELLER_BACKEND_AUDIENCE) {
+      return error(503, 'unavailable', 'The hosted API is not configured.');
     }
     const url = new URL(request.url);
     const route = url.pathname.startsWith('/api/v1/')
       ? url.pathname.slice('/api/v1/'.length)
       : url.searchParams.get('route');
     const path = route?.replace(/\/$/, '');
-    if (!path || !/^[a-z0-9-]+(?:\/[a-z0-9-]+)*$/.test(path)) {
+    const session = sessionPath.exec(path ?? '');
+    const canRead = Boolean(session || referencePath.test(path ?? '') || path === 'places' || path === 'health');
+    const canWrite = path === 'planning-sessions' || session?.[1] === 'messages';
+    if (!canRead && !canWrite) {
       return error(404, 'not_found', 'API route not found.');
     }
-    if (request.method !== 'GET' && request.method !== 'POST') {
+    const isPost = request.method === 'POST';
+    if (!(isPost && canWrite) && !(request.method === 'GET' && canRead)) {
       return error(405, 'method_not_allowed', 'Method not allowed.');
     }
-    const isPost = request.method === 'POST';
     if (isPost && request.headers.get('origin') !== url.origin) {
-      return error(403, 'forbidden', 'The request must originate from this preview.');
+      return error(403, 'forbidden', 'The request must originate from this site.');
     }
 
     try {
+      let body;
+      if (isPost) {
+        if (request.headers.get('content-type')?.split(';')[0].trim().toLowerCase() !== 'application/json') {
+          return error(415, 'unsupported_media_type', 'Send a JSON request.');
+        }
+        body = await readBody(request);
+        if (body === null) return error(413, 'request_too_large', 'The request is too large.');
+      }
       const token = await googleToken(await getVercelOidcToken());
       const upstreamUrl = new URL(`/api/v1/${path}/`, settings.TRAVELLER_BACKEND_URL);
       for (const [key, value] of url.searchParams) {
@@ -87,10 +111,10 @@ export default {
         .map((cookie) => cookie.trim()).find((cookie) => cookie.startsWith(cookieName));
       if (browserCookie) headers.set('cookie', browserCookie);
 
-      let body;
       if (isPost) {
-        headers.set('content-type', request.headers.get('content-type') ?? 'application/json');
-        body = await request.arrayBuffer();
+        headers.set('content-type', 'application/json');
+        const clientIp = request.headers.get('x-vercel-forwarded-for');
+        if (clientIp) headers.set('x-traveller-client-ip', clientIp);
       }
       const upstream = await fetch(upstreamUrl, {
         method: request.method,
@@ -103,12 +127,15 @@ export default {
       const contentType = upstream.headers.get('content-type') ?? '';
       if (!contentType.startsWith('application/json')) {
         console.error('Traveller Cloud Run response was not JSON', upstream.status);
-        return error(502, 'bad_gateway', 'The shared DEV backend did not return JSON.');
+        return error(502, 'bad_gateway', 'The hosted backend did not return JSON.');
       }
       const responseHeaders = new Headers({
         'cache-control': 'private, no-store',
         'content-type': contentType,
       });
+      if (upstream.headers.has('retry-after')) {
+        responseHeaders.set('retry-after', upstream.headers.get('retry-after'));
+      }
       for (const cookie of upstream.headers.getSetCookie()) {
         if (cookie.startsWith(cookieName)) responseHeaders.append('set-cookie', cookie);
       }
@@ -125,8 +152,26 @@ export default {
       }
       return new Response(upstream.body, { status: upstream.status, headers: responseHeaders });
     } catch (failure) {
-      console.error('Traveller preview API request failed', failure?.name ?? 'Error');
-      return error(502, 'bad_gateway', 'The shared DEV backend is unavailable.');
+      console.error('Traveller hosted API request failed', failure?.name ?? 'Error');
+      return error(502, 'bad_gateway', 'The hosted backend is unavailable.');
     }
   },
 };
+
+async function readBody(request) {
+  if (Number(request.headers.get('content-length')) > maxBodyBytes) return null;
+  const reader = request.body?.getReader();
+  if (!reader) return new Uint8Array();
+  const contents = new Uint8Array(maxBodyBytes);
+  let length = 0;
+  for (;;) {
+    const { value, done } = await reader.read();
+    if (done) return contents.subarray(0, length);
+    if (length + value.length > maxBodyBytes) {
+      await reader.cancel();
+      return null;
+    }
+    contents.set(value, length);
+    length += value.length;
+  }
+}

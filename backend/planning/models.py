@@ -171,6 +171,12 @@ class Leg(models.Model):
         return f"{self.mode}: {self.origin_name} -> {self.destination_name}"
 
 
+class PublicRequestWindow(models.Model):
+    key = models.CharField(max_length=80, primary_key=True)
+    expires_at = models.DateTimeField(db_index=True)
+    count = models.PositiveIntegerField()
+
+
 class Message(models.Model):
     """One chat message of a planning session, from the user or the Main-Agent."""
 

@@ -82,6 +82,79 @@ token counts when the provider reports them. To return to offline mode, unset th
 `DEV_LLM_PROVIDER=offline` before the next approved release, or restore the
 previous Django revision through the existing rollback procedure.
 
+## Optional private Flight Service
+
+Shared DEV uses dummy flights unless the `shared-dev` GitHub environment sets
+`DEV_FLIGHT_PROVIDER=flight-service` and
+`DEV_TRAVELPAYOUTS_TOKEN_SECRET_REF=traveller-travelpayouts-token:<numeric version>`.
+The referenced version must be enabled. Cloud Build deploys the Flight Service
+before the Planner. The Planner uses its existing identity to obtain an ID
+token for the Flight Service HTTPS origin. Only the Flight Service container
+gets the token value, as `TRAVELPAYOUTS_API_TOKEN`.
+
+Before enabling this profile, provision the private
+`traveller-flight-service` in the same project and region with invoker IAM
+enforced. Grant the existing Planner identity the service's invoker role.
+Give the dedicated `traveller-flight` runtime access to this Secret only.
+The existing Cloud Build identity needs the Flight Service deploy and service
+IAM read permissions, act-as for the Flight runtime, and permission to read the
+selected Secret version's metadata. Do not give the build identity token
+payload access. Verify that project-level IAM does not grant public invocation.
+
+Validate a real response with `provider=travelpayouts` and preserve the service's
+price estimate and availability indicators. To restore sample flights, unset
+the Secret reference and set `DEV_FLIGHT_PROVIDER=dummy` for the next release,
+or restore the previous Planner and Django revisions and the Django
+`shared-dev` tag through the existing rollback procedure.
+
+## Optional private Places Service
+
+Set `DEV_PLACES_PROVIDER=places-service` to build and deploy the private
+Places Service before the Planner. It reads open sources with the Traveller
+user agent. This profile also enables Photon address search in the Planner.
+It requires the dedicated Places runtime and the Planner as a service
+invoker. Places uses no provider secret. Local journey routing remains
+estimated while published Transitous service requirements are outstanding.
+`DEV_PLACES_PROVIDER=dummy` restores the deterministic profile.
+
+## Optional private MCP server
+
+Set `DEV_MCP_ENABLED=true` with Gemini and the private Places Service.
+Deploy Places and Planner before MCP, then Django. The Django identity alone
+invokes MCP. Its dedicated runtime invokes Planner and Places with a
+service-scoped binding and has no Secret Manager access. Cloud Run requires
+IAM at each hop.
+
+Start with `DEV_AGENT_MODE=form`. Switch to `auto` after runtime acceptance
+of tool discovery and invocation. The hosted profile permits two tool rounds
+and up to three tool calls within a 70-second turn budget. Form mode remains
+available without changing Gemini credentials or deleting any services.
+
+## Public Vercel Production
+
+Use the existing same-origin proxy with Production-only values of
+`TRAVELLER_BACKEND_URL`, `TRAVELLER_BACKEND_AUDIENCE`, `TRAVELLER_WIF_AUDIENCE`
+and `TRAVELLER_CALLER_SERVICE_ACCOUNT`. Restrict Google federation to the
+Traveller Vercel project and its Production subject. Keep Preview federation,
+its caller identity and deployment protection separate. Include the
+`public` tag's hostname in `DEV_BACKEND_HOST` before building the backend.
+Point the `public` tag at the accepted revision. Routine builds advance
+`shared-dev` while the public tag remains pinned.
+
+The Production build requires all four proxy settings. Explicit Demo
+deployments use `TRAVELLER_DEPLOYMENT_MODE=demo`. Stage Production without
+assigning the public domain, verify identity and resource limits, then promote
+the accepted deployment. Use the previous Vercel deployment for frontend
+rollback and the existing revision procedures for the private services.
+
+Set `DEV_PUBLIC_ACCESS=true` on the real Flight and Gemini/MCP auto profile.
+The anonymous proxy forwards the Vercel client address for a shared PostgreSQL
+write limit. Only its keyed hash is stored. Defaults are 12 writes per minute
+per client, 100 chat requests per UTC day and 800 per UTC month across clients.
+Set `DEV_EXTERNAL_PROVIDERS_DISABLED=true` in the protected release environment
+to pause new Agent turns, with existing conversations still readable. The
+monthly Cloud Billing budget remains an alert.
+
 ## Deploy a pinned release
 
 Automatic GitHub Actions deployment is the normal backend release path. For
