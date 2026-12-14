@@ -130,7 +130,7 @@ class DevProviderTest(unittest.TestCase):
         for binding in ("LLM_PROVIDER=gemini", "LLM_MODEL=gemini-3.8-flash", "LLM_GEMINI_AUTH=adc",
                         "LLM_GEMINI_PROJECT=bpvs-traveler", "LLM_GEMINI_LOCATION=global", "AGENT_MODE=form",
                         "OPTIMIZATION_AGENT_ENABLED=false", "LLM_MAX_ATTEMPTS=1", "LLM_MAX_OUTPUT_TOKENS=4096",
-                        "LLM_TIMEOUT_SECONDS=30"):
+                        "LLM_TIMEOUT_SECONDS=200", "AGENT_TURN_TIMEOUT_SECONDS=200", "--timeout=240s"):
             self.assertIn(binding, django)
 
     def test_invalid_profiles_are_rejected_before_cloud_build_submission(self):

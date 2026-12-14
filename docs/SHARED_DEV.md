@@ -73,7 +73,7 @@ migration job and Journey Planner use their existing configuration.
 
 Select `gemini-3.8-flash` for the live release. This model uses LOW thinking.
 The initial Gemini profile uses the fixed form flow, disables alternative
-searches, and limits calls to one attempt, 18 seconds per request, and 4,096
+searches, and limits calls to one attempt, 200 seconds per request (bounded by the remaining turn budget), and 4,096
 output tokens. The application logs separate input, output and reasoning
 token counts when the provider reports them. To return to offline mode, unset the model and set
 `DEV_LLM_PROVIDER=offline` before the next approved release, or restore the
@@ -124,7 +124,7 @@ IAM at each hop.
 
 Start with `DEV_AGENT_MODE=form`. Switch to `auto` after runtime acceptance
 of tool discovery and invocation. The hosted profile permits two tool rounds
-and up to three tool calls within a 70-second turn budget. Form mode remains
+and up to three tool calls within a 200-second turn budget. Form mode remains
 available without changing Gemini credentials or deleting any services.
 
 ## Public Vercel Production
