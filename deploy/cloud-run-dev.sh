@@ -162,18 +162,20 @@ gcloud run deploy traveller-git "${target[@]}" "${service_limits[@]}" "$startup_
 # Vercel Production uses the stable public tag URL. Advance only that tag to
 # the revision just staged above; do not make the Cloud Run service public.
 if [[ "$PUBLIC_ACCESS" == true ]]; then
-  revision=$(gcloud run services describe traveller-git "${target[@]}" --format=json | python3 -c '
-import json
-import sys
-
-status = json.load(sys.stdin)["status"]
-ready = status.get("latestReadyRevisionName")
-staged = [entry.get("revisionName") for entry in status.get("traffic", [])
-          if entry.get("tag") == "shared-dev"]
-if not ready or status.get("latestCreatedRevisionName") != ready or staged != [ready]:
-    sys.exit("The shared-dev tag does not identify the latest ready Django revision.")
-print(ready)
-')
+  # Use only gcloud's built-in projections and POSIX awk (already used
+  # above): the slim SDK image does not expose a python3 executable.
+  revision=$(gcloud run services describe traveller-git "${target[@]}" \
+    --format='value(status.latestReadyRevisionName)')
+  created=$(gcloud run services describe traveller-git "${target[@]}" \
+    --format='value(status.latestCreatedRevisionName)')
+  staged=$(gcloud run services describe traveller-git "${target[@]}" \
+    --flatten='status.traffic[]' \
+    --format='csv[no-heading](status.traffic.tag,status.traffic.revisionName)' |
+    awk -F, '$1 == "shared-dev" { print $2 }')
+  if [[ -z "$revision" || "$revision" != "$created" || "$revision" != "$staged" ]]; then
+    echo 'The shared-dev tag does not identify the latest ready Django revision.' >&2
+    exit 1
+  fi
   [[ "$revision" =~ ^traveller-git-[a-z0-9-]+$ ]] || {
     echo 'Could not identify the staged Django revision.' >&2
     exit 1
