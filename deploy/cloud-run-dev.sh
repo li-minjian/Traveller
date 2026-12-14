@@ -57,7 +57,7 @@ if [[ "$LLM_PROVIDER" == gemini ]]; then
   django_env+="|LLM_MODEL=$LLM_MODEL|LLM_GEMINI_AUTH=adc|LLM_GEMINI_PROJECT=$PROJECT_ID|LLM_GEMINI_LOCATION=global"
   django_env+="|AGENT_MODE=$AGENT_MODE|LLM_MAX_OUTPUT_TOKENS=4096"
   django_env+='|LLM_TIMEOUT_SECONDS=200|LLM_MAX_ATTEMPTS=1|LLM_RATE_LIMIT_WAIT_SECONDS=0'
-  django_env+='|AGENT_TURN_TIMEOUT_SECONDS=260|AGENT_REQUIRE_PROVIDERS=true'
+  django_env+='|AGENT_TURN_TIMEOUT_SECONDS=260|AGENT_REQUIRE_PROVIDERS=false'
 fi
 planner_env="PLANNER_ALLOWED_HOSTS=$planner_host,FLIGHT_PROVIDER=$FLIGHT_PROVIDER,DJANGO_DEBUG=false"
 if [[ "$LLM_PROVIDER" == gemini || "$FLIGHT_PROVIDER" == flight-service ]]; then
@@ -84,7 +84,7 @@ if [[ "$MCP_ENABLED" == true ]]; then
   require_private_service "$mcp_service" "" "serviceAccount:$backend_sa"
   require_private_service traveller-journey-planner "" "serviceAccount:$backend_sa" "serviceAccount:$mcp_sa"
   django_env+="|MCP_SERVER_URL=https://$mcp_host/mcp|MCP_SERVER_USE_CLOUD_RUN_IAM=true"
-  django_env+='|MCP_TIMEOUT_SECONDS=25|AGENT_TOOL_MAX_ROUNDS=2|AGENT_TOOL_MAX_CALLS=3'
+  django_env+='|MCP_TIMEOUT_SECONDS=25|AGENT_TOOL_MAX_ROUNDS=0|AGENT_TOOL_MAX_CALLS=0'
 fi
 if [[ "$PLACES_PROVIDER" == places-service ]]; then
   places_service=traveller-places-service

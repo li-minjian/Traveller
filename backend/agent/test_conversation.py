@@ -582,6 +582,18 @@ class RunToolsTests(SimpleTestCase):
         self.assertEqual(outcome.text, "Genug gesucht.")
         self.assertEqual((len(ran), [call["final"] for call in llm.calls]), (2, [False, False, True]))
 
+    def test_zero_round_and_call_limits_do_not_force_an_early_final_step(self):
+        llm = FakeLLM([search(kind="sights")] * 5 + ["Fertig."], tools=True)
+        ran = []
+        outcome = self.run_tools(
+            llm, execute=lambda name, args: ran.append(name) or {"status": "ok"},
+            max_rounds=0, max_calls=0,
+        )
+        self.assertEqual(outcome.text, "Fertig.")
+        self.assertEqual(len(ran), 5)
+        self.assertEqual(len(outcome.calls), 5)
+        self.assertFalse(any(call["final"] for call in llm.calls))
+
     def test_no_text_at_the_end_is_an_invalid_answer(self):
         from llm import LLMInvalidResponse
 

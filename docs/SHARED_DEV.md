@@ -123,9 +123,11 @@ service-scoped binding and has no Secret Manager access. Cloud Run requires
 IAM at each hop.
 
 Start with `DEV_AGENT_MODE=form`. Switch to `auto` after runtime acceptance
-of tool discovery and invocation. The hosted profile permits two tool rounds
-and up to three tool calls within a 260-second synchronous HTTP turn budget. Form mode remains
-available without changing Gemini credentials or deleting any services.
+of tool discovery and invocation. The hosted profile disables fixed tool-round
+and tool-call counts (zero means no count limit), restores the existing
+fallback for failed reply generation or tool-led conversation, and retains
+its 260-second synchronous HTTP turn budget and public usage limits. Form
+mode remains available without changing Gemini credentials or deleting any services.
 
 ## Public Vercel Production
 
