@@ -2,7 +2,7 @@ from concurrent.futures import ThreadPoolExecutor
 from threading import Barrier
 from types import SimpleNamespace
 
-from django.db import close_old_connections
+from django.db import close_old_connections, connection
 from django.test import TransactionTestCase, modify_settings, override_settings
 from rest_framework.exceptions import Throttled
 from rest_framework.test import APIClient
@@ -37,7 +37,7 @@ class PublicLimitTests(TransactionTestCase):
             except Throttled:
                 return "limited"
             finally:
-                close_old_connections()
+                connection.close()
 
         with ThreadPoolExecutor(max_workers=2) as pool:
             results = list(pool.map(claim, ("192.0.2.1", "192.0.2.2")))
