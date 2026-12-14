@@ -7,12 +7,16 @@ python-dotenv==1.2.4
 
 gunicorn==27.0.1
 google-auth==2.63.5
+requests==2.34.2
 urllib3==2.8.0
 
 # Transitive Abhängigkeiten
 asgiref==3.13.0
+certifi==2026.11.20
 cffi==2.1.1
+charset-normalizer==3.5.3
 cryptography==51.0.1
+idna==3.22
 packaging==25.0
 pyasn1==0.6.5
 pyasn1-modules==0.4.2
